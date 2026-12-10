@@ -16,7 +16,11 @@ class MediaCache {
   final Future<Directory> Function() _root;
   final _inflight = <String, Future<File>>{};
 
-  static String _safe(String s) => s.replaceAll(RegExp(r'[^A-Za-z0-9_.:-]'), '_');
+  static String _safe(String s) {
+    final t = s.replaceAll(RegExp(r'[^A-Za-z0-9_.:-]'), '_');
+    // «..» и пустое имя не должны выводить за пределы папки кеша.
+    return t.isEmpty || t.startsWith('.') ? '_$t' : t;
+  }
 
   static Future<Directory> dirFor(String accountId, {Future<Directory> Function()? root}) async =>
       Directory('${(await (root ?? getApplicationSupportDirectory)()).path}/media/${_safe(accountId)}');

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:burrow/core/api/models.dart';
+import 'package:burrow/core/media/media_cache.dart';
 import 'package:burrow/core/media/prepare.dart';
 import 'package:burrow/core/sync/sync_engine.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -55,5 +56,14 @@ void main() {
     expect(list, hasLength(1));
     expect(list.first.isImage, isTrue);
     expect(list.first.name, 'pgnp.exe');
+  });
+
+  test('папка кеша не выходит наружу по «..»', () async {
+    final root = Directory.systemTemp;
+    for (final id in ['..', '.', '', '../x', 'a/../../b']) {
+      final d = await MediaCache.dirFor(id, root: () async => root);
+      expect(d.parent.path, '${root.path}/media', reason: id);
+      expect(d.path.split('/').last.startsWith('.'), isFalse, reason: id);
+    }
   });
 }

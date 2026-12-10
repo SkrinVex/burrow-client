@@ -281,7 +281,8 @@ Future<void> saveAs(BuildContext context, Attachment a, MediaCache? cache, {File
   final messenger = ScaffoldMessenger.of(context);
   try {
     final f = file ?? await cache!.get(a.id);
-    final name = a.name.isEmpty ? 'file' : a.name;
+    final clean = a.name.replaceAll(RegExp(r'[/\\\x00-\x1f]'), '_').trim();
+    final name = clean.isEmpty || clean.startsWith('.') ? 'file$clean' : clean;
     final Uri? saved;
     if (FilePicker.supportsSaveFileFromStream) {
       saved = await FilePicker.saveFileFromStream(

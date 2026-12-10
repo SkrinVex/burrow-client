@@ -50,10 +50,8 @@ class PushService {
     if (!Platform.isAndroid || _initialized) return;
     _initialized = true;
     Fcm.init();
-    Fcm.onToken = (_) {
-      // Google сменил токен — сообщаем серверу новый.
-      if (via.value == PushVia.fcm) enable();
-    };
+    // Google сменил токен — сообщаем серверу новый (enable сам решит, нужен ли он).
+    Fcm.onToken = (_) => enable();
     try {
       await _up.initializeCallback(
         onNewEndpoint: (e, _) => _onEndpoint(e),
@@ -89,8 +87,18 @@ class PushService {
 
   /// Подписаться на пуши выбранным способом. Вызывается после входа, при каждом
   /// запуске (так советуют и Google, и UnifiedPush) и после смены способа.
-  static Future<void> enable([ApiClient? client]) async {
-    if (!Platform.isAndroid) return;
+  static Future<void> enable([ApiClient? client]) {
+    if (!Platform.isAndroid) return Future.value();
+    // Строго по очереди: запуск, смена токена и смена способа в настройках могут
+    // совпасть, и тогда один вызов отписал бы то, что только что подписал другой.
+    final next = _queue.then((_) => _enable(client));
+    _queue = next.catchError((Object _) {});
+    return next;
+  }
+
+  static Future<void> _queue = Future.value();
+
+  static Future<void> _enable(ApiClient? client) async {
     final acc = await SessionStore().load();
     if (acc == null) return;
     final api = client ?? ApiClient(apiBase: acc.apiBase, token: acc.token);
@@ -145,16 +153,23 @@ class PushService {
   }
 
   /// При выходе: отписаться везде (на сервере подписка исчезает вместе с сессией).
-  static Future<void> disable() async {
-    if (!Platform.isAndroid) return;
-    await _stopUnifiedPush();
-    await Fcm.forget();
-    via.value = PushVia.none;
+  static Future<void> disable() {
+    if (!Platform.isAndroid) return Future.value();
+    final next = _queue.then((_) async {
+      await _stopUnifiedPush();
+      await Fcm.forget();
+      via.value = PushVia.none;
+    });
+    _queue = next.catchError((Object _) {});
+    return next;
   }
 
   static Future<void> _onEndpoint(PushEndpoint e) async {
     final keys = e.pubKeySet;
     if (keys == null) return; // посредник без Web Push: шифровать нечем — не регистрируем
+    // Посредник может прислать адрес позже, когда уже выбран Google, — не перебиваем.
+    final mode = await PushPrefs.mode();
+    if (mode == PushMode.off || mode == PushMode.fcm || via.value == PushVia.fcm) return;
     final acc = await SessionStore().load();
     if (acc == null) return;
     try {

@@ -45,7 +45,7 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
     } else {
       // Запустили нажатием на уведомление FCM (его показывает Android-часть).
       Fcm.launchChat().then((id) {
-        if (id != null && mounted) ref.read(routerProvider).go('/chat/$id');
+        if (id != null && Notifications.isChatId(id) && mounted) ref.read(routerProvider).go('/chat/$id');
       });
     }
     // Android: в фоне дольше 30 секунд — закрываем сокет, дальше работают пуши.

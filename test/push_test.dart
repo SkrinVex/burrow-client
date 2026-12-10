@@ -36,4 +36,11 @@ void main() {
     expect(Notifications.idFor(chat), Notifications.idFor(chat));
     expect(Notifications.idFor('чат'), greaterThanOrEqualTo(0));
   });
+
+  test('из уведомления открывается только id чата', () {
+    expect(Notifications.isChatId('0192f0a1-7c3e-7d12-9b1a-3f5e2c4d6a8b'), isTrue);
+    for (final bad in ['../settings', 'x?y=1', '', 'abc', '0192f0a1/../new', 'чат-12345678']) {
+      expect(Notifications.isChatId(bad), isFalse, reason: bad);
+    }
+  });
 }

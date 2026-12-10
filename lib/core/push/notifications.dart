@@ -63,7 +63,8 @@ class Notifications {
   static String? _chatOf(String? payload) {
     if (payload == null) return null;
     try {
-      return (jsonDecode(payload) as Map<String, dynamic>)['chat_id'] as String?;
+      final id = (jsonDecode(payload) as Map<String, dynamic>)['chat_id'];
+      return id is String && isChatId(id) ? id : null;
     } catch (_) {
       return null;
     }
@@ -89,6 +90,11 @@ class Notifications {
     }
     return h & 0x7fffffff;
   }
+
+  /// Похоже на id чата (UUID). Чат открывается по адресу `/chat/id`, а запустить
+  /// приложение с произвольным id может любое другое приложение на телефоне, — поэтому
+  /// всё остальное отбрасываем, чтобы нельзя было подсунуть другой путь.
+  static bool isChatId(String id) => RegExp(r'^[0-9a-fA-F-]{8,64}$').hasMatch(id);
 
   /// Открыть чат по нажатию на уведомление (в том числе нативное, FCM).
   static void openChat(String chatId) => _open(jsonEncode({'chat_id': chatId}));

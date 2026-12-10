@@ -64,6 +64,41 @@ class FakeApi implements BurrowApi {
   Future<List<Message>> history(String chatId, {int? before, int limit = 50}) async => [];
   @override
   Future<void> markRead(String chatId, int upTo) async {}
+
+  @override
+  Future<Message> edit(String messageId, String text) async {
+    final orig = log.lastWhere((e) => e.data['id'] == messageId).data;
+    final json = {
+      ...orig,
+      'revision': (orig['revision'] as int) + 1,
+      'edited_at': 2,
+      'content': {'type': 'text', 'text': text},
+    };
+    push('message.edited', json);
+    return Message.fromJson(json);
+  }
+
+  @override
+  Future<void> deleteMessage(String messageId, {required bool forAll}) async {}
+
+  final reacted = <String, Set<String>>{};
+  @override
+  Future<Message> react(String messageId, String emoji, {required bool on}) async {
+    final users = reacted.putIfAbsent(emoji, () => {});
+    on ? users.add(me) : users.remove(me);
+    final orig = log.lastWhere((e) => e.data['id'] == messageId).data;
+    return Message.fromJson({
+      ...orig,
+      'reactions': {
+        for (final e in reacted.entries)
+          if (e.value.isNotEmpty) e.key: e.value.length,
+      },
+      'reacted_by': {
+        for (final e in reacted.entries)
+          if (e.value.isNotEmpty) e.key: e.value.toList(),
+      },
+    });
+  }
 }
 
 void main() {
@@ -289,5 +324,23 @@ void main() {
     expect(await db.select(db.messages).get(), isEmpty);
     expect(await db.select(db.chats).get(), isEmpty);
     expect(await db.select(db.accounts).get(), isEmpty);
+  });
+
+  test('правка, реакция и удаление у всех применяются сразу, без ожидания сокета', () async {
+    await engine.handleLive(api.push('message.new', api.msgJson('m', me, 'черновик')));
+    await engine.edit('srv-m', 'чистовик');
+    var row = await db.select(db.messages).getSingle();
+    expect(row.content, contains('чистовик'));
+    expect(row.editedAt, isNotNull);
+
+    await engine.react('srv-m', '👍', on: true);
+    row = await db.select(db.messages).getSingle();
+    expect(row.reactions, '{"👍":1}');
+    expect(row.reactedBy, contains(me));
+    await engine.react('srv-m', '👍', on: false);
+    expect((await db.select(db.messages).getSingle()).reactions, '{}');
+
+    await engine.deleteMessage('srv-m', forAll: true);
+    expect((await db.select(db.messages).getSingle()).deleted, isTrue);
   });
 }

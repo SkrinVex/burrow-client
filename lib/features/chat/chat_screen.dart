@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -30,6 +31,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   final _typing = <String, Timer>{};
   int _markedUpTo = 0;
   MessageRow? _replyTo; // на что отвечаем
+  MessageRow? _editing; // что правим
   String? _highlight; // clientMsgId оригинала, к которому перешли по цитате
   Timer? _highlightTimer;
   final _scroll = ScrollController();
@@ -172,10 +174,40 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     });
   }
 
-  Future<void> _actions(MessageRow m) async {
+  static const quickReactions = ['👍', '❤️', '😂', '🔥', '😮', '😢'];
+
+  /// Действие с сообщением на сервере; ошибку показываем внизу.
+  Future<void> _run(Future<void> Function() f) async {
+    try {
+      await f();
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (e) {
+      debugPrint('message action: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Нет связи с сервером')));
+      }
+    }
+  }
+
+  void _react(MessageRow m, String emoji, bool on) {
+    final engine = ref.read(engineProvider);
+    if (engine == null || m.id == null) return;
+    _run(() => engine.react(m.id!, emoji, on: on));
+  }
+
+  Future<void> _actions(MessageRow m, ChatRow? chat) async {
     if (m.deleted) return;
-    final text = ReplyPreview.snippet(m);
-    final canReply = m.id != null;
+    final myId = ref.read(sessionProvider).value?.userId;
+    final mine = m.senderId == myId;
+    final sent = m.id != null;
+    final isText = (jsonDecode(m.content) as Map<String, dynamic>)['type'] == 'text';
+    final admin = chat?.role == 'owner' || chat?.role == 'admin';
+    final canPost = chat == null || chat.type != 'channel' || admin;
+    final mineReactions = parseReactedBy(jsonDecode(m.reactedBy)).entries
+        .where((e) => e.value.contains(myId))
+        .map((e) => e.key)
+        .toSet();
     final action = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
@@ -185,33 +217,103 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (canReply)
+              if (sent)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      for (final e in quickReactions)
+                        IconButton(
+                          isSelected: mineReactions.contains(e),
+                          style: IconButton.styleFrom(
+                            minimumSize: const Size(48, 48),
+                            backgroundColor: mineReactions.contains(e)
+                                ? Theme.of(context).colorScheme.primaryContainer
+                                : null,
+                          ),
+                          onPressed: () => Navigator.pop(context, 'react:$e'),
+                          icon: Text(e, style: const TextStyle(fontSize: 24)),
+                        ),
+                    ],
+                  ),
+                ),
+              if (sent && canPost)
                 ListTile(
                   leading: const Icon(Icons.reply_rounded),
                   title: const Text('Ответить'),
                   onTap: () => Navigator.pop(context, 'reply'),
+                ),
+              if (sent && mine && isText && canPost)
+                ListTile(
+                  leading: const Icon(Icons.edit_outlined),
+                  title: const Text('Изменить'),
+                  onTap: () => Navigator.pop(context, 'edit'),
                 ),
               ListTile(
                 leading: const Icon(Icons.copy_rounded),
                 title: const Text('Копировать текст'),
                 onTap: () => Navigator.pop(context, 'copy'),
               ),
+              if (sent)
+                ListTile(
+                  leading: Icon(Icons.delete_outline_rounded, color: Theme.of(context).colorScheme.error),
+                  title: Text('Удалить', style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                  onTap: () => Navigator.pop(context, 'delete'),
+                ),
             ],
           ),
         ),
       ),
     );
-    if (!mounted) return;
+    if (!mounted || action == null) return;
+    final engine = ref.read(engineProvider);
+    if (action.startsWith('react:')) {
+      final e = action.substring(6);
+      _react(m, e, !mineReactions.contains(e));
+      return;
+    }
     switch (action) {
       case 'reply':
-        setState(() => _replyTo = m);
+        setState(() {
+          _editing = null;
+          _replyTo = m;
+        });
+      case 'edit':
+        setState(() {
+          _replyTo = null;
+          _editing = m;
+        });
       case 'copy':
-        await Clipboard.setData(ClipboardData(text: text));
+        await Clipboard.setData(ClipboardData(text: ReplyPreview.snippet(m)));
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Текст скопирован')));
         }
+      case 'delete':
+        final forAll = await _confirmDelete(canForAll: mine || admin, direct: chat?.type == 'direct');
+        if (forAll == null || engine == null) return;
+        await _run(() => engine.deleteMessage(m.id!, forAll: forAll));
     }
   }
+
+  /// null — передумали; true — у всех; false — только у себя.
+  Future<bool?> _confirmDelete({required bool canForAll, required bool direct}) => showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Удалить сообщение?'),
+      content: Text(
+        canForAll
+            ? (direct ? 'Можно удалить у себя или у обоих.' : 'Можно удалить у себя или у всех участников.')
+            : 'Сообщение пропадёт только у вас.',
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Отмена')),
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('У себя')),
+        if (canForAll)
+          TextButton(onPressed: () => Navigator.pop(context, true), child: Text(direct ? 'У обоих' : 'У всех')),
+      ],
+    ),
+  );
 
   /// id личного чата с пользователем, если этот экран — он; иначе null.
   String? _directWith(String userId) {
@@ -293,8 +395,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   enabled: canPost && m.id != null && !m.deleted,
                   onReply: () => setState(() => _replyTo = m),
                   child: GestureDetector(
-                    onLongPress: () => _actions(m),
-                    onSecondaryTap: () => _actions(m),
+                    onLongPress: () => _actions(m, chat),
+                    onSecondaryTap: () => _actions(m, chat),
                     child: MessageBubble(
                       message: m,
                       mine: mine,
@@ -310,6 +412,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                               text: ReplyPreview.snippet(original),
                             ),
                       onReplyTap: () => _jumpTo(msgs, m.replyTo!),
+                      myUserId: myId,
+                      onReact: (e, on) => _react(m, e, on),
                       onMention: _showProfile,
                       onRetry: () => engine?.retry(m.clientMsgId),
                     ),
@@ -334,10 +438,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       author: _author(replyTo, names, chat, myId, domain),
                       text: ReplyPreview.snippet(replyTo),
                     ),
-              onCancelReply: () => setState(() => _replyTo = null),
+              editing: _editing == null
+                  ? null
+                  : Content.fromJson(jsonDecode(_editing!.content) as Map<String, dynamic>).text,
+              onCancelReply: () => setState(() {
+                _replyTo = null;
+                _editing = null;
+              }),
               onSend: (text) {
-                engine?.sendText(widget.chatId, text, replyTo: _replyTo?.id);
-                setState(() => _replyTo = null);
+                final editing = _editing;
+                if (editing != null) {
+                  if (engine != null) _run(() => engine.edit(editing.id!, text));
+                } else {
+                  engine?.sendText(widget.chatId, text, replyTo: _replyTo?.id);
+                }
+                setState(() {
+                  _replyTo = null;
+                  _editing = null;
+                });
               },
             ),
         ],

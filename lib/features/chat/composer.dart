@@ -28,6 +28,7 @@ class Composer extends StatefulWidget {
     this.mentionsEnabled = true,
     this.reply,
     this.onCancelReply,
+    this.editing,
   });
 
   final String chatId;
@@ -39,6 +40,10 @@ class Composer extends StatefulWidget {
   final bool mentionsEnabled;
   final ReplyPreview? reply; // на что отвечаем; плашка над полем
   final VoidCallback? onCancelReply;
+
+  /// Текст редактируемого сообщения: поле заполняется им, плашка — «Изменение».
+  /// Отмена — тот же onCancelReply.
+  final String? editing;
 
   @override
   State<Composer> createState() => _ComposerState();
@@ -81,6 +86,14 @@ class _ComposerState extends State<Composer> {
     super.didUpdateWidget(old);
     // Выбрали «Ответить» — сразу можно печатать.
     if (widget.reply != null && widget.reply != old.reply) _focus.requestFocus();
+    if (widget.editing != old.editing) {
+      final t = widget.editing ?? '';
+      _text.value = TextEditingValue(
+        text: t,
+        selection: TextSelection.collapsed(offset: t.length),
+      );
+      if (widget.editing != null) _focus.requestFocus();
+    }
   }
 
   void _onChanged() {
@@ -188,7 +201,13 @@ class _ComposerState extends State<Composer> {
             duration: const Duration(milliseconds: 180),
             curve: Curves.easeOutCubic,
             alignment: Alignment.bottomCenter,
-            child: widget.reply == null
+            child: widget.editing != null
+                ? _ReplyBar(
+                    icon: Icons.edit_rounded,
+                    reply: ReplyPreview(author: 'Изменение', text: widget.editing!),
+                    onCancel: widget.onCancelReply,
+                  )
+                : widget.reply == null
                 ? const SizedBox(width: double.infinity)
                 : _ReplyBar(reply: widget.reply!, onCancel: widget.onCancelReply),
           ),
@@ -227,7 +246,7 @@ class _ComposerState extends State<Composer> {
                       disabledBackgroundColor: s.surfaceContainerHigh,
                     ),
                     onPressed: canSend ? _send : null,
-                    icon: const Icon(Icons.arrow_upward_rounded),
+                    icon: Icon(widget.editing != null ? Icons.check_rounded : Icons.arrow_upward_rounded),
                   ),
                 ),
               ],
@@ -265,9 +284,10 @@ class _ComposerState extends State<Composer> {
 
 /// Плашка «Ответ …» над полем ввода.
 class _ReplyBar extends StatelessWidget {
-  const _ReplyBar({required this.reply, this.onCancel});
+  const _ReplyBar({required this.reply, this.onCancel, this.icon = Icons.reply_rounded});
 
   final ReplyPreview reply;
+  final IconData icon;
   final VoidCallback? onCancel;
 
   @override
@@ -278,7 +298,7 @@ class _ReplyBar extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 10, 6, 0),
       child: Row(
         children: [
-          Icon(Icons.reply_rounded, color: accent),
+          Icon(icon, color: accent),
           const SizedBox(width: 12),
           Container(
             width: 3,
@@ -305,7 +325,7 @@ class _ReplyBar extends StatelessWidget {
               ],
             ),
           ),
-          IconButton(tooltip: 'Отменить ответ', onPressed: onCancel, icon: const Icon(Icons.close_rounded)),
+          IconButton(tooltip: 'Отменить', onPressed: onCancel, icon: const Icon(Icons.close_rounded)),
         ],
       ),
     );

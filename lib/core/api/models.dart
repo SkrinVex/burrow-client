@@ -126,6 +126,7 @@ class Message {
     required this.deleted,
     required this.content,
     required this.reactions,
+    this.reactedBy = const {},
     this.editedAt,
     this.replyTo,
   });
@@ -146,6 +147,7 @@ class Message {
     reactions: {
       for (final e in (j['reactions'] as Map<String, dynamic>? ?? const {}).entries) e.key: (e.value as num).toInt(),
     },
+    reactedBy: parseReactedBy(j['reacted_by']),
   );
 
   final String id;
@@ -161,6 +163,7 @@ class Message {
   final String? replyTo;
   final Content content;
   final Map<String, int> reactions;
+  final Map<String, List<String>> reactedBy; // эмодзи → кто поставил (до 100)
 }
 
 class Chat {
@@ -283,3 +286,10 @@ final _invisibleLine = RegExp('[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2
 /// на случай чужого (федеративного) сервера.
 String cleanName(String s, {bool multiline = false}) =>
     s.replaceAll(multiline ? _invisible : _invisibleLine, '').trim();
+
+Map<String, List<String>> parseReactedBy(Object? j) => {
+  if (j is Map)
+    for (final e in j.entries)
+      if (e.key is String && e.value is List)
+        e.key as String: [for (final u in e.value as List) ?(u is String ? u : null)],
+};

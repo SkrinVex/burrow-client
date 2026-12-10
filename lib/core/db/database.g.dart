@@ -1464,6 +1464,18 @@ class $MessagesTable extends Messages
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _reactedByMeta = const VerificationMeta(
+    'reactedBy',
+  );
+  @override
+  late final GeneratedColumn<String> reactedBy = GeneratedColumn<String>(
+    'reacted_by',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('{}'),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     accountId,
@@ -1481,6 +1493,7 @@ class $MessagesTable extends Messages
     reactions,
     status,
     replyTo,
+    reactedBy,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -1598,6 +1611,12 @@ class $MessagesTable extends Messages
         replyTo.isAcceptableOrUnknown(data['reply_to']!, _replyToMeta),
       );
     }
+    if (data.containsKey('reacted_by')) {
+      context.handle(
+        _reactedByMeta,
+        reactedBy.isAcceptableOrUnknown(data['reacted_by']!, _reactedByMeta),
+      );
+    }
     return context;
   }
 
@@ -1667,6 +1686,10 @@ class $MessagesTable extends Messages
         DriftSqlType.string,
         data['${effectivePrefix}reply_to'],
       ),
+      reactedBy: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}reacted_by'],
+      )!,
     );
   }
 
@@ -1692,6 +1715,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
   final String reactions;
   final int status;
   final String? replyTo;
+  final String reactedBy;
   const MessageRow({
     required this.accountId,
     required this.clientMsgId,
@@ -1708,6 +1732,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
     required this.reactions,
     required this.status,
     this.replyTo,
+    required this.reactedBy,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -1735,6 +1760,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
     if (!nullToAbsent || replyTo != null) {
       map['reply_to'] = Variable<String>(replyTo);
     }
+    map['reacted_by'] = Variable<String>(reactedBy);
     return map;
   }
 
@@ -1761,6 +1787,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
       replyTo: replyTo == null && nullToAbsent
           ? const Value.absent()
           : Value(replyTo),
+      reactedBy: Value(reactedBy),
     );
   }
 
@@ -1785,6 +1812,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
       reactions: serializer.fromJson<String>(json['reactions']),
       status: serializer.fromJson<int>(json['status']),
       replyTo: serializer.fromJson<String?>(json['replyTo']),
+      reactedBy: serializer.fromJson<String>(json['reactedBy']),
     );
   }
   @override
@@ -1806,6 +1834,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
       'reactions': serializer.toJson<String>(reactions),
       'status': serializer.toJson<int>(status),
       'replyTo': serializer.toJson<String?>(replyTo),
+      'reactedBy': serializer.toJson<String>(reactedBy),
     };
   }
 
@@ -1825,6 +1854,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
     String? reactions,
     int? status,
     Value<String?> replyTo = const Value.absent(),
+    String? reactedBy,
   }) => MessageRow(
     accountId: accountId ?? this.accountId,
     clientMsgId: clientMsgId ?? this.clientMsgId,
@@ -1841,6 +1871,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
     reactions: reactions ?? this.reactions,
     status: status ?? this.status,
     replyTo: replyTo.present ? replyTo.value : this.replyTo,
+    reactedBy: reactedBy ?? this.reactedBy,
   );
   MessageRow copyWithCompanion(MessagesCompanion data) {
     return MessageRow(
@@ -1861,6 +1892,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
       reactions: data.reactions.present ? data.reactions.value : this.reactions,
       status: data.status.present ? data.status.value : this.status,
       replyTo: data.replyTo.present ? data.replyTo.value : this.replyTo,
+      reactedBy: data.reactedBy.present ? data.reactedBy.value : this.reactedBy,
     );
   }
 
@@ -1881,7 +1913,8 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
           ..write('content: $content, ')
           ..write('reactions: $reactions, ')
           ..write('status: $status, ')
-          ..write('replyTo: $replyTo')
+          ..write('replyTo: $replyTo, ')
+          ..write('reactedBy: $reactedBy')
           ..write(')'))
         .toString();
   }
@@ -1903,6 +1936,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
     reactions,
     status,
     replyTo,
+    reactedBy,
   );
   @override
   bool operator ==(Object other) =>
@@ -1922,7 +1956,8 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
           other.content == this.content &&
           other.reactions == this.reactions &&
           other.status == this.status &&
-          other.replyTo == this.replyTo);
+          other.replyTo == this.replyTo &&
+          other.reactedBy == this.reactedBy);
 }
 
 class MessagesCompanion extends UpdateCompanion<MessageRow> {
@@ -1941,6 +1976,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
   final Value<String> reactions;
   final Value<int> status;
   final Value<String?> replyTo;
+  final Value<String> reactedBy;
   final Value<int> rowid;
   const MessagesCompanion({
     this.accountId = const Value.absent(),
@@ -1958,6 +1994,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     this.reactions = const Value.absent(),
     this.status = const Value.absent(),
     this.replyTo = const Value.absent(),
+    this.reactedBy = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   MessagesCompanion.insert({
@@ -1976,6 +2013,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     this.reactions = const Value.absent(),
     this.status = const Value.absent(),
     this.replyTo = const Value.absent(),
+    this.reactedBy = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : accountId = Value(accountId),
        clientMsgId = Value(clientMsgId),
@@ -2000,6 +2038,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     Expression<String>? reactions,
     Expression<int>? status,
     Expression<String>? replyTo,
+    Expression<String>? reactedBy,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -2018,6 +2057,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
       if (reactions != null) 'reactions': reactions,
       if (status != null) 'status': status,
       if (replyTo != null) 'reply_to': replyTo,
+      if (reactedBy != null) 'reacted_by': reactedBy,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -2038,6 +2078,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     Value<String>? reactions,
     Value<int>? status,
     Value<String?>? replyTo,
+    Value<String>? reactedBy,
     Value<int>? rowid,
   }) {
     return MessagesCompanion(
@@ -2056,6 +2097,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
       reactions: reactions ?? this.reactions,
       status: status ?? this.status,
       replyTo: replyTo ?? this.replyTo,
+      reactedBy: reactedBy ?? this.reactedBy,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -2108,6 +2150,9 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     if (replyTo.present) {
       map['reply_to'] = Variable<String>(replyTo.value);
     }
+    if (reactedBy.present) {
+      map['reacted_by'] = Variable<String>(reactedBy.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -2132,6 +2177,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
           ..write('reactions: $reactions, ')
           ..write('status: $status, ')
           ..write('replyTo: $replyTo, ')
+          ..write('reactedBy: $reactedBy, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -3286,6 +3332,7 @@ typedef $$MessagesTableCreateCompanionBuilder = MessagesCompanion Function({
   Value<String> reactions,
   Value<int> status,
   Value<String?> replyTo,
+  Value<String> reactedBy,
   Value<int> rowid,
 });
 typedef $$MessagesTableUpdateCompanionBuilder = MessagesCompanion Function({
@@ -3304,6 +3351,7 @@ typedef $$MessagesTableUpdateCompanionBuilder = MessagesCompanion Function({
   Value<String> reactions,
   Value<int> status,
   Value<String?> replyTo,
+  Value<String> reactedBy,
   Value<int> rowid,
 });
 
@@ -3388,6 +3436,11 @@ class $$MessagesTableFilterComposer
 
   ColumnFilters<String> get replyTo => $composableBuilder(
     column: $table.replyTo,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get reactedBy => $composableBuilder(
+    column: $table.reactedBy,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -3475,6 +3528,11 @@ class $$MessagesTableOrderingComposer
     column: $table.replyTo,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get reactedBy => $composableBuilder(
+    column: $table.reactedBy,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$MessagesTableAnnotationComposer
@@ -3532,6 +3590,9 @@ class $$MessagesTableAnnotationComposer
 
   GeneratedColumn<String> get replyTo =>
       $composableBuilder(column: $table.replyTo, builder: (column) => column);
+
+  GeneratedColumn<String> get reactedBy =>
+      $composableBuilder(column: $table.reactedBy, builder: (column) => column);
 }
 
 class $$MessagesTableTableManager
@@ -3580,6 +3641,7 @@ class $$MessagesTableTableManager
                 Value<String> reactions = const Value.absent(),
                 Value<int> status = const Value.absent(),
                 Value<String?> replyTo = const Value.absent(),
+                Value<String> reactedBy = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => MessagesCompanion(
                 accountId: accountId,
@@ -3597,6 +3659,7 @@ class $$MessagesTableTableManager
                 reactions: reactions,
                 status: status,
                 replyTo: replyTo,
+                reactedBy: reactedBy,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -3616,6 +3679,7 @@ class $$MessagesTableTableManager
                 Value<String> reactions = const Value.absent(),
                 Value<int> status = const Value.absent(),
                 Value<String?> replyTo = const Value.absent(),
+                Value<String> reactedBy = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => MessagesCompanion.insert(
                 accountId: accountId,
@@ -3633,6 +3697,7 @@ class $$MessagesTableTableManager
                 reactions: reactions,
                 status: status,
                 replyTo: replyTo,
+                reactedBy: reactedBy,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

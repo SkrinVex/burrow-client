@@ -281,8 +281,14 @@ class SyncEngine {
       case 'message.deleted':
         await _deleteMessage(e.data);
       case 'message.reactions':
-        await (db.update(db.messages)..where((m) => m.accountId.equals(_acc) & m.id.equals(e.data['id'] as String)))
-            .write(MessagesCompanion(reactions: Value(jsonEncode(e.data['reactions'] ?? {}))));
+        await (db.update(
+          db.messages,
+        )..where((m) => m.accountId.equals(_acc) & m.id.equals(e.data['id'] as String))).write(
+          MessagesCompanion(
+            reactions: Value(jsonEncode(e.data['reactions'] ?? {})),
+            reactedBy: Value(jsonEncode(parseReactedBy(e.data['reacted_by']))),
+          ),
+        );
       case 'chat.new':
       case 'chat.updated':
         await _upsertChat(Chat.fromJson(e.data));
@@ -375,6 +381,7 @@ class SyncEngine {
             reactions: Value(jsonEncode(m.reactions)),
             status: Value(status),
             replyTo: Value(m.replyTo),
+            reactedBy: Value(jsonEncode(m.reactedBy)),
           ),
         );
 
@@ -652,6 +659,25 @@ class SyncEngine {
         }
       }
     }
+  }
+
+  /// Правка, удаление и реакции — сразу на сервер; база обновится по событию,
+  /// а ответ сервера применяем тут же, чтобы не ждать WebSocket.
+  Future<void> edit(String messageId, String text) async {
+    final m = await api.edit(messageId, text);
+    await _lock.synchronized(() => db.transaction(() => _upsertMessage(m)));
+  }
+
+  Future<void> deleteMessage(String messageId, {required bool forAll}) async {
+    await api.deleteMessage(messageId, forAll: forAll);
+    await _lock.synchronized(() => db.transaction(() => _deleteMessage({'id': messageId, 'for_all': forAll})));
+  }
+
+  Future<void> react(String messageId, String emoji, {required bool on}) async {
+    final m = await api.react(messageId, emoji, on: on);
+    await (db.update(db.messages)..where((r) => r.accountId.equals(_acc) & r.id.equals(messageId))).write(
+      MessagesCompanion(reactions: Value(jsonEncode(m.reactions)), reactedBy: Value(jsonEncode(m.reactedBy))),
+    );
   }
 
   /// Догрузить историю чата (вверх по ленте).

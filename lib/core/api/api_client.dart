@@ -14,6 +14,9 @@ abstract interface class BurrowApi {
   Future<List<Message>> history(String chatId, {int? before, int limit});
   Future<Message> send(String chatId, String clientMsgId, Content content, {String? replyTo});
   Future<void> markRead(String chatId, int upTo);
+  Future<Message> edit(String messageId, String text);
+  Future<void> deleteMessage(String messageId, {required bool forAll});
+  Future<Message> react(String messageId, String emoji, {required bool on});
 }
 
 class ApiClient implements BurrowApi {
@@ -238,6 +241,26 @@ class ApiClient implements BurrowApi {
       '/chats/${_seg(chatId)}/messages',
       data: {'client_msg_id': clientMsgId, 'content': content.toJson(), 'reply_to': ?replyTo},
     );
+    return Message.fromJson(r.data!);
+  });
+
+  @override
+  Future<Message> edit(String messageId, String text) => _call(() async {
+    final r = await _dio.patch<Map<String, dynamic>>(
+      '/messages/${_seg(messageId)}',
+      data: {'content': Content.text(text).toJson()},
+    );
+    return Message.fromJson(r.data!);
+  });
+
+  @override
+  Future<void> deleteMessage(String messageId, {required bool forAll}) =>
+      _call(() => _dio.delete<void>('/messages/${_seg(messageId)}', queryParameters: {if (forAll) 'for': 'all'}));
+
+  @override
+  Future<Message> react(String messageId, String emoji, {required bool on}) => _call(() async {
+    final path = '/messages/${_seg(messageId)}/reactions/${_seg(emoji)}';
+    final r = on ? await _dio.put<Map<String, dynamic>>(path) : await _dio.delete<Map<String, dynamic>>(path);
     return Message.fromJson(r.data!);
   });
 

@@ -41,6 +41,8 @@ class MessageBubble extends StatelessWidget {
     this.onMention,
     this.onRetry,
     this.onReplyTap,
+    this.myUserId,
+    this.onReact,
   });
 
   final MessageRow message;
@@ -52,6 +54,8 @@ class MessageBubble extends StatelessWidget {
   final void Function(String address)? onMention;
   final VoidCallback? onRetry;
   final VoidCallback? onReplyTap;
+  final String? myUserId;
+  final void Function(String emoji, bool on)? onReact;
 
   @override
   Widget build(BuildContext context) {
@@ -110,6 +114,7 @@ class MessageBubble extends StatelessWidget {
                 if (reply != null && !message.deleted)
                   _Quote(reply: reply!, accent: mine ? c.linkOnBubbleOut : c.link, fg: fg, onTap: onReplyTap),
                 body,
+                if (!message.deleted) ..._reactions(context, fg),
                 const SizedBox(height: 2),
                 Row(
                   mainAxisSize: MainAxisSize.min,
@@ -125,6 +130,46 @@ class MessageBubble extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  /// Реакции под текстом: эмодзи и число; свои — подсвечены, нажатие снимает или ставит.
+  List<Widget> _reactions(BuildContext context, Color fg) {
+    final counts = (jsonDecode(message.reactions) as Map<String, dynamic>).map(
+      (k, v) => MapEntry(k, (v as num).toInt()),
+    );
+    if (counts.isEmpty) return const [];
+    final by = parseReactedBy(jsonDecode(message.reactedBy));
+    final accent = mine ? context.burrow.linkOnBubbleOut : context.burrow.link;
+    return [
+      const SizedBox(height: 6),
+      Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: [
+          for (final e in counts.entries)
+            Builder(
+              builder: (context) {
+                final own = myUserId != null && (by[e.key]?.contains(myUserId) ?? false);
+                return Material(
+                  color: own ? accent.withValues(alpha: 0.28) : fg.withValues(alpha: 0.08),
+                  shape: StadiumBorder(side: own ? BorderSide(color: accent, width: 1.2) : BorderSide.none),
+                  child: InkWell(
+                    customBorder: const StadiumBorder(),
+                    onTap: onReact == null ? null : () => onReact!(e.key, !own),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                      child: Text(
+                        '${e.key} ${e.value}',
+                        style: TextStyle(color: fg, fontSize: 13, fontWeight: own ? FontWeight.w600 : null),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+        ],
+      ),
+    ];
   }
 
   /// ⏱ отправляется, ✓ отправлено, ✓✓ прочитано, ! ошибка (нажмите, чтобы повторить).

@@ -1,0 +1,117 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:material_ui/material_ui.dart' show debugPrint;
+
+/// Системные уведомления. Текст сообщения показывается, только если он уже
+/// на устройстве; в пуше с сервера его нет — там «Новое сообщение».
+class Notifications {
+  Notifications._();
+
+  static final _plugin = FlutterLocalNotificationsPlugin();
+  static bool _ready = false;
+
+  /// Нажали на уведомление — открыть чат (задаётся приложением).
+  static void Function(String chatId)? onOpenChat;
+  static String? _pendingChat;
+
+  /// Чат, по уведомлению которого приложение было запущено.
+  static String? takeLaunchChat() {
+    final c = _pendingChat;
+    _pendingChat = null;
+    return c;
+  }
+
+  static Future<void> init() async {
+    if (_ready) return;
+    try {
+      await _plugin.initialize(
+        settings: const InitializationSettings(
+          android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+          linux: LinuxInitializationSettings(defaultActionName: 'Открыть'),
+          windows: WindowsInitializationSettings(
+            appName: 'Burrow',
+            appUserModelId: 'Burrow.Messenger',
+            guid: '6b0f7c62-3f9e-4d0b-9f6b-2a4c1b7e5d10',
+          ),
+        ),
+        onDidReceiveNotificationResponse: (r) => _open(r.payload),
+      );
+      final launch = await _plugin.getNotificationAppLaunchDetails();
+      if (launch?.didNotificationLaunchApp ?? false) _pendingChat = _chatOf(launch!.notificationResponse?.payload);
+      _ready = true;
+    } catch (e) {
+      // Нет службы уведомлений (Linux без D-Bus, тесты) — живём без них.
+      debugPrint('notifications: $e');
+    }
+  }
+
+  /// Android 13+: спросить разрешение показывать уведомления.
+  static Future<void> requestPermission() async {
+    if (!Platform.isAndroid) return;
+    await _plugin
+        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+        ?.requestNotificationsPermission();
+  }
+
+  static String? _chatOf(String? payload) {
+    if (payload == null) return null;
+    try {
+      return (jsonDecode(payload) as Map<String, dynamic>)['chat_id'] as String?;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static void _open(String? payload) {
+    final chat = _chatOf(payload);
+    if (chat == null) return;
+    if (onOpenChat != null) {
+      onOpenChat!(chat);
+    } else {
+      _pendingChat = chat;
+    }
+  }
+
+  /// Один чат — одно уведомление: новое заменяет предыдущее.
+  static int idFor(String chatId) => chatId.hashCode & 0x7fffffff;
+
+  static Future<void> show({
+    required String chatId,
+    required String title,
+    required String body,
+    bool mention = false,
+  }) async {
+    if (!_ready) return;
+    try {
+      await _plugin.show(
+        id: idFor(chatId),
+        title: title,
+        body: body,
+        payload: jsonEncode({'chat_id': chatId}),
+        notificationDetails: NotificationDetails(
+          android: AndroidNotificationDetails(
+            mention ? 'mentions' : 'messages',
+            mention ? 'Упоминания' : 'Сообщения',
+            importance: Importance.high,
+            priority: Priority.high,
+            category: AndroidNotificationCategory.message,
+            // На заблокированном экране — без текста.
+            visibility: NotificationVisibility.private,
+          ),
+          linux: const LinuxNotificationDetails(category: LinuxNotificationCategory.imReceived),
+        ),
+      );
+    } catch (e) {
+      debugPrint('notify: $e');
+    }
+  }
+
+  static Future<void> cancelChat(String chatId) async {
+    if (!_ready) return;
+    try {
+      await _plugin.cancel(id: idFor(chatId));
+    } catch (_) {}
+  }
+}

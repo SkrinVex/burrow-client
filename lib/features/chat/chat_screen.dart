@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
 import '../../app/theme.dart';
+import '../../core/push/notifications.dart';
 import '../../core/api/models.dart';
 import '../../core/db/database.dart';
 import '../../core/text/mentions.dart';
@@ -41,6 +42,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   void initState() {
     super.initState();
     final engine = ref.read(engineProvider);
+    unawaited(Notifications.cancelChat(widget.chatId));
     unawaited(engine?.loadHistory(widget.chatId).catchError((_) => 0));
     _typingSub = engine?.ephemeral.listen((e) {
       if (e.type != 'typing' || e.data['chat_id'] != widget.chatId) return;

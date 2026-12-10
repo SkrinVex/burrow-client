@@ -79,6 +79,10 @@ class SyncEngine {
 
   /// Летучие события: typing, presence. В базу не пишутся.
   final _ephemeral = StreamController<SyncEvent>.broadcast();
+
+  /// Новые чужие сообщения, которых я ещё не видел: для системных уведомлений.
+  Stream<Message> get incoming => _incoming.stream;
+  final _incoming = StreamController<Message>.broadcast();
   Stream<SyncEvent> get ephemeral => _ephemeral.stream;
 
   bool _running = false;
@@ -414,6 +418,7 @@ class SyncEngine {
         unreadMentions: isNewForMe && mentionsMe ? Value(chat.unreadMentions + 1) : const Value.absent(),
       ),
     );
+    if (isNewForMe && !_incoming.isClosed) _incoming.add(m);
     // Собеседник написал = он прочитал всё до своего сообщения (сервер считает так же,
     // но отдельного chat.read_receipt не шлёт, чтобы не удваивать журнал).
     if (m.senderId != account.userId && chat.type != 'channel') await _peerRead(m.chatId, m.chatSeq - 1);
@@ -736,5 +741,6 @@ class SyncEngine {
     await stop();
     await _state.close();
     await _ephemeral.close();
+    await _incoming.close();
   }
 }

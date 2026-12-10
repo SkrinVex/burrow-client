@@ -9,11 +9,15 @@ import 'package:material_ui/material_ui.dart';
 import 'app/providers.dart';
 import 'app/router.dart';
 import 'app/theme.dart';
+import 'core/push/notifications.dart';
+import 'core/push/push_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   Intl.defaultLocale = 'ru';
   await initializeDateFormatting('ru');
+  await Notifications.init();
+  await PushService.init();
   runApp(const ProviderScope(child: BurrowApp()));
 }
 
@@ -31,6 +35,12 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
   @override
   void initState() {
     super.initState();
+    // Нажали на уведомление — открыть этот чат.
+    Notifications.onOpenChat = (id) => ref.read(routerProvider).go('/chat/$id');
+    final launch = Notifications.takeLaunchChat();
+    if (launch != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => ref.read(routerProvider).go('/chat/$launch'));
+    }
     // Android: в фоне дольше 30 секунд — закрываем сокет, дальше работают пуши.
     _lifecycle = AppLifecycleListener(
       onHide: () {

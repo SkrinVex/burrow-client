@@ -20,6 +20,7 @@ class FakeApi implements BurrowApi {
   Completer<void>? holdSend; // задержать ответ на POST
   Object? sendError;
   String? lastReplyTo;
+  Content? lastContent;
 
   Map<String, dynamic> msgJson(String clientId, String sender, String text, {int? seq, int revision = 0}) => {
     'id': 'srv-$clientId',
@@ -47,6 +48,7 @@ class FakeApi implements BurrowApi {
   Future<Message> send(String chatId, String clientMsgId, Content content, {String? replyTo}) async {
     sendCalls++;
     lastReplyTo = replyTo;
+    lastContent = content;
     if (sendError != null) throw sendError!;
     final existing = log.where((e) => e.type == 'message.new' && e.data['client_msg_id'] == clientMsgId);
     final json = existing.isNotEmpty
@@ -342,5 +344,28 @@ void main() {
 
     await engine.deleteMessage('srv-m', forAll: true);
     expect((await db.select(db.messages).getSingle()).deleted, isTrue);
+  });
+
+  test('уведомления: новое чужое сообщение — один раз, своё и повтор — нет', () async {
+    final got = <Message>[];
+    final sub = engine.incoming.listen(got.add);
+    final e = api.push('message.new', api.msgJson('c1', peer, 'привет'));
+    await engine.handleLive(e);
+    await engine.handleLive(e); // повторная доставка
+    await engine.sendText(chatId, 'ответ');
+    await engine.pumpOutbox();
+    await Future<void>.delayed(Duration.zero);
+    await sub.cancel();
+    expect(got.map((m) => m.content.text), ['привет']);
+  });
+
+  test('файлы: сообщение с вложениями хранит их описание и уходит как media', () async {
+    final files = [Attachment(id: 'f1', mime: 'image/jpeg', size: 10, name: 'a.jpg')];
+    await engine.sendMedia(chatId, files, caption: 'смотри');
+    expect((await rows()).single.attachments, contains('a.jpg'));
+    await engine.pumpOutbox();
+    expect(api.lastContent!.type, 'media');
+    expect(api.lastContent!.media, ['f1']);
+    expect(api.lastContent!.text, 'смотри');
   });
 }

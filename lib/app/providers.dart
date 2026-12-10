@@ -12,6 +12,8 @@ import '../core/api/models.dart';
 import '../core/auth/session_store.dart';
 import '../core/db/database.dart';
 import '../core/media/media_cache.dart';
+import '../core/push/notifications.dart';
+import '../core/push/push_service.dart';
 import '../core/sync/sync_engine.dart';
 
 final databaseProvider = Provider<AppDatabase>((ref) {
@@ -108,6 +110,7 @@ class SessionNotifier extends AsyncNotifier<AccountInfo?> {
     final s = state.value;
     // Движок остановить до очистки базы, иначе он допишет туда свежие события.
     if (s != null) await _engines[s.id]?.stop();
+    await PushService.disable();
     await ref.read(sessionStoreProvider).clear();
     state = const AsyncData(null);
     if (s != null) {
@@ -152,6 +155,10 @@ final engineProvider = Provider<SyncEngine?>((ref) {
     onSessionRevoked: () => ref.read(sessionProvider.notifier).forget(),
   )..start();
   _engines[s.id] = engine;
+  // UnifiedPush просит регистрироваться при каждом запуске; заодно спрашиваем
+  // разрешение на уведомления (Android 13+).
+  unawaited(Notifications.requestPermission().then((_) => PushService.enable(api), onError: (_) {}));
+  final incoming = engine.incoming.listen((m) => _notify(ref, s, m));
   // Сеть вернулась — подключаемся сразу, не дожидаясь паузы.
   // На Linux без NetworkManager/DBus источника нет — тогда живём на паузах переподключения.
   final sub = Connectivity().onConnectivityChanged.listen((r) {
@@ -159,11 +166,35 @@ final engineProvider = Provider<SyncEngine?>((ref) {
   }, onError: (Object _) {});
   ref.onDispose(() {
     sub.cancel();
+    incoming.cancel();
     if (_engines[s.id] == engine) _engines.remove(s.id);
     engine.dispose();
   });
   return engine;
 });
+
+/// Приложение на переднем плане (окно в фокусе).
+bool appInForeground() =>
+    WidgetsBinding.instance.lifecycleState == null ||
+    WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+
+/// Уведомление о новом сообщении, пока приложение свёрнуто или окно не в фокусе.
+/// Когда приложение перед глазами, хватает счётчиков в списке чатов.
+Future<void> _notify(Ref ref, AccountInfo s, Message m) async {
+  if (appInForeground()) return;
+  final db = ref.read(databaseProvider);
+  final chat = await db.watchChat(s.id, m.chatId).first;
+  final title = cleanName(chat?.peerName?.isNotEmpty == true ? chat!.peerName! : (chat?.title ?? ''));
+  final mention = m.content.entities.any((e) => e.type == 'mention' && e.userId == s.userId);
+  final text = SyncEngine.previewOf(m.content, m.attachments);
+  final group = chat != null && (chat.type == 'group' || chat.type == 'channel');
+  await Notifications.show(
+    chatId: m.chatId,
+    title: title.isEmpty ? 'Burrow' : title,
+    body: group ? '${m.sender.split(':').first.replaceFirst('@', '')}: $text' : text,
+    mention: mention,
+  );
+}
 
 final connStateProvider = StreamProvider<ConnState>((ref) {
   final e = ref.watch(engineProvider);

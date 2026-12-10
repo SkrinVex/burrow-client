@@ -267,6 +267,28 @@ class ApiClient implements BurrowApi {
     return Message.fromJson(r.data!);
   });
 
+  /// Подписка этого устройства на Web Push / UnifiedPush.
+  Future<void> setWebPush(String deviceId, {required String endpoint, required String p256dh, required String auth}) =>
+      _call(
+        () => _dio.put<void>(
+          '/devices/${_seg(deviceId)}/push',
+          data: {
+            'type': 'webpush',
+            'endpoint': endpoint,
+            'keys': {'p256dh': p256dh, 'auth': auth},
+          },
+        ),
+      );
+
+  Future<void> deletePush(String deviceId) => _call(() => _dio.delete<void>('/devices/${_seg(deviceId)}/push'));
+
+  /// Публичный VAPID-ключ сервера для подписки на пуши (пусто — пуши выключены).
+  Future<String> vapidKey() => _call(() async {
+    final base = Uri.parse(_dio.options.baseUrl);
+    final r = await _dio.getUri<Map<String, dynamic>>(base.replace(path: '/.well-known/burrow'));
+    return (r.data?['push'] as Map<String, dynamic>?)?['vapid_public_key'] as String? ?? '';
+  });
+
   /// Загрузить файл. Тело — сам файл, тип — в Content-Type, имя — в ?name=.
   /// Ошибки лимитов приходят кодами file_too_large, quota_exceeded, server_storage_full.
   Future<Attachment> upload(

@@ -52,6 +52,9 @@ dependencies:
   image: ^4.13.1
   mime: ^2.1.0
   open_filex: ^5.0.0
+  flutter_local_notifications: ^23.0.4
+  unifiedpush_android: ^3.5.1
+  unifiedpush_platform_interface: ^4.1.0
 
 dev_dependencies:
   flutter_test:

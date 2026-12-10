@@ -1,0 +1,47 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../core/api/models.dart';
+import '../features/auth/login_screen.dart';
+import '../features/auth/server_screen.dart';
+import '../features/chat/chat_screen.dart';
+import '../features/chats/chats_screen.dart';
+import '../features/chats/new_chat_screen.dart';
+import '../features/settings/settings_screen.dart';
+import 'providers.dart';
+
+final routerProvider = Provider<GoRouter>((ref) {
+  // Роутер один на всё время жизни приложения; при входе/выходе он только перенаправляет.
+  final refresh = ValueNotifier(0);
+  ref.listen(sessionProvider, (_, _) => refresh.value++);
+  ref.onDispose(refresh.dispose);
+
+  return GoRouter(
+    initialLocation: '/',
+    refreshListenable: refresh,
+    redirect: (context, state) {
+      final session = ref.read(sessionProvider);
+      if (session.isLoading) return null;
+      final loggedIn = session.value != null;
+      final onAuth = state.matchedLocation == '/server' || state.matchedLocation == '/login';
+      if (!loggedIn && !onAuth) return '/server';
+      if (loggedIn && onAuth) return '/';
+      return null;
+    },
+    routes: [
+      GoRoute(path: '/server', builder: (_, _) => const ServerScreen()),
+      GoRoute(
+        path: '/login',
+        builder: (_, s) => s.extra is ServerInfo ? LoginScreen(server: s.extra! as ServerInfo) : const ServerScreen(),
+      ),
+      GoRoute(path: '/', builder: (_, _) => const ChatsScreen()),
+      GoRoute(path: '/new', builder: (_, _) => const NewChatScreen()),
+      GoRoute(path: '/settings', builder: (_, _) => const SettingsScreen()),
+      GoRoute(
+        path: '/chat/:id',
+        builder: (_, s) => ChatScreen(chatId: s.pathParameters['id']!),
+      ),
+    ],
+  );
+});

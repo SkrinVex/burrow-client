@@ -1,0 +1,246 @@
+// Сценарии из docs/10-message-state.md для клиентской стороны.
+import 'dart:async';
+
+import 'package:burrow/core/api/api_client.dart';
+import 'package:burrow/core/api/models.dart';
+import 'package:burrow/core/db/database.dart';
+import 'package:burrow/core/sync/sync_engine.dart';
+import 'package:drift/drift.dart' show Value;
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+const me = 'user-me';
+const peer = 'user-peer';
+const chatId = 'chat-1';
+
+class FakeApi implements BurrowApi {
+  final log = <SyncEvent>[];
+  int _chatSeq = 0;
+  int sendCalls = 0;
+  Completer<void>? holdSend; // задержать ответ на POST
+  Object? sendError;
+
+  Map<String, dynamic> msgJson(String clientId, String sender, String text, {int? seq, int revision = 0}) => {
+    'id': 'srv-$clientId',
+    'client_msg_id': clientId,
+    'chat_id': chatId,
+    'chat_seq': seq ?? ++_chatSeq,
+    'sender_id': sender,
+    'sender': '@$sender@test.local',
+    'created_at': 1,
+    'revision': revision,
+    'content': <String, dynamic>{'type': 'text', 'text': text},
+  };
+
+  SyncEvent push(String type, Map<String, dynamic> data) {
+    final e = SyncEvent(seq: log.length + 1, type: type, data: data);
+    log.add(e);
+    return e;
+  }
+
+  @override
+  Future<SyncPage> sync(int since) async =>
+      SyncPage(events: log.where((e) => e.seq > since).toList(), nextSince: log.length, hasMore: false, reset: false);
+
+  @override
+  Future<Message> send(String chatId, String clientMsgId, Content content) async {
+    sendCalls++;
+    if (sendError != null) throw sendError!;
+    final existing = log.where((e) => e.type == 'message.new' && e.data['client_msg_id'] == clientMsgId);
+    final json = existing.isNotEmpty ? existing.first.data : msgJson(clientMsgId, me, content.text);
+    if (existing.isEmpty) push('message.new', json);
+    await holdSend?.future;
+    return Message.fromJson(json);
+  }
+
+  List<Chat> serverChats = [];
+  @override
+  Future<List<Chat>> chats() async => serverChats;
+  @override
+  Future<List<Message>> history(String chatId, {int? before, int limit = 50}) async => [];
+  @override
+  Future<void> markRead(String chatId, int upTo) async {}
+}
+
+void main() {
+  late AppDatabase db;
+  late FakeApi api;
+  late SyncEngine engine;
+  const acc = 'me@test.local';
+
+  setUp(() async {
+    db = AppDatabase(NativeDatabase.memory());
+    api = FakeApi();
+    engine = SyncEngine(
+      db: db,
+      api: api,
+      account: const AccountInfo(
+        id: acc,
+        userId: me,
+        username: 'me',
+        domain: 'test.local',
+        apiBase: 'http://x/api/v1',
+        token: 't',
+        deviceId: 'd',
+      ),
+    );
+    await db
+        .into(db.accounts)
+        .insert(
+          AccountsCompanion.insert(
+            id: acc,
+            userId: me,
+            username: 'me',
+            domain: 'test.local',
+            apiBase: 'http://x/api/v1',
+          ),
+        );
+    await db.into(db.chats).insert(ChatsCompanion.insert(accountId: acc, id: chatId, type: 'direct'));
+  });
+
+  tearDown(() => db.close());
+
+  Future<List<MessageRow>> rows() => db.select(db.messages).get();
+  Future<int> lastSeq() async => (await db.select(db.accounts).getSingle()).lastSeq;
+
+  test('отправка: одно сообщение, статус SENT, очередь пуста', () async {
+    await engine.sendText(chatId, 'привет');
+    await engine.pumpOutbox();
+    final r = await rows();
+    expect(r, hasLength(1));
+    expect(r.single.status, MsgStatus.sent);
+    expect(r.single.chatSeq, 1);
+    expect(await db.select(db.outbox).get(), isEmpty);
+  });
+
+  test('событие по WebSocket пришло раньше ответа на POST → одно сообщение', () async {
+    api.holdSend = Completer();
+    await engine.sendText(chatId, 'гонка');
+    await Future<void>.delayed(Duration.zero); // POST ушёл, ответ задержан
+    await engine.handleLive(api.log.single); // эхо обогнало ответ
+    api.holdSend!.complete();
+    await engine.pumpOutbox();
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    final r = await rows();
+    expect(r, hasLength(1));
+    expect(r.single.status, MsgStatus.sent);
+  });
+
+  test('повторная доставка одного события и переподключение → без дублей', () async {
+    final e = api.push('message.new', api.msgJson('c1', peer, 'раз'));
+    await engine.handleLive(e);
+    await engine.handleLive(e);
+    await engine.catchUp(); // переподключение с last_seq
+    expect(await rows(), hasLength(1));
+    expect(await lastSeq(), 1);
+    final chat = await db.select(db.chats).getSingle();
+    expect(chat.unread, 1);
+  });
+
+  test('пропуск seq → клиент сам догружает дыру', () async {
+    api.push('message.new', api.msgJson('a', peer, '1'));
+    api.push('message.new', api.msgJson('b', peer, '2'));
+    final third = api.push('message.new', api.msgJson('c', peer, '3'));
+    await engine.handleLive(third); // пришло только третье
+    final r = await rows();
+    expect(r.map((m) => m.chatSeq), unorderedEquals([1, 2, 3]));
+    expect(await lastSeq(), 3);
+  });
+
+  test('статус не понижается, старая правка не перетирает новую', () async {
+    await engine.applyEvents([
+      api.push('message.edited', api.msgJson('c1', peer, 'v2', seq: 1, revision: 2)),
+      api.push('message.new', api.msgJson('c1', peer, 'v0', seq: 1, revision: 0)),
+    ]);
+    final r = (await rows()).single;
+    expect(r.content, contains('v2'));
+    expect(r.revision, 2);
+  });
+
+  test('нет сети → сообщение остаётся в очереди; отказ сервера → FAILED и повтор с тем же id', () async {
+    api.sendError = ApiException(0, 'network', 'нет сети');
+    final id = await engine.sendText(chatId, 'в метро');
+    await engine.pumpOutbox();
+    expect((await rows()).single.status, MsgStatus.sending);
+    expect(await db.select(db.outbox).get(), hasLength(1));
+
+    api.sendError = ApiException(403, 'forbidden', 'нет доступа');
+    await (db.update(db.outbox)).write(const OutboxCompanion(nextAttemptAt: Value(0)));
+    await engine.pumpOutbox();
+    expect((await rows()).single.status, MsgStatus.failed);
+
+    api.sendError = null;
+    await engine.retry(id);
+    await engine.pumpOutbox();
+    final r = await rows();
+    expect(r, hasLength(1));
+    expect(r.single.clientMsgId, id);
+    expect(r.single.status, MsgStatus.sent);
+  });
+
+  test('упоминание меня увеличивает счётчик «@», прочитал — сбросился', () async {
+    final data = api.msgJson('m1', peer, '@me глянь');
+    (data['content'] as Map<String, dynamic>)['entities'] = [
+      {'type': 'mention', 'offset': 0, 'length': 3, 'user_id': me, 'address': '@me@test.local'},
+    ];
+    await engine.handleLive(api.push('message.new', data));
+    var chat = await db.select(db.chats).getSingle();
+    expect(chat.unreadMentions, 1);
+    await engine.markRead(chatId, 1);
+    chat = await db.select(db.chats).getSingle();
+    expect(chat.unread, 0);
+    expect(chat.unreadMentions, 0);
+  });
+
+  test('своё сообщение обнуляет непрочитанное до него (как на сервере)', () async {
+    await engine.handleLive(api.push('message.new', api.msgJson('p1', peer, 'вопрос')));
+    expect((await db.select(db.chats).getSingle()).unread, 1);
+    await engine.sendText(chatId, 'ответ');
+    await engine.pumpOutbox();
+    final chat = await db.select(db.chats).getSingle();
+    expect(chat.unread, 0);
+    expect(chat.readUpTo, 2);
+  });
+
+  test('первый вход: старые снимки чата из журнала не перетирают свежий список', () async {
+    Map<String, dynamic> chatJson(int last, int read, int unread) => {
+      'id': chatId,
+      'type': 'direct',
+      'last_chat_seq': last,
+      'unread_count': unread,
+      'me': {'read_up_to': read, 'role': 'member'},
+    };
+    api.push('chat.new', chatJson(0, 0, 0));
+    api.push('message.new', api.msgJson('m1', peer, 'привет'));
+    api.push('message.new', api.msgJson('m2', me, 'ответ'));
+    api.push('message.new', api.msgJson('m3', peer, 'спасибо'));
+    api.serverChats = [Chat.fromJson(chatJson(3, 2, 1))];
+    await engine.refreshChatsForTest();
+    await engine.catchUp();
+    final chat = await db.select(db.chats).getSingle();
+    expect(chat.readUpTo, 2);
+    expect(chat.lastChatSeq, 3);
+    expect(chat.unread, 1);
+  });
+
+  test('сессия пережила базу: строка аккаунта создаётся, seq сохраняется', () async {
+    await db.delete(db.accounts).go();
+    await engine.ensureAccount();
+    await engine.handleLive(api.push('message.new', api.msgJson('x', peer, 'раз')));
+    expect(await lastSeq(), 1);
+  });
+
+  test('ответ собеседника = он прочитал мои сообщения до него (✓✓)', () async {
+    await engine.sendText(chatId, 'как дела?');
+    await engine.pumpOutbox();
+    await engine.handleLive(api.log.single);
+    await engine.handleLive(api.push('message.new', api.msgJson('r1', peer, 'норм')));
+    expect((await db.select(db.chats).getSingle()).peerReadUpTo, 1);
+  });
+
+  test('пауза переподключения: растёт до 30 с', () {
+    final d = [for (var i = 0; i < 8; i++) engine.backoff(i).inMilliseconds];
+    expect(d.first, inInclusiveRange(800, 1200));
+    expect(d.last, inInclusiveRange(24000, 36000));
+  });
+}

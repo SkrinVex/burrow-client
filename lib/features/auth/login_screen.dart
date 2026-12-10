@@ -1,0 +1,143 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../app/providers.dart';
+import '../../core/api/models.dart';
+
+/// Шаг 2: вход или регистрация на найденном сервере.
+class LoginScreen extends ConsumerStatefulWidget {
+  const LoginScreen({super.key, required this.server});
+
+  final ServerInfo server;
+
+  @override
+  ConsumerState<LoginScreen> createState() => _LoginScreenState();
+}
+
+class _LoginScreenState extends ConsumerState<LoginScreen> {
+  final _username = TextEditingController();
+  final _password = TextEditingController();
+  final _name = TextEditingController();
+  final _invite = TextEditingController();
+  bool _register = false;
+  bool _busy = false;
+  String? _error;
+
+  bool get _canRegister => widget.server.registration != 'closed';
+  bool get _needsInvite => widget.server.registration == 'invite_only';
+
+  Future<void> _submit() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final session = ref.read(sessionProvider.notifier);
+    try {
+      if (_register) {
+        await session.register(
+          widget.server,
+          username: _username.text.trim(),
+          password: _password.text,
+          displayName: _name.text.trim(),
+          invite: _invite.text.trim(),
+        );
+      } else {
+        await session.login(widget.server, _username.text.trim(), _password.text);
+      }
+      // Дальше роутер сам переведёт на список чатов.
+    } on ApiException catch (e) {
+      setState(() => _error = e.message);
+    } catch (e) {
+      setState(() => _error = 'Не удалось войти: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final c in [_username, _password, _name, _invite]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.server.server)),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.all(24),
+              children: [
+                if (_canRegister)
+                  SegmentedButton<bool>(
+                    segments: const [
+                      ButtonSegment(value: false, label: Text('Вход')),
+                      ButtonSegment(value: true, label: Text('Регистрация')),
+                    ],
+                    selected: {_register},
+                    onSelectionChanged: (s) => setState(() => _register = s.first),
+                  ),
+                const SizedBox(height: 24),
+                TextField(
+                  controller: _username,
+                  autocorrect: false,
+                  decoration: InputDecoration(
+                    labelText: 'Имя пользователя',
+                    prefixText: '@',
+                    helperText: _register ? 'Ваш адрес: @имя@${widget.server.server}' : null,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                if (_register) ...[
+                  TextField(
+                    controller: _name,
+                    decoration: const InputDecoration(labelText: 'Как вас зовут'),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                TextField(
+                  controller: _password,
+                  obscureText: true,
+                  decoration: InputDecoration(
+                    labelText: 'Пароль',
+                    helperText: _register ? 'Не короче 8 символов' : null,
+                  ),
+                  onSubmitted: (_) => _submit(),
+                ),
+                if (_register && _needsInvite) ...[
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _invite,
+                    autocorrect: false,
+                    decoration: const InputDecoration(
+                      labelText: 'Код приглашения',
+                      helperText: 'Регистрация на этом сервере — по приглашению',
+                    ),
+                  ),
+                ],
+                if (_error != null) ...[
+                  const SizedBox(height: 16),
+                  Text(_error!, style: TextStyle(color: t.colorScheme.error)),
+                ],
+                const SizedBox(height: 24),
+                FilledButton(
+                  onPressed: _busy ? null : _submit,
+                  child: _busy
+                      ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5))
+                      : Text(_register ? 'Создать аккаунт' : 'Войти'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

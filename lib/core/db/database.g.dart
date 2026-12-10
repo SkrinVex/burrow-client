@@ -1,0 +1,3117 @@
+// GENERATED CODE - DO NOT MODIFY BY HAND
+
+part of 'database.dart';
+
+// ignore_for_file: type=lint
+class $AccountsTable extends Accounts with TableInfo<$AccountsTable, AccountRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $AccountsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _userIdMeta = const VerificationMeta('userId');
+  @override
+  late final GeneratedColumn<String> userId = GeneratedColumn<String>(
+    'user_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _usernameMeta = const VerificationMeta('username');
+  @override
+  late final GeneratedColumn<String> username = GeneratedColumn<String>(
+    'username',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _domainMeta = const VerificationMeta('domain');
+  @override
+  late final GeneratedColumn<String> domain = GeneratedColumn<String>(
+    'domain',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _apiBaseMeta = const VerificationMeta('apiBase');
+  @override
+  late final GeneratedColumn<String> apiBase = GeneratedColumn<String>(
+    'api_base',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _lastSeqMeta = const VerificationMeta('lastSeq');
+  @override
+  late final GeneratedColumn<int> lastSeq = GeneratedColumn<int>(
+    'last_seq',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [id, userId, username, domain, apiBase, lastSeq];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'accounts';
+  @override
+  VerificationContext validateIntegrity(Insertable<AccountRow> instance, {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('user_id')) {
+      context.handle(_userIdMeta, userId.isAcceptableOrUnknown(data['user_id']!, _userIdMeta));
+    } else if (isInserting) {
+      context.missing(_userIdMeta);
+    }
+    if (data.containsKey('username')) {
+      context.handle(_usernameMeta, username.isAcceptableOrUnknown(data['username']!, _usernameMeta));
+    } else if (isInserting) {
+      context.missing(_usernameMeta);
+    }
+    if (data.containsKey('domain')) {
+      context.handle(_domainMeta, domain.isAcceptableOrUnknown(data['domain']!, _domainMeta));
+    } else if (isInserting) {
+      context.missing(_domainMeta);
+    }
+    if (data.containsKey('api_base')) {
+      context.handle(_apiBaseMeta, apiBase.isAcceptableOrUnknown(data['api_base']!, _apiBaseMeta));
+    } else if (isInserting) {
+      context.missing(_apiBaseMeta);
+    }
+    if (data.containsKey('last_seq')) {
+      context.handle(_lastSeqMeta, lastSeq.isAcceptableOrUnknown(data['last_seq']!, _lastSeqMeta));
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  AccountRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AccountRow(
+      id: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}id'])!,
+      userId: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}user_id'])!,
+      username: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}username'])!,
+      domain: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}domain'])!,
+      apiBase: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}api_base'])!,
+      lastSeq: attachedDatabase.typeMapping.read(DriftSqlType.int, data['${effectivePrefix}last_seq'])!,
+    );
+  }
+
+  @override
+  $AccountsTable createAlias(String alias) {
+    return $AccountsTable(attachedDatabase, alias);
+  }
+}
+
+class AccountRow extends DataClass implements Insertable<AccountRow> {
+  final String id;
+  final String userId;
+  final String username;
+  final String domain;
+  final String apiBase;
+  final int lastSeq;
+  const AccountRow({
+    required this.id,
+    required this.userId,
+    required this.username,
+    required this.domain,
+    required this.apiBase,
+    required this.lastSeq,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['user_id'] = Variable<String>(userId);
+    map['username'] = Variable<String>(username);
+    map['domain'] = Variable<String>(domain);
+    map['api_base'] = Variable<String>(apiBase);
+    map['last_seq'] = Variable<int>(lastSeq);
+    return map;
+  }
+
+  AccountsCompanion toCompanion(bool nullToAbsent) {
+    return AccountsCompanion(
+      id: Value(id),
+      userId: Value(userId),
+      username: Value(username),
+      domain: Value(domain),
+      apiBase: Value(apiBase),
+      lastSeq: Value(lastSeq),
+    );
+  }
+
+  factory AccountRow.fromJson(Map<String, dynamic> json, {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AccountRow(
+      id: serializer.fromJson<String>(json['id']),
+      userId: serializer.fromJson<String>(json['userId']),
+      username: serializer.fromJson<String>(json['username']),
+      domain: serializer.fromJson<String>(json['domain']),
+      apiBase: serializer.fromJson<String>(json['apiBase']),
+      lastSeq: serializer.fromJson<int>(json['lastSeq']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'userId': serializer.toJson<String>(userId),
+      'username': serializer.toJson<String>(username),
+      'domain': serializer.toJson<String>(domain),
+      'apiBase': serializer.toJson<String>(apiBase),
+      'lastSeq': serializer.toJson<int>(lastSeq),
+    };
+  }
+
+  AccountRow copyWith({String? id, String? userId, String? username, String? domain, String? apiBase, int? lastSeq}) =>
+      AccountRow(
+        id: id ?? this.id,
+        userId: userId ?? this.userId,
+        username: username ?? this.username,
+        domain: domain ?? this.domain,
+        apiBase: apiBase ?? this.apiBase,
+        lastSeq: lastSeq ?? this.lastSeq,
+      );
+  AccountRow copyWithCompanion(AccountsCompanion data) {
+    return AccountRow(
+      id: data.id.present ? data.id.value : this.id,
+      userId: data.userId.present ? data.userId.value : this.userId,
+      username: data.username.present ? data.username.value : this.username,
+      domain: data.domain.present ? data.domain.value : this.domain,
+      apiBase: data.apiBase.present ? data.apiBase.value : this.apiBase,
+      lastSeq: data.lastSeq.present ? data.lastSeq.value : this.lastSeq,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AccountRow(')
+          ..write('id: $id, ')
+          ..write('userId: $userId, ')
+          ..write('username: $username, ')
+          ..write('domain: $domain, ')
+          ..write('apiBase: $apiBase, ')
+          ..write('lastSeq: $lastSeq')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(id, userId, username, domain, apiBase, lastSeq);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AccountRow &&
+          other.id == this.id &&
+          other.userId == this.userId &&
+          other.username == this.username &&
+          other.domain == this.domain &&
+          other.apiBase == this.apiBase &&
+          other.lastSeq == this.lastSeq);
+}
+
+class AccountsCompanion extends UpdateCompanion<AccountRow> {
+  final Value<String> id;
+  final Value<String> userId;
+  final Value<String> username;
+  final Value<String> domain;
+  final Value<String> apiBase;
+  final Value<int> lastSeq;
+  final Value<int> rowid;
+  const AccountsCompanion({
+    this.id = const Value.absent(),
+    this.userId = const Value.absent(),
+    this.username = const Value.absent(),
+    this.domain = const Value.absent(),
+    this.apiBase = const Value.absent(),
+    this.lastSeq = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  AccountsCompanion.insert({
+    required String id,
+    required String userId,
+    required String username,
+    required String domain,
+    required String apiBase,
+    this.lastSeq = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       userId = Value(userId),
+       username = Value(username),
+       domain = Value(domain),
+       apiBase = Value(apiBase);
+  static Insertable<AccountRow> custom({
+    Expression<String>? id,
+    Expression<String>? userId,
+    Expression<String>? username,
+    Expression<String>? domain,
+    Expression<String>? apiBase,
+    Expression<int>? lastSeq,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (userId != null) 'user_id': userId,
+      if (username != null) 'username': username,
+      if (domain != null) 'domain': domain,
+      if (apiBase != null) 'api_base': apiBase,
+      if (lastSeq != null) 'last_seq': lastSeq,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  AccountsCompanion copyWith({
+    Value<String>? id,
+    Value<String>? userId,
+    Value<String>? username,
+    Value<String>? domain,
+    Value<String>? apiBase,
+    Value<int>? lastSeq,
+    Value<int>? rowid,
+  }) {
+    return AccountsCompanion(
+      id: id ?? this.id,
+      userId: userId ?? this.userId,
+      username: username ?? this.username,
+      domain: domain ?? this.domain,
+      apiBase: apiBase ?? this.apiBase,
+      lastSeq: lastSeq ?? this.lastSeq,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (userId.present) {
+      map['user_id'] = Variable<String>(userId.value);
+    }
+    if (username.present) {
+      map['username'] = Variable<String>(username.value);
+    }
+    if (domain.present) {
+      map['domain'] = Variable<String>(domain.value);
+    }
+    if (apiBase.present) {
+      map['api_base'] = Variable<String>(apiBase.value);
+    }
+    if (lastSeq.present) {
+      map['last_seq'] = Variable<int>(lastSeq.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AccountsCompanion(')
+          ..write('id: $id, ')
+          ..write('userId: $userId, ')
+          ..write('username: $username, ')
+          ..write('domain: $domain, ')
+          ..write('apiBase: $apiBase, ')
+          ..write('lastSeq: $lastSeq, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $ChatsTable extends Chats with TableInfo<$ChatsTable, ChatRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ChatsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _accountIdMeta = const VerificationMeta('accountId');
+  @override
+  late final GeneratedColumn<String> accountId = GeneratedColumn<String>(
+    'account_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _typeMeta = const VerificationMeta('type');
+  @override
+  late final GeneratedColumn<String> type = GeneratedColumn<String>(
+    'type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _titleMeta = const VerificationMeta('title');
+  @override
+  late final GeneratedColumn<String> title = GeneratedColumn<String>(
+    'title',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _peerIdMeta = const VerificationMeta('peerId');
+  @override
+  late final GeneratedColumn<String> peerId = GeneratedColumn<String>(
+    'peer_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _peerAddressMeta = const VerificationMeta('peerAddress');
+  @override
+  late final GeneratedColumn<String> peerAddress = GeneratedColumn<String>(
+    'peer_address',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _peerNameMeta = const VerificationMeta('peerName');
+  @override
+  late final GeneratedColumn<String> peerName = GeneratedColumn<String>(
+    'peer_name',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _lastChatSeqMeta = const VerificationMeta('lastChatSeq');
+  @override
+  late final GeneratedColumn<int> lastChatSeq = GeneratedColumn<int>(
+    'last_chat_seq',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _readUpToMeta = const VerificationMeta('readUpTo');
+  @override
+  late final GeneratedColumn<int> readUpTo = GeneratedColumn<int>(
+    'read_up_to',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _peerReadUpToMeta = const VerificationMeta('peerReadUpTo');
+  @override
+  late final GeneratedColumn<int> peerReadUpTo = GeneratedColumn<int>(
+    'peer_read_up_to',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _unreadMeta = const VerificationMeta('unread');
+  @override
+  late final GeneratedColumn<int> unread = GeneratedColumn<int>(
+    'unread',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _unreadMentionsMeta = const VerificationMeta('unreadMentions');
+  @override
+  late final GeneratedColumn<int> unreadMentions = GeneratedColumn<int>(
+    'unread_mentions',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _pinnedMeta = const VerificationMeta('pinned');
+  @override
+  late final GeneratedColumn<bool> pinned = GeneratedColumn<bool>(
+    'pinned',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways('CHECK ("pinned" IN (0, 1))'),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _roleMeta = const VerificationMeta('role');
+  @override
+  late final GeneratedColumn<String> role = GeneratedColumn<String>(
+    'role',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('member'),
+  );
+  static const VerificationMeta _lastTextMeta = const VerificationMeta('lastText');
+  @override
+  late final GeneratedColumn<String> lastText = GeneratedColumn<String>(
+    'last_text',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _lastAtMeta = const VerificationMeta('lastAt');
+  @override
+  late final GeneratedColumn<int> lastAt = GeneratedColumn<int>(
+    'last_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    accountId,
+    id,
+    type,
+    title,
+    peerId,
+    peerAddress,
+    peerName,
+    lastChatSeq,
+    readUpTo,
+    peerReadUpTo,
+    unread,
+    unreadMentions,
+    pinned,
+    role,
+    lastText,
+    lastAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'chats';
+  @override
+  VerificationContext validateIntegrity(Insertable<ChatRow> instance, {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('account_id')) {
+      context.handle(_accountIdMeta, accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta));
+    } else if (isInserting) {
+      context.missing(_accountIdMeta);
+    }
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('type')) {
+      context.handle(_typeMeta, type.isAcceptableOrUnknown(data['type']!, _typeMeta));
+    } else if (isInserting) {
+      context.missing(_typeMeta);
+    }
+    if (data.containsKey('title')) {
+      context.handle(_titleMeta, title.isAcceptableOrUnknown(data['title']!, _titleMeta));
+    }
+    if (data.containsKey('peer_id')) {
+      context.handle(_peerIdMeta, peerId.isAcceptableOrUnknown(data['peer_id']!, _peerIdMeta));
+    }
+    if (data.containsKey('peer_address')) {
+      context.handle(_peerAddressMeta, peerAddress.isAcceptableOrUnknown(data['peer_address']!, _peerAddressMeta));
+    }
+    if (data.containsKey('peer_name')) {
+      context.handle(_peerNameMeta, peerName.isAcceptableOrUnknown(data['peer_name']!, _peerNameMeta));
+    }
+    if (data.containsKey('last_chat_seq')) {
+      context.handle(_lastChatSeqMeta, lastChatSeq.isAcceptableOrUnknown(data['last_chat_seq']!, _lastChatSeqMeta));
+    }
+    if (data.containsKey('read_up_to')) {
+      context.handle(_readUpToMeta, readUpTo.isAcceptableOrUnknown(data['read_up_to']!, _readUpToMeta));
+    }
+    if (data.containsKey('peer_read_up_to')) {
+      context.handle(
+        _peerReadUpToMeta,
+        peerReadUpTo.isAcceptableOrUnknown(data['peer_read_up_to']!, _peerReadUpToMeta),
+      );
+    }
+    if (data.containsKey('unread')) {
+      context.handle(_unreadMeta, unread.isAcceptableOrUnknown(data['unread']!, _unreadMeta));
+    }
+    if (data.containsKey('unread_mentions')) {
+      context.handle(
+        _unreadMentionsMeta,
+        unreadMentions.isAcceptableOrUnknown(data['unread_mentions']!, _unreadMentionsMeta),
+      );
+    }
+    if (data.containsKey('pinned')) {
+      context.handle(_pinnedMeta, pinned.isAcceptableOrUnknown(data['pinned']!, _pinnedMeta));
+    }
+    if (data.containsKey('role')) {
+      context.handle(_roleMeta, role.isAcceptableOrUnknown(data['role']!, _roleMeta));
+    }
+    if (data.containsKey('last_text')) {
+      context.handle(_lastTextMeta, lastText.isAcceptableOrUnknown(data['last_text']!, _lastTextMeta));
+    }
+    if (data.containsKey('last_at')) {
+      context.handle(_lastAtMeta, lastAt.isAcceptableOrUnknown(data['last_at']!, _lastAtMeta));
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {accountId, id};
+  @override
+  ChatRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ChatRow(
+      accountId: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}account_id'])!,
+      id: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}id'])!,
+      type: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}type'])!,
+      title: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}title'])!,
+      peerId: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}peer_id']),
+      peerAddress: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}peer_address']),
+      peerName: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}peer_name']),
+      lastChatSeq: attachedDatabase.typeMapping.read(DriftSqlType.int, data['${effectivePrefix}last_chat_seq'])!,
+      readUpTo: attachedDatabase.typeMapping.read(DriftSqlType.int, data['${effectivePrefix}read_up_to'])!,
+      peerReadUpTo: attachedDatabase.typeMapping.read(DriftSqlType.int, data['${effectivePrefix}peer_read_up_to'])!,
+      unread: attachedDatabase.typeMapping.read(DriftSqlType.int, data['${effectivePrefix}unread'])!,
+      unreadMentions: attachedDatabase.typeMapping.read(DriftSqlType.int, data['${effectivePrefix}unread_mentions'])!,
+      pinned: attachedDatabase.typeMapping.read(DriftSqlType.bool, data['${effectivePrefix}pinned'])!,
+      role: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}role'])!,
+      lastText: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}last_text'])!,
+      lastAt: attachedDatabase.typeMapping.read(DriftSqlType.int, data['${effectivePrefix}last_at'])!,
+    );
+  }
+
+  @override
+  $ChatsTable createAlias(String alias) {
+    return $ChatsTable(attachedDatabase, alias);
+  }
+}
+
+class ChatRow extends DataClass implements Insertable<ChatRow> {
+  final String accountId;
+  final String id;
+  final String type;
+  final String title;
+  final String? peerId;
+  final String? peerAddress;
+  final String? peerName;
+  final int lastChatSeq;
+  final int readUpTo;
+  final int peerReadUpTo;
+  final int unread;
+  final int unreadMentions;
+  final bool pinned;
+  final String role;
+  final String lastText;
+  final int lastAt;
+  const ChatRow({
+    required this.accountId,
+    required this.id,
+    required this.type,
+    required this.title,
+    this.peerId,
+    this.peerAddress,
+    this.peerName,
+    required this.lastChatSeq,
+    required this.readUpTo,
+    required this.peerReadUpTo,
+    required this.unread,
+    required this.unreadMentions,
+    required this.pinned,
+    required this.role,
+    required this.lastText,
+    required this.lastAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['account_id'] = Variable<String>(accountId);
+    map['id'] = Variable<String>(id);
+    map['type'] = Variable<String>(type);
+    map['title'] = Variable<String>(title);
+    if (!nullToAbsent || peerId != null) {
+      map['peer_id'] = Variable<String>(peerId);
+    }
+    if (!nullToAbsent || peerAddress != null) {
+      map['peer_address'] = Variable<String>(peerAddress);
+    }
+    if (!nullToAbsent || peerName != null) {
+      map['peer_name'] = Variable<String>(peerName);
+    }
+    map['last_chat_seq'] = Variable<int>(lastChatSeq);
+    map['read_up_to'] = Variable<int>(readUpTo);
+    map['peer_read_up_to'] = Variable<int>(peerReadUpTo);
+    map['unread'] = Variable<int>(unread);
+    map['unread_mentions'] = Variable<int>(unreadMentions);
+    map['pinned'] = Variable<bool>(pinned);
+    map['role'] = Variable<String>(role);
+    map['last_text'] = Variable<String>(lastText);
+    map['last_at'] = Variable<int>(lastAt);
+    return map;
+  }
+
+  ChatsCompanion toCompanion(bool nullToAbsent) {
+    return ChatsCompanion(
+      accountId: Value(accountId),
+      id: Value(id),
+      type: Value(type),
+      title: Value(title),
+      peerId: peerId == null && nullToAbsent ? const Value.absent() : Value(peerId),
+      peerAddress: peerAddress == null && nullToAbsent ? const Value.absent() : Value(peerAddress),
+      peerName: peerName == null && nullToAbsent ? const Value.absent() : Value(peerName),
+      lastChatSeq: Value(lastChatSeq),
+      readUpTo: Value(readUpTo),
+      peerReadUpTo: Value(peerReadUpTo),
+      unread: Value(unread),
+      unreadMentions: Value(unreadMentions),
+      pinned: Value(pinned),
+      role: Value(role),
+      lastText: Value(lastText),
+      lastAt: Value(lastAt),
+    );
+  }
+
+  factory ChatRow.fromJson(Map<String, dynamic> json, {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ChatRow(
+      accountId: serializer.fromJson<String>(json['accountId']),
+      id: serializer.fromJson<String>(json['id']),
+      type: serializer.fromJson<String>(json['type']),
+      title: serializer.fromJson<String>(json['title']),
+      peerId: serializer.fromJson<String?>(json['peerId']),
+      peerAddress: serializer.fromJson<String?>(json['peerAddress']),
+      peerName: serializer.fromJson<String?>(json['peerName']),
+      lastChatSeq: serializer.fromJson<int>(json['lastChatSeq']),
+      readUpTo: serializer.fromJson<int>(json['readUpTo']),
+      peerReadUpTo: serializer.fromJson<int>(json['peerReadUpTo']),
+      unread: serializer.fromJson<int>(json['unread']),
+      unreadMentions: serializer.fromJson<int>(json['unreadMentions']),
+      pinned: serializer.fromJson<bool>(json['pinned']),
+      role: serializer.fromJson<String>(json['role']),
+      lastText: serializer.fromJson<String>(json['lastText']),
+      lastAt: serializer.fromJson<int>(json['lastAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'accountId': serializer.toJson<String>(accountId),
+      'id': serializer.toJson<String>(id),
+      'type': serializer.toJson<String>(type),
+      'title': serializer.toJson<String>(title),
+      'peerId': serializer.toJson<String?>(peerId),
+      'peerAddress': serializer.toJson<String?>(peerAddress),
+      'peerName': serializer.toJson<String?>(peerName),
+      'lastChatSeq': serializer.toJson<int>(lastChatSeq),
+      'readUpTo': serializer.toJson<int>(readUpTo),
+      'peerReadUpTo': serializer.toJson<int>(peerReadUpTo),
+      'unread': serializer.toJson<int>(unread),
+      'unreadMentions': serializer.toJson<int>(unreadMentions),
+      'pinned': serializer.toJson<bool>(pinned),
+      'role': serializer.toJson<String>(role),
+      'lastText': serializer.toJson<String>(lastText),
+      'lastAt': serializer.toJson<int>(lastAt),
+    };
+  }
+
+  ChatRow copyWith({
+    String? accountId,
+    String? id,
+    String? type,
+    String? title,
+    Value<String?> peerId = const Value.absent(),
+    Value<String?> peerAddress = const Value.absent(),
+    Value<String?> peerName = const Value.absent(),
+    int? lastChatSeq,
+    int? readUpTo,
+    int? peerReadUpTo,
+    int? unread,
+    int? unreadMentions,
+    bool? pinned,
+    String? role,
+    String? lastText,
+    int? lastAt,
+  }) => ChatRow(
+    accountId: accountId ?? this.accountId,
+    id: id ?? this.id,
+    type: type ?? this.type,
+    title: title ?? this.title,
+    peerId: peerId.present ? peerId.value : this.peerId,
+    peerAddress: peerAddress.present ? peerAddress.value : this.peerAddress,
+    peerName: peerName.present ? peerName.value : this.peerName,
+    lastChatSeq: lastChatSeq ?? this.lastChatSeq,
+    readUpTo: readUpTo ?? this.readUpTo,
+    peerReadUpTo: peerReadUpTo ?? this.peerReadUpTo,
+    unread: unread ?? this.unread,
+    unreadMentions: unreadMentions ?? this.unreadMentions,
+    pinned: pinned ?? this.pinned,
+    role: role ?? this.role,
+    lastText: lastText ?? this.lastText,
+    lastAt: lastAt ?? this.lastAt,
+  );
+  ChatRow copyWithCompanion(ChatsCompanion data) {
+    return ChatRow(
+      accountId: data.accountId.present ? data.accountId.value : this.accountId,
+      id: data.id.present ? data.id.value : this.id,
+      type: data.type.present ? data.type.value : this.type,
+      title: data.title.present ? data.title.value : this.title,
+      peerId: data.peerId.present ? data.peerId.value : this.peerId,
+      peerAddress: data.peerAddress.present ? data.peerAddress.value : this.peerAddress,
+      peerName: data.peerName.present ? data.peerName.value : this.peerName,
+      lastChatSeq: data.lastChatSeq.present ? data.lastChatSeq.value : this.lastChatSeq,
+      readUpTo: data.readUpTo.present ? data.readUpTo.value : this.readUpTo,
+      peerReadUpTo: data.peerReadUpTo.present ? data.peerReadUpTo.value : this.peerReadUpTo,
+      unread: data.unread.present ? data.unread.value : this.unread,
+      unreadMentions: data.unreadMentions.present ? data.unreadMentions.value : this.unreadMentions,
+      pinned: data.pinned.present ? data.pinned.value : this.pinned,
+      role: data.role.present ? data.role.value : this.role,
+      lastText: data.lastText.present ? data.lastText.value : this.lastText,
+      lastAt: data.lastAt.present ? data.lastAt.value : this.lastAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ChatRow(')
+          ..write('accountId: $accountId, ')
+          ..write('id: $id, ')
+          ..write('type: $type, ')
+          ..write('title: $title, ')
+          ..write('peerId: $peerId, ')
+          ..write('peerAddress: $peerAddress, ')
+          ..write('peerName: $peerName, ')
+          ..write('lastChatSeq: $lastChatSeq, ')
+          ..write('readUpTo: $readUpTo, ')
+          ..write('peerReadUpTo: $peerReadUpTo, ')
+          ..write('unread: $unread, ')
+          ..write('unreadMentions: $unreadMentions, ')
+          ..write('pinned: $pinned, ')
+          ..write('role: $role, ')
+          ..write('lastText: $lastText, ')
+          ..write('lastAt: $lastAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    accountId,
+    id,
+    type,
+    title,
+    peerId,
+    peerAddress,
+    peerName,
+    lastChatSeq,
+    readUpTo,
+    peerReadUpTo,
+    unread,
+    unreadMentions,
+    pinned,
+    role,
+    lastText,
+    lastAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ChatRow &&
+          other.accountId == this.accountId &&
+          other.id == this.id &&
+          other.type == this.type &&
+          other.title == this.title &&
+          other.peerId == this.peerId &&
+          other.peerAddress == this.peerAddress &&
+          other.peerName == this.peerName &&
+          other.lastChatSeq == this.lastChatSeq &&
+          other.readUpTo == this.readUpTo &&
+          other.peerReadUpTo == this.peerReadUpTo &&
+          other.unread == this.unread &&
+          other.unreadMentions == this.unreadMentions &&
+          other.pinned == this.pinned &&
+          other.role == this.role &&
+          other.lastText == this.lastText &&
+          other.lastAt == this.lastAt);
+}
+
+class ChatsCompanion extends UpdateCompanion<ChatRow> {
+  final Value<String> accountId;
+  final Value<String> id;
+  final Value<String> type;
+  final Value<String> title;
+  final Value<String?> peerId;
+  final Value<String?> peerAddress;
+  final Value<String?> peerName;
+  final Value<int> lastChatSeq;
+  final Value<int> readUpTo;
+  final Value<int> peerReadUpTo;
+  final Value<int> unread;
+  final Value<int> unreadMentions;
+  final Value<bool> pinned;
+  final Value<String> role;
+  final Value<String> lastText;
+  final Value<int> lastAt;
+  final Value<int> rowid;
+  const ChatsCompanion({
+    this.accountId = const Value.absent(),
+    this.id = const Value.absent(),
+    this.type = const Value.absent(),
+    this.title = const Value.absent(),
+    this.peerId = const Value.absent(),
+    this.peerAddress = const Value.absent(),
+    this.peerName = const Value.absent(),
+    this.lastChatSeq = const Value.absent(),
+    this.readUpTo = const Value.absent(),
+    this.peerReadUpTo = const Value.absent(),
+    this.unread = const Value.absent(),
+    this.unreadMentions = const Value.absent(),
+    this.pinned = const Value.absent(),
+    this.role = const Value.absent(),
+    this.lastText = const Value.absent(),
+    this.lastAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ChatsCompanion.insert({
+    required String accountId,
+    required String id,
+    required String type,
+    this.title = const Value.absent(),
+    this.peerId = const Value.absent(),
+    this.peerAddress = const Value.absent(),
+    this.peerName = const Value.absent(),
+    this.lastChatSeq = const Value.absent(),
+    this.readUpTo = const Value.absent(),
+    this.peerReadUpTo = const Value.absent(),
+    this.unread = const Value.absent(),
+    this.unreadMentions = const Value.absent(),
+    this.pinned = const Value.absent(),
+    this.role = const Value.absent(),
+    this.lastText = const Value.absent(),
+    this.lastAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : accountId = Value(accountId),
+       id = Value(id),
+       type = Value(type);
+  static Insertable<ChatRow> custom({
+    Expression<String>? accountId,
+    Expression<String>? id,
+    Expression<String>? type,
+    Expression<String>? title,
+    Expression<String>? peerId,
+    Expression<String>? peerAddress,
+    Expression<String>? peerName,
+    Expression<int>? lastChatSeq,
+    Expression<int>? readUpTo,
+    Expression<int>? peerReadUpTo,
+    Expression<int>? unread,
+    Expression<int>? unreadMentions,
+    Expression<bool>? pinned,
+    Expression<String>? role,
+    Expression<String>? lastText,
+    Expression<int>? lastAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (accountId != null) 'account_id': accountId,
+      if (id != null) 'id': id,
+      if (type != null) 'type': type,
+      if (title != null) 'title': title,
+      if (peerId != null) 'peer_id': peerId,
+      if (peerAddress != null) 'peer_address': peerAddress,
+      if (peerName != null) 'peer_name': peerName,
+      if (lastChatSeq != null) 'last_chat_seq': lastChatSeq,
+      if (readUpTo != null) 'read_up_to': readUpTo,
+      if (peerReadUpTo != null) 'peer_read_up_to': peerReadUpTo,
+      if (unread != null) 'unread': unread,
+      if (unreadMentions != null) 'unread_mentions': unreadMentions,
+      if (pinned != null) 'pinned': pinned,
+      if (role != null) 'role': role,
+      if (lastText != null) 'last_text': lastText,
+      if (lastAt != null) 'last_at': lastAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ChatsCompanion copyWith({
+    Value<String>? accountId,
+    Value<String>? id,
+    Value<String>? type,
+    Value<String>? title,
+    Value<String?>? peerId,
+    Value<String?>? peerAddress,
+    Value<String?>? peerName,
+    Value<int>? lastChatSeq,
+    Value<int>? readUpTo,
+    Value<int>? peerReadUpTo,
+    Value<int>? unread,
+    Value<int>? unreadMentions,
+    Value<bool>? pinned,
+    Value<String>? role,
+    Value<String>? lastText,
+    Value<int>? lastAt,
+    Value<int>? rowid,
+  }) {
+    return ChatsCompanion(
+      accountId: accountId ?? this.accountId,
+      id: id ?? this.id,
+      type: type ?? this.type,
+      title: title ?? this.title,
+      peerId: peerId ?? this.peerId,
+      peerAddress: peerAddress ?? this.peerAddress,
+      peerName: peerName ?? this.peerName,
+      lastChatSeq: lastChatSeq ?? this.lastChatSeq,
+      readUpTo: readUpTo ?? this.readUpTo,
+      peerReadUpTo: peerReadUpTo ?? this.peerReadUpTo,
+      unread: unread ?? this.unread,
+      unreadMentions: unreadMentions ?? this.unreadMentions,
+      pinned: pinned ?? this.pinned,
+      role: role ?? this.role,
+      lastText: lastText ?? this.lastText,
+      lastAt: lastAt ?? this.lastAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (accountId.present) {
+      map['account_id'] = Variable<String>(accountId.value);
+    }
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (type.present) {
+      map['type'] = Variable<String>(type.value);
+    }
+    if (title.present) {
+      map['title'] = Variable<String>(title.value);
+    }
+    if (peerId.present) {
+      map['peer_id'] = Variable<String>(peerId.value);
+    }
+    if (peerAddress.present) {
+      map['peer_address'] = Variable<String>(peerAddress.value);
+    }
+    if (peerName.present) {
+      map['peer_name'] = Variable<String>(peerName.value);
+    }
+    if (lastChatSeq.present) {
+      map['last_chat_seq'] = Variable<int>(lastChatSeq.value);
+    }
+    if (readUpTo.present) {
+      map['read_up_to'] = Variable<int>(readUpTo.value);
+    }
+    if (peerReadUpTo.present) {
+      map['peer_read_up_to'] = Variable<int>(peerReadUpTo.value);
+    }
+    if (unread.present) {
+      map['unread'] = Variable<int>(unread.value);
+    }
+    if (unreadMentions.present) {
+      map['unread_mentions'] = Variable<int>(unreadMentions.value);
+    }
+    if (pinned.present) {
+      map['pinned'] = Variable<bool>(pinned.value);
+    }
+    if (role.present) {
+      map['role'] = Variable<String>(role.value);
+    }
+    if (lastText.present) {
+      map['last_text'] = Variable<String>(lastText.value);
+    }
+    if (lastAt.present) {
+      map['last_at'] = Variable<int>(lastAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ChatsCompanion(')
+          ..write('accountId: $accountId, ')
+          ..write('id: $id, ')
+          ..write('type: $type, ')
+          ..write('title: $title, ')
+          ..write('peerId: $peerId, ')
+          ..write('peerAddress: $peerAddress, ')
+          ..write('peerName: $peerName, ')
+          ..write('lastChatSeq: $lastChatSeq, ')
+          ..write('readUpTo: $readUpTo, ')
+          ..write('peerReadUpTo: $peerReadUpTo, ')
+          ..write('unread: $unread, ')
+          ..write('unreadMentions: $unreadMentions, ')
+          ..write('pinned: $pinned, ')
+          ..write('role: $role, ')
+          ..write('lastText: $lastText, ')
+          ..write('lastAt: $lastAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $MessagesTable extends Messages with TableInfo<$MessagesTable, MessageRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $MessagesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _accountIdMeta = const VerificationMeta('accountId');
+  @override
+  late final GeneratedColumn<String> accountId = GeneratedColumn<String>(
+    'account_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _clientMsgIdMeta = const VerificationMeta('clientMsgId');
+  @override
+  late final GeneratedColumn<String> clientMsgId = GeneratedColumn<String>(
+    'client_msg_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _chatIdMeta = const VerificationMeta('chatId');
+  @override
+  late final GeneratedColumn<String> chatId = GeneratedColumn<String>(
+    'chat_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _chatSeqMeta = const VerificationMeta('chatSeq');
+  @override
+  late final GeneratedColumn<int> chatSeq = GeneratedColumn<int>(
+    'chat_seq',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _senderIdMeta = const VerificationMeta('senderId');
+  @override
+  late final GeneratedColumn<String> senderId = GeneratedColumn<String>(
+    'sender_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _senderMeta = const VerificationMeta('sender');
+  @override
+  late final GeneratedColumn<String> sender = GeneratedColumn<String>(
+    'sender',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta('createdAt');
+  @override
+  late final GeneratedColumn<int> createdAt = GeneratedColumn<int>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _editedAtMeta = const VerificationMeta('editedAt');
+  @override
+  late final GeneratedColumn<int> editedAt = GeneratedColumn<int>(
+    'edited_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _revisionMeta = const VerificationMeta('revision');
+  @override
+  late final GeneratedColumn<int> revision = GeneratedColumn<int>(
+    'revision',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _deletedMeta = const VerificationMeta('deleted');
+  @override
+  late final GeneratedColumn<bool> deleted = GeneratedColumn<bool>(
+    'deleted',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways('CHECK ("deleted" IN (0, 1))'),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _contentMeta = const VerificationMeta('content');
+  @override
+  late final GeneratedColumn<String> content = GeneratedColumn<String>(
+    'content',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _reactionsMeta = const VerificationMeta('reactions');
+  @override
+  late final GeneratedColumn<String> reactions = GeneratedColumn<String>(
+    'reactions',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('{}'),
+  );
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<int> status = GeneratedColumn<int>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(MsgStatus.sent),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    accountId,
+    clientMsgId,
+    id,
+    chatId,
+    chatSeq,
+    senderId,
+    sender,
+    createdAt,
+    editedAt,
+    revision,
+    deleted,
+    content,
+    reactions,
+    status,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'messages';
+  @override
+  VerificationContext validateIntegrity(Insertable<MessageRow> instance, {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('account_id')) {
+      context.handle(_accountIdMeta, accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta));
+    } else if (isInserting) {
+      context.missing(_accountIdMeta);
+    }
+    if (data.containsKey('client_msg_id')) {
+      context.handle(_clientMsgIdMeta, clientMsgId.isAcceptableOrUnknown(data['client_msg_id']!, _clientMsgIdMeta));
+    } else if (isInserting) {
+      context.missing(_clientMsgIdMeta);
+    }
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('chat_id')) {
+      context.handle(_chatIdMeta, chatId.isAcceptableOrUnknown(data['chat_id']!, _chatIdMeta));
+    } else if (isInserting) {
+      context.missing(_chatIdMeta);
+    }
+    if (data.containsKey('chat_seq')) {
+      context.handle(_chatSeqMeta, chatSeq.isAcceptableOrUnknown(data['chat_seq']!, _chatSeqMeta));
+    }
+    if (data.containsKey('sender_id')) {
+      context.handle(_senderIdMeta, senderId.isAcceptableOrUnknown(data['sender_id']!, _senderIdMeta));
+    } else if (isInserting) {
+      context.missing(_senderIdMeta);
+    }
+    if (data.containsKey('sender')) {
+      context.handle(_senderMeta, sender.isAcceptableOrUnknown(data['sender']!, _senderMeta));
+    } else if (isInserting) {
+      context.missing(_senderMeta);
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(_createdAtMeta, createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta));
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    if (data.containsKey('edited_at')) {
+      context.handle(_editedAtMeta, editedAt.isAcceptableOrUnknown(data['edited_at']!, _editedAtMeta));
+    }
+    if (data.containsKey('revision')) {
+      context.handle(_revisionMeta, revision.isAcceptableOrUnknown(data['revision']!, _revisionMeta));
+    }
+    if (data.containsKey('deleted')) {
+      context.handle(_deletedMeta, deleted.isAcceptableOrUnknown(data['deleted']!, _deletedMeta));
+    }
+    if (data.containsKey('content')) {
+      context.handle(_contentMeta, content.isAcceptableOrUnknown(data['content']!, _contentMeta));
+    } else if (isInserting) {
+      context.missing(_contentMeta);
+    }
+    if (data.containsKey('reactions')) {
+      context.handle(_reactionsMeta, reactions.isAcceptableOrUnknown(data['reactions']!, _reactionsMeta));
+    }
+    if (data.containsKey('status')) {
+      context.handle(_statusMeta, status.isAcceptableOrUnknown(data['status']!, _statusMeta));
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {accountId, clientMsgId};
+  @override
+  MessageRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return MessageRow(
+      accountId: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}account_id'])!,
+      clientMsgId: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}client_msg_id'])!,
+      id: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}id']),
+      chatId: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}chat_id'])!,
+      chatSeq: attachedDatabase.typeMapping.read(DriftSqlType.int, data['${effectivePrefix}chat_seq']),
+      senderId: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}sender_id'])!,
+      sender: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}sender'])!,
+      createdAt: attachedDatabase.typeMapping.read(DriftSqlType.int, data['${effectivePrefix}created_at'])!,
+      editedAt: attachedDatabase.typeMapping.read(DriftSqlType.int, data['${effectivePrefix}edited_at']),
+      revision: attachedDatabase.typeMapping.read(DriftSqlType.int, data['${effectivePrefix}revision'])!,
+      deleted: attachedDatabase.typeMapping.read(DriftSqlType.bool, data['${effectivePrefix}deleted'])!,
+      content: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}content'])!,
+      reactions: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}reactions'])!,
+      status: attachedDatabase.typeMapping.read(DriftSqlType.int, data['${effectivePrefix}status'])!,
+    );
+  }
+
+  @override
+  $MessagesTable createAlias(String alias) {
+    return $MessagesTable(attachedDatabase, alias);
+  }
+}
+
+class MessageRow extends DataClass implements Insertable<MessageRow> {
+  final String accountId;
+  final String clientMsgId;
+  final String? id;
+  final String chatId;
+  final int? chatSeq;
+  final String senderId;
+  final String sender;
+  final int createdAt;
+  final int? editedAt;
+  final int revision;
+  final bool deleted;
+  final String content;
+  final String reactions;
+  final int status;
+  const MessageRow({
+    required this.accountId,
+    required this.clientMsgId,
+    this.id,
+    required this.chatId,
+    this.chatSeq,
+    required this.senderId,
+    required this.sender,
+    required this.createdAt,
+    this.editedAt,
+    required this.revision,
+    required this.deleted,
+    required this.content,
+    required this.reactions,
+    required this.status,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['account_id'] = Variable<String>(accountId);
+    map['client_msg_id'] = Variable<String>(clientMsgId);
+    if (!nullToAbsent || id != null) {
+      map['id'] = Variable<String>(id);
+    }
+    map['chat_id'] = Variable<String>(chatId);
+    if (!nullToAbsent || chatSeq != null) {
+      map['chat_seq'] = Variable<int>(chatSeq);
+    }
+    map['sender_id'] = Variable<String>(senderId);
+    map['sender'] = Variable<String>(sender);
+    map['created_at'] = Variable<int>(createdAt);
+    if (!nullToAbsent || editedAt != null) {
+      map['edited_at'] = Variable<int>(editedAt);
+    }
+    map['revision'] = Variable<int>(revision);
+    map['deleted'] = Variable<bool>(deleted);
+    map['content'] = Variable<String>(content);
+    map['reactions'] = Variable<String>(reactions);
+    map['status'] = Variable<int>(status);
+    return map;
+  }
+
+  MessagesCompanion toCompanion(bool nullToAbsent) {
+    return MessagesCompanion(
+      accountId: Value(accountId),
+      clientMsgId: Value(clientMsgId),
+      id: id == null && nullToAbsent ? const Value.absent() : Value(id),
+      chatId: Value(chatId),
+      chatSeq: chatSeq == null && nullToAbsent ? const Value.absent() : Value(chatSeq),
+      senderId: Value(senderId),
+      sender: Value(sender),
+      createdAt: Value(createdAt),
+      editedAt: editedAt == null && nullToAbsent ? const Value.absent() : Value(editedAt),
+      revision: Value(revision),
+      deleted: Value(deleted),
+      content: Value(content),
+      reactions: Value(reactions),
+      status: Value(status),
+    );
+  }
+
+  factory MessageRow.fromJson(Map<String, dynamic> json, {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return MessageRow(
+      accountId: serializer.fromJson<String>(json['accountId']),
+      clientMsgId: serializer.fromJson<String>(json['clientMsgId']),
+      id: serializer.fromJson<String?>(json['id']),
+      chatId: serializer.fromJson<String>(json['chatId']),
+      chatSeq: serializer.fromJson<int?>(json['chatSeq']),
+      senderId: serializer.fromJson<String>(json['senderId']),
+      sender: serializer.fromJson<String>(json['sender']),
+      createdAt: serializer.fromJson<int>(json['createdAt']),
+      editedAt: serializer.fromJson<int?>(json['editedAt']),
+      revision: serializer.fromJson<int>(json['revision']),
+      deleted: serializer.fromJson<bool>(json['deleted']),
+      content: serializer.fromJson<String>(json['content']),
+      reactions: serializer.fromJson<String>(json['reactions']),
+      status: serializer.fromJson<int>(json['status']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'accountId': serializer.toJson<String>(accountId),
+      'clientMsgId': serializer.toJson<String>(clientMsgId),
+      'id': serializer.toJson<String?>(id),
+      'chatId': serializer.toJson<String>(chatId),
+      'chatSeq': serializer.toJson<int?>(chatSeq),
+      'senderId': serializer.toJson<String>(senderId),
+      'sender': serializer.toJson<String>(sender),
+      'createdAt': serializer.toJson<int>(createdAt),
+      'editedAt': serializer.toJson<int?>(editedAt),
+      'revision': serializer.toJson<int>(revision),
+      'deleted': serializer.toJson<bool>(deleted),
+      'content': serializer.toJson<String>(content),
+      'reactions': serializer.toJson<String>(reactions),
+      'status': serializer.toJson<int>(status),
+    };
+  }
+
+  MessageRow copyWith({
+    String? accountId,
+    String? clientMsgId,
+    Value<String?> id = const Value.absent(),
+    String? chatId,
+    Value<int?> chatSeq = const Value.absent(),
+    String? senderId,
+    String? sender,
+    int? createdAt,
+    Value<int?> editedAt = const Value.absent(),
+    int? revision,
+    bool? deleted,
+    String? content,
+    String? reactions,
+    int? status,
+  }) => MessageRow(
+    accountId: accountId ?? this.accountId,
+    clientMsgId: clientMsgId ?? this.clientMsgId,
+    id: id.present ? id.value : this.id,
+    chatId: chatId ?? this.chatId,
+    chatSeq: chatSeq.present ? chatSeq.value : this.chatSeq,
+    senderId: senderId ?? this.senderId,
+    sender: sender ?? this.sender,
+    createdAt: createdAt ?? this.createdAt,
+    editedAt: editedAt.present ? editedAt.value : this.editedAt,
+    revision: revision ?? this.revision,
+    deleted: deleted ?? this.deleted,
+    content: content ?? this.content,
+    reactions: reactions ?? this.reactions,
+    status: status ?? this.status,
+  );
+  MessageRow copyWithCompanion(MessagesCompanion data) {
+    return MessageRow(
+      accountId: data.accountId.present ? data.accountId.value : this.accountId,
+      clientMsgId: data.clientMsgId.present ? data.clientMsgId.value : this.clientMsgId,
+      id: data.id.present ? data.id.value : this.id,
+      chatId: data.chatId.present ? data.chatId.value : this.chatId,
+      chatSeq: data.chatSeq.present ? data.chatSeq.value : this.chatSeq,
+      senderId: data.senderId.present ? data.senderId.value : this.senderId,
+      sender: data.sender.present ? data.sender.value : this.sender,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      editedAt: data.editedAt.present ? data.editedAt.value : this.editedAt,
+      revision: data.revision.present ? data.revision.value : this.revision,
+      deleted: data.deleted.present ? data.deleted.value : this.deleted,
+      content: data.content.present ? data.content.value : this.content,
+      reactions: data.reactions.present ? data.reactions.value : this.reactions,
+      status: data.status.present ? data.status.value : this.status,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MessageRow(')
+          ..write('accountId: $accountId, ')
+          ..write('clientMsgId: $clientMsgId, ')
+          ..write('id: $id, ')
+          ..write('chatId: $chatId, ')
+          ..write('chatSeq: $chatSeq, ')
+          ..write('senderId: $senderId, ')
+          ..write('sender: $sender, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('editedAt: $editedAt, ')
+          ..write('revision: $revision, ')
+          ..write('deleted: $deleted, ')
+          ..write('content: $content, ')
+          ..write('reactions: $reactions, ')
+          ..write('status: $status')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    accountId,
+    clientMsgId,
+    id,
+    chatId,
+    chatSeq,
+    senderId,
+    sender,
+    createdAt,
+    editedAt,
+    revision,
+    deleted,
+    content,
+    reactions,
+    status,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is MessageRow &&
+          other.accountId == this.accountId &&
+          other.clientMsgId == this.clientMsgId &&
+          other.id == this.id &&
+          other.chatId == this.chatId &&
+          other.chatSeq == this.chatSeq &&
+          other.senderId == this.senderId &&
+          other.sender == this.sender &&
+          other.createdAt == this.createdAt &&
+          other.editedAt == this.editedAt &&
+          other.revision == this.revision &&
+          other.deleted == this.deleted &&
+          other.content == this.content &&
+          other.reactions == this.reactions &&
+          other.status == this.status);
+}
+
+class MessagesCompanion extends UpdateCompanion<MessageRow> {
+  final Value<String> accountId;
+  final Value<String> clientMsgId;
+  final Value<String?> id;
+  final Value<String> chatId;
+  final Value<int?> chatSeq;
+  final Value<String> senderId;
+  final Value<String> sender;
+  final Value<int> createdAt;
+  final Value<int?> editedAt;
+  final Value<int> revision;
+  final Value<bool> deleted;
+  final Value<String> content;
+  final Value<String> reactions;
+  final Value<int> status;
+  final Value<int> rowid;
+  const MessagesCompanion({
+    this.accountId = const Value.absent(),
+    this.clientMsgId = const Value.absent(),
+    this.id = const Value.absent(),
+    this.chatId = const Value.absent(),
+    this.chatSeq = const Value.absent(),
+    this.senderId = const Value.absent(),
+    this.sender = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.editedAt = const Value.absent(),
+    this.revision = const Value.absent(),
+    this.deleted = const Value.absent(),
+    this.content = const Value.absent(),
+    this.reactions = const Value.absent(),
+    this.status = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  MessagesCompanion.insert({
+    required String accountId,
+    required String clientMsgId,
+    this.id = const Value.absent(),
+    required String chatId,
+    this.chatSeq = const Value.absent(),
+    required String senderId,
+    required String sender,
+    required int createdAt,
+    this.editedAt = const Value.absent(),
+    this.revision = const Value.absent(),
+    this.deleted = const Value.absent(),
+    required String content,
+    this.reactions = const Value.absent(),
+    this.status = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : accountId = Value(accountId),
+       clientMsgId = Value(clientMsgId),
+       chatId = Value(chatId),
+       senderId = Value(senderId),
+       sender = Value(sender),
+       createdAt = Value(createdAt),
+       content = Value(content);
+  static Insertable<MessageRow> custom({
+    Expression<String>? accountId,
+    Expression<String>? clientMsgId,
+    Expression<String>? id,
+    Expression<String>? chatId,
+    Expression<int>? chatSeq,
+    Expression<String>? senderId,
+    Expression<String>? sender,
+    Expression<int>? createdAt,
+    Expression<int>? editedAt,
+    Expression<int>? revision,
+    Expression<bool>? deleted,
+    Expression<String>? content,
+    Expression<String>? reactions,
+    Expression<int>? status,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (accountId != null) 'account_id': accountId,
+      if (clientMsgId != null) 'client_msg_id': clientMsgId,
+      if (id != null) 'id': id,
+      if (chatId != null) 'chat_id': chatId,
+      if (chatSeq != null) 'chat_seq': chatSeq,
+      if (senderId != null) 'sender_id': senderId,
+      if (sender != null) 'sender': sender,
+      if (createdAt != null) 'created_at': createdAt,
+      if (editedAt != null) 'edited_at': editedAt,
+      if (revision != null) 'revision': revision,
+      if (deleted != null) 'deleted': deleted,
+      if (content != null) 'content': content,
+      if (reactions != null) 'reactions': reactions,
+      if (status != null) 'status': status,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  MessagesCompanion copyWith({
+    Value<String>? accountId,
+    Value<String>? clientMsgId,
+    Value<String?>? id,
+    Value<String>? chatId,
+    Value<int?>? chatSeq,
+    Value<String>? senderId,
+    Value<String>? sender,
+    Value<int>? createdAt,
+    Value<int?>? editedAt,
+    Value<int>? revision,
+    Value<bool>? deleted,
+    Value<String>? content,
+    Value<String>? reactions,
+    Value<int>? status,
+    Value<int>? rowid,
+  }) {
+    return MessagesCompanion(
+      accountId: accountId ?? this.accountId,
+      clientMsgId: clientMsgId ?? this.clientMsgId,
+      id: id ?? this.id,
+      chatId: chatId ?? this.chatId,
+      chatSeq: chatSeq ?? this.chatSeq,
+      senderId: senderId ?? this.senderId,
+      sender: sender ?? this.sender,
+      createdAt: createdAt ?? this.createdAt,
+      editedAt: editedAt ?? this.editedAt,
+      revision: revision ?? this.revision,
+      deleted: deleted ?? this.deleted,
+      content: content ?? this.content,
+      reactions: reactions ?? this.reactions,
+      status: status ?? this.status,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (accountId.present) {
+      map['account_id'] = Variable<String>(accountId.value);
+    }
+    if (clientMsgId.present) {
+      map['client_msg_id'] = Variable<String>(clientMsgId.value);
+    }
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (chatId.present) {
+      map['chat_id'] = Variable<String>(chatId.value);
+    }
+    if (chatSeq.present) {
+      map['chat_seq'] = Variable<int>(chatSeq.value);
+    }
+    if (senderId.present) {
+      map['sender_id'] = Variable<String>(senderId.value);
+    }
+    if (sender.present) {
+      map['sender'] = Variable<String>(sender.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<int>(createdAt.value);
+    }
+    if (editedAt.present) {
+      map['edited_at'] = Variable<int>(editedAt.value);
+    }
+    if (revision.present) {
+      map['revision'] = Variable<int>(revision.value);
+    }
+    if (deleted.present) {
+      map['deleted'] = Variable<bool>(deleted.value);
+    }
+    if (content.present) {
+      map['content'] = Variable<String>(content.value);
+    }
+    if (reactions.present) {
+      map['reactions'] = Variable<String>(reactions.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<int>(status.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MessagesCompanion(')
+          ..write('accountId: $accountId, ')
+          ..write('clientMsgId: $clientMsgId, ')
+          ..write('id: $id, ')
+          ..write('chatId: $chatId, ')
+          ..write('chatSeq: $chatSeq, ')
+          ..write('senderId: $senderId, ')
+          ..write('sender: $sender, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('editedAt: $editedAt, ')
+          ..write('revision: $revision, ')
+          ..write('deleted: $deleted, ')
+          ..write('content: $content, ')
+          ..write('reactions: $reactions, ')
+          ..write('status: $status, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $OutboxTable extends Outbox with TableInfo<$OutboxTable, OutboxRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $OutboxTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _accountIdMeta = const VerificationMeta('accountId');
+  @override
+  late final GeneratedColumn<String> accountId = GeneratedColumn<String>(
+    'account_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _clientMsgIdMeta = const VerificationMeta('clientMsgId');
+  @override
+  late final GeneratedColumn<String> clientMsgId = GeneratedColumn<String>(
+    'client_msg_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _chatIdMeta = const VerificationMeta('chatId');
+  @override
+  late final GeneratedColumn<String> chatId = GeneratedColumn<String>(
+    'chat_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _contentMeta = const VerificationMeta('content');
+  @override
+  late final GeneratedColumn<String> content = GeneratedColumn<String>(
+    'content',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _attemptsMeta = const VerificationMeta('attempts');
+  @override
+  late final GeneratedColumn<int> attempts = GeneratedColumn<int>(
+    'attempts',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _nextAttemptAtMeta = const VerificationMeta('nextAttemptAt');
+  @override
+  late final GeneratedColumn<int> nextAttemptAt = GeneratedColumn<int>(
+    'next_attempt_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [accountId, clientMsgId, chatId, content, attempts, nextAttemptAt];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'outbox';
+  @override
+  VerificationContext validateIntegrity(Insertable<OutboxRow> instance, {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('account_id')) {
+      context.handle(_accountIdMeta, accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta));
+    } else if (isInserting) {
+      context.missing(_accountIdMeta);
+    }
+    if (data.containsKey('client_msg_id')) {
+      context.handle(_clientMsgIdMeta, clientMsgId.isAcceptableOrUnknown(data['client_msg_id']!, _clientMsgIdMeta));
+    } else if (isInserting) {
+      context.missing(_clientMsgIdMeta);
+    }
+    if (data.containsKey('chat_id')) {
+      context.handle(_chatIdMeta, chatId.isAcceptableOrUnknown(data['chat_id']!, _chatIdMeta));
+    } else if (isInserting) {
+      context.missing(_chatIdMeta);
+    }
+    if (data.containsKey('content')) {
+      context.handle(_contentMeta, content.isAcceptableOrUnknown(data['content']!, _contentMeta));
+    } else if (isInserting) {
+      context.missing(_contentMeta);
+    }
+    if (data.containsKey('attempts')) {
+      context.handle(_attemptsMeta, attempts.isAcceptableOrUnknown(data['attempts']!, _attemptsMeta));
+    }
+    if (data.containsKey('next_attempt_at')) {
+      context.handle(
+        _nextAttemptAtMeta,
+        nextAttemptAt.isAcceptableOrUnknown(data['next_attempt_at']!, _nextAttemptAtMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {accountId, clientMsgId};
+  @override
+  OutboxRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return OutboxRow(
+      accountId: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}account_id'])!,
+      clientMsgId: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}client_msg_id'])!,
+      chatId: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}chat_id'])!,
+      content: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}content'])!,
+      attempts: attachedDatabase.typeMapping.read(DriftSqlType.int, data['${effectivePrefix}attempts'])!,
+      nextAttemptAt: attachedDatabase.typeMapping.read(DriftSqlType.int, data['${effectivePrefix}next_attempt_at'])!,
+    );
+  }
+
+  @override
+  $OutboxTable createAlias(String alias) {
+    return $OutboxTable(attachedDatabase, alias);
+  }
+}
+
+class OutboxRow extends DataClass implements Insertable<OutboxRow> {
+  final String accountId;
+  final String clientMsgId;
+  final String chatId;
+  final String content;
+  final int attempts;
+  final int nextAttemptAt;
+  const OutboxRow({
+    required this.accountId,
+    required this.clientMsgId,
+    required this.chatId,
+    required this.content,
+    required this.attempts,
+    required this.nextAttemptAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['account_id'] = Variable<String>(accountId);
+    map['client_msg_id'] = Variable<String>(clientMsgId);
+    map['chat_id'] = Variable<String>(chatId);
+    map['content'] = Variable<String>(content);
+    map['attempts'] = Variable<int>(attempts);
+    map['next_attempt_at'] = Variable<int>(nextAttemptAt);
+    return map;
+  }
+
+  OutboxCompanion toCompanion(bool nullToAbsent) {
+    return OutboxCompanion(
+      accountId: Value(accountId),
+      clientMsgId: Value(clientMsgId),
+      chatId: Value(chatId),
+      content: Value(content),
+      attempts: Value(attempts),
+      nextAttemptAt: Value(nextAttemptAt),
+    );
+  }
+
+  factory OutboxRow.fromJson(Map<String, dynamic> json, {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return OutboxRow(
+      accountId: serializer.fromJson<String>(json['accountId']),
+      clientMsgId: serializer.fromJson<String>(json['clientMsgId']),
+      chatId: serializer.fromJson<String>(json['chatId']),
+      content: serializer.fromJson<String>(json['content']),
+      attempts: serializer.fromJson<int>(json['attempts']),
+      nextAttemptAt: serializer.fromJson<int>(json['nextAttemptAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'accountId': serializer.toJson<String>(accountId),
+      'clientMsgId': serializer.toJson<String>(clientMsgId),
+      'chatId': serializer.toJson<String>(chatId),
+      'content': serializer.toJson<String>(content),
+      'attempts': serializer.toJson<int>(attempts),
+      'nextAttemptAt': serializer.toJson<int>(nextAttemptAt),
+    };
+  }
+
+  OutboxRow copyWith({
+    String? accountId,
+    String? clientMsgId,
+    String? chatId,
+    String? content,
+    int? attempts,
+    int? nextAttemptAt,
+  }) => OutboxRow(
+    accountId: accountId ?? this.accountId,
+    clientMsgId: clientMsgId ?? this.clientMsgId,
+    chatId: chatId ?? this.chatId,
+    content: content ?? this.content,
+    attempts: attempts ?? this.attempts,
+    nextAttemptAt: nextAttemptAt ?? this.nextAttemptAt,
+  );
+  OutboxRow copyWithCompanion(OutboxCompanion data) {
+    return OutboxRow(
+      accountId: data.accountId.present ? data.accountId.value : this.accountId,
+      clientMsgId: data.clientMsgId.present ? data.clientMsgId.value : this.clientMsgId,
+      chatId: data.chatId.present ? data.chatId.value : this.chatId,
+      content: data.content.present ? data.content.value : this.content,
+      attempts: data.attempts.present ? data.attempts.value : this.attempts,
+      nextAttemptAt: data.nextAttemptAt.present ? data.nextAttemptAt.value : this.nextAttemptAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('OutboxRow(')
+          ..write('accountId: $accountId, ')
+          ..write('clientMsgId: $clientMsgId, ')
+          ..write('chatId: $chatId, ')
+          ..write('content: $content, ')
+          ..write('attempts: $attempts, ')
+          ..write('nextAttemptAt: $nextAttemptAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(accountId, clientMsgId, chatId, content, attempts, nextAttemptAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is OutboxRow &&
+          other.accountId == this.accountId &&
+          other.clientMsgId == this.clientMsgId &&
+          other.chatId == this.chatId &&
+          other.content == this.content &&
+          other.attempts == this.attempts &&
+          other.nextAttemptAt == this.nextAttemptAt);
+}
+
+class OutboxCompanion extends UpdateCompanion<OutboxRow> {
+  final Value<String> accountId;
+  final Value<String> clientMsgId;
+  final Value<String> chatId;
+  final Value<String> content;
+  final Value<int> attempts;
+  final Value<int> nextAttemptAt;
+  final Value<int> rowid;
+  const OutboxCompanion({
+    this.accountId = const Value.absent(),
+    this.clientMsgId = const Value.absent(),
+    this.chatId = const Value.absent(),
+    this.content = const Value.absent(),
+    this.attempts = const Value.absent(),
+    this.nextAttemptAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  OutboxCompanion.insert({
+    required String accountId,
+    required String clientMsgId,
+    required String chatId,
+    required String content,
+    this.attempts = const Value.absent(),
+    this.nextAttemptAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : accountId = Value(accountId),
+       clientMsgId = Value(clientMsgId),
+       chatId = Value(chatId),
+       content = Value(content);
+  static Insertable<OutboxRow> custom({
+    Expression<String>? accountId,
+    Expression<String>? clientMsgId,
+    Expression<String>? chatId,
+    Expression<String>? content,
+    Expression<int>? attempts,
+    Expression<int>? nextAttemptAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (accountId != null) 'account_id': accountId,
+      if (clientMsgId != null) 'client_msg_id': clientMsgId,
+      if (chatId != null) 'chat_id': chatId,
+      if (content != null) 'content': content,
+      if (attempts != null) 'attempts': attempts,
+      if (nextAttemptAt != null) 'next_attempt_at': nextAttemptAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  OutboxCompanion copyWith({
+    Value<String>? accountId,
+    Value<String>? clientMsgId,
+    Value<String>? chatId,
+    Value<String>? content,
+    Value<int>? attempts,
+    Value<int>? nextAttemptAt,
+    Value<int>? rowid,
+  }) {
+    return OutboxCompanion(
+      accountId: accountId ?? this.accountId,
+      clientMsgId: clientMsgId ?? this.clientMsgId,
+      chatId: chatId ?? this.chatId,
+      content: content ?? this.content,
+      attempts: attempts ?? this.attempts,
+      nextAttemptAt: nextAttemptAt ?? this.nextAttemptAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (accountId.present) {
+      map['account_id'] = Variable<String>(accountId.value);
+    }
+    if (clientMsgId.present) {
+      map['client_msg_id'] = Variable<String>(clientMsgId.value);
+    }
+    if (chatId.present) {
+      map['chat_id'] = Variable<String>(chatId.value);
+    }
+    if (content.present) {
+      map['content'] = Variable<String>(content.value);
+    }
+    if (attempts.present) {
+      map['attempts'] = Variable<int>(attempts.value);
+    }
+    if (nextAttemptAt.present) {
+      map['next_attempt_at'] = Variable<int>(nextAttemptAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('OutboxCompanion(')
+          ..write('accountId: $accountId, ')
+          ..write('clientMsgId: $clientMsgId, ')
+          ..write('chatId: $chatId, ')
+          ..write('content: $content, ')
+          ..write('attempts: $attempts, ')
+          ..write('nextAttemptAt: $nextAttemptAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+abstract class _$AppDatabase extends GeneratedDatabase {
+  _$AppDatabase(QueryExecutor e) : super(e);
+  $AppDatabaseManager get managers => $AppDatabaseManager(this);
+  late final $AccountsTable accounts = $AccountsTable(this);
+  late final $ChatsTable chats = $ChatsTable(this);
+  late final $MessagesTable messages = $MessagesTable(this);
+  late final $OutboxTable outbox = $OutboxTable(this);
+  @override
+  Iterable<TableInfo<Table, Object?>> get allTables => allSchemaEntities.whereType<TableInfo<Table, Object?>>();
+  @override
+  List<DatabaseSchemaEntity> get allSchemaEntities => [accounts, chats, messages, outbox];
+}
+
+typedef $$AccountsTableCreateCompanionBuilder = AccountsCompanion Function({
+  required String id,
+  required String userId,
+  required String username,
+  required String domain,
+  required String apiBase,
+  Value<int> lastSeq,
+  Value<int> rowid,
+});
+typedef $$AccountsTableUpdateCompanionBuilder = AccountsCompanion Function({
+  Value<String> id,
+  Value<String> userId,
+  Value<String> username,
+  Value<String> domain,
+  Value<String> apiBase,
+  Value<int> lastSeq,
+  Value<int> rowid,
+});
+
+class $$AccountsTableFilterComposer extends Composer<_$AppDatabase, $AccountsTable> {
+  $$AccountsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(column: $table.id, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get userId =>
+      $composableBuilder(column: $table.userId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get username =>
+      $composableBuilder(column: $table.username, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get domain =>
+      $composableBuilder(column: $table.domain, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get apiBase =>
+      $composableBuilder(column: $table.apiBase, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get lastSeq =>
+      $composableBuilder(column: $table.lastSeq, builder: (column) => ColumnFilters(column));
+}
+
+class $$AccountsTableOrderingComposer extends Composer<_$AppDatabase, $AccountsTable> {
+  $$AccountsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(column: $table.id, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get userId =>
+      $composableBuilder(column: $table.userId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get username =>
+      $composableBuilder(column: $table.username, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get domain =>
+      $composableBuilder(column: $table.domain, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get apiBase =>
+      $composableBuilder(column: $table.apiBase, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get lastSeq =>
+      $composableBuilder(column: $table.lastSeq, builder: (column) => ColumnOrderings(column));
+}
+
+class $$AccountsTableAnnotationComposer extends Composer<_$AppDatabase, $AccountsTable> {
+  $$AccountsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id => $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get userId => $composableBuilder(column: $table.userId, builder: (column) => column);
+
+  GeneratedColumn<String> get username => $composableBuilder(column: $table.username, builder: (column) => column);
+
+  GeneratedColumn<String> get domain => $composableBuilder(column: $table.domain, builder: (column) => column);
+
+  GeneratedColumn<String> get apiBase => $composableBuilder(column: $table.apiBase, builder: (column) => column);
+
+  GeneratedColumn<int> get lastSeq => $composableBuilder(column: $table.lastSeq, builder: (column) => column);
+}
+
+class $$AccountsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $AccountsTable,
+          AccountRow,
+          $$AccountsTableFilterComposer,
+          $$AccountsTableOrderingComposer,
+          $$AccountsTableAnnotationComposer,
+          $$AccountsTableCreateCompanionBuilder,
+          $$AccountsTableUpdateCompanionBuilder,
+          (AccountRow, BaseReferences<_$AppDatabase, $AccountsTable, AccountRow>),
+          AccountRow,
+          PrefetchHooks Function()
+        > {
+  $$AccountsTableTableManager(_$AppDatabase db, $AccountsTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () => $$AccountsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () => $$AccountsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () => $$AccountsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> userId = const Value.absent(),
+                Value<String> username = const Value.absent(),
+                Value<String> domain = const Value.absent(),
+                Value<String> apiBase = const Value.absent(),
+                Value<int> lastSeq = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => AccountsCompanion(
+                id: id,
+                userId: userId,
+                username: username,
+                domain: domain,
+                apiBase: apiBase,
+                lastSeq: lastSeq,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String userId,
+                required String username,
+                required String domain,
+                required String apiBase,
+                Value<int> lastSeq = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => AccountsCompanion.insert(
+                id: id,
+                userId: userId,
+                username: username,
+                domain: domain,
+                apiBase: apiBase,
+                lastSeq: lastSeq,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$AccountsTable, AccountRow>(table),
+                  BaseReferences<_$AppDatabase, $AccountsTable, AccountRow>(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$AccountsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $AccountsTable,
+      AccountRow,
+      $$AccountsTableFilterComposer,
+      $$AccountsTableOrderingComposer,
+      $$AccountsTableAnnotationComposer,
+      $$AccountsTableCreateCompanionBuilder,
+      $$AccountsTableUpdateCompanionBuilder,
+      (AccountRow, BaseReferences<_$AppDatabase, $AccountsTable, AccountRow>),
+      AccountRow,
+      PrefetchHooks Function()
+    >;
+typedef $$ChatsTableCreateCompanionBuilder = ChatsCompanion Function({
+  required String accountId,
+  required String id,
+  required String type,
+  Value<String> title,
+  Value<String?> peerId,
+  Value<String?> peerAddress,
+  Value<String?> peerName,
+  Value<int> lastChatSeq,
+  Value<int> readUpTo,
+  Value<int> peerReadUpTo,
+  Value<int> unread,
+  Value<int> unreadMentions,
+  Value<bool> pinned,
+  Value<String> role,
+  Value<String> lastText,
+  Value<int> lastAt,
+  Value<int> rowid,
+});
+typedef $$ChatsTableUpdateCompanionBuilder = ChatsCompanion Function({
+  Value<String> accountId,
+  Value<String> id,
+  Value<String> type,
+  Value<String> title,
+  Value<String?> peerId,
+  Value<String?> peerAddress,
+  Value<String?> peerName,
+  Value<int> lastChatSeq,
+  Value<int> readUpTo,
+  Value<int> peerReadUpTo,
+  Value<int> unread,
+  Value<int> unreadMentions,
+  Value<bool> pinned,
+  Value<String> role,
+  Value<String> lastText,
+  Value<int> lastAt,
+  Value<int> rowid,
+});
+
+class $$ChatsTableFilterComposer extends Composer<_$AppDatabase, $ChatsTable> {
+  $$ChatsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get accountId =>
+      $composableBuilder(column: $table.accountId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get id => $composableBuilder(column: $table.id, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get type => $composableBuilder(column: $table.type, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get title =>
+      $composableBuilder(column: $table.title, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get peerId =>
+      $composableBuilder(column: $table.peerId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get peerAddress =>
+      $composableBuilder(column: $table.peerAddress, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get peerName =>
+      $composableBuilder(column: $table.peerName, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get lastChatSeq =>
+      $composableBuilder(column: $table.lastChatSeq, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get readUpTo =>
+      $composableBuilder(column: $table.readUpTo, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get peerReadUpTo =>
+      $composableBuilder(column: $table.peerReadUpTo, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get unread =>
+      $composableBuilder(column: $table.unread, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get unreadMentions =>
+      $composableBuilder(column: $table.unreadMentions, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<bool> get pinned =>
+      $composableBuilder(column: $table.pinned, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get role => $composableBuilder(column: $table.role, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get lastText =>
+      $composableBuilder(column: $table.lastText, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get lastAt =>
+      $composableBuilder(column: $table.lastAt, builder: (column) => ColumnFilters(column));
+}
+
+class $$ChatsTableOrderingComposer extends Composer<_$AppDatabase, $ChatsTable> {
+  $$ChatsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get accountId =>
+      $composableBuilder(column: $table.accountId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get id => $composableBuilder(column: $table.id, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get type =>
+      $composableBuilder(column: $table.type, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get title =>
+      $composableBuilder(column: $table.title, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get peerId =>
+      $composableBuilder(column: $table.peerId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get peerAddress =>
+      $composableBuilder(column: $table.peerAddress, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get peerName =>
+      $composableBuilder(column: $table.peerName, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get lastChatSeq =>
+      $composableBuilder(column: $table.lastChatSeq, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get readUpTo =>
+      $composableBuilder(column: $table.readUpTo, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get peerReadUpTo =>
+      $composableBuilder(column: $table.peerReadUpTo, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get unread =>
+      $composableBuilder(column: $table.unread, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get unreadMentions =>
+      $composableBuilder(column: $table.unreadMentions, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<bool> get pinned =>
+      $composableBuilder(column: $table.pinned, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get role =>
+      $composableBuilder(column: $table.role, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get lastText =>
+      $composableBuilder(column: $table.lastText, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get lastAt =>
+      $composableBuilder(column: $table.lastAt, builder: (column) => ColumnOrderings(column));
+}
+
+class $$ChatsTableAnnotationComposer extends Composer<_$AppDatabase, $ChatsTable> {
+  $$ChatsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get accountId => $composableBuilder(column: $table.accountId, builder: (column) => column);
+
+  GeneratedColumn<String> get id => $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get type => $composableBuilder(column: $table.type, builder: (column) => column);
+
+  GeneratedColumn<String> get title => $composableBuilder(column: $table.title, builder: (column) => column);
+
+  GeneratedColumn<String> get peerId => $composableBuilder(column: $table.peerId, builder: (column) => column);
+
+  GeneratedColumn<String> get peerAddress =>
+      $composableBuilder(column: $table.peerAddress, builder: (column) => column);
+
+  GeneratedColumn<String> get peerName => $composableBuilder(column: $table.peerName, builder: (column) => column);
+
+  GeneratedColumn<int> get lastChatSeq => $composableBuilder(column: $table.lastChatSeq, builder: (column) => column);
+
+  GeneratedColumn<int> get readUpTo => $composableBuilder(column: $table.readUpTo, builder: (column) => column);
+
+  GeneratedColumn<int> get peerReadUpTo => $composableBuilder(column: $table.peerReadUpTo, builder: (column) => column);
+
+  GeneratedColumn<int> get unread => $composableBuilder(column: $table.unread, builder: (column) => column);
+
+  GeneratedColumn<int> get unreadMentions =>
+      $composableBuilder(column: $table.unreadMentions, builder: (column) => column);
+
+  GeneratedColumn<bool> get pinned => $composableBuilder(column: $table.pinned, builder: (column) => column);
+
+  GeneratedColumn<String> get role => $composableBuilder(column: $table.role, builder: (column) => column);
+
+  GeneratedColumn<String> get lastText => $composableBuilder(column: $table.lastText, builder: (column) => column);
+
+  GeneratedColumn<int> get lastAt => $composableBuilder(column: $table.lastAt, builder: (column) => column);
+}
+
+class $$ChatsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $ChatsTable,
+          ChatRow,
+          $$ChatsTableFilterComposer,
+          $$ChatsTableOrderingComposer,
+          $$ChatsTableAnnotationComposer,
+          $$ChatsTableCreateCompanionBuilder,
+          $$ChatsTableUpdateCompanionBuilder,
+          (ChatRow, BaseReferences<_$AppDatabase, $ChatsTable, ChatRow>),
+          ChatRow,
+          PrefetchHooks Function()
+        > {
+  $$ChatsTableTableManager(_$AppDatabase db, $ChatsTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () => $$ChatsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () => $$ChatsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () => $$ChatsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> accountId = const Value.absent(),
+                Value<String> id = const Value.absent(),
+                Value<String> type = const Value.absent(),
+                Value<String> title = const Value.absent(),
+                Value<String?> peerId = const Value.absent(),
+                Value<String?> peerAddress = const Value.absent(),
+                Value<String?> peerName = const Value.absent(),
+                Value<int> lastChatSeq = const Value.absent(),
+                Value<int> readUpTo = const Value.absent(),
+                Value<int> peerReadUpTo = const Value.absent(),
+                Value<int> unread = const Value.absent(),
+                Value<int> unreadMentions = const Value.absent(),
+                Value<bool> pinned = const Value.absent(),
+                Value<String> role = const Value.absent(),
+                Value<String> lastText = const Value.absent(),
+                Value<int> lastAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ChatsCompanion(
+                accountId: accountId,
+                id: id,
+                type: type,
+                title: title,
+                peerId: peerId,
+                peerAddress: peerAddress,
+                peerName: peerName,
+                lastChatSeq: lastChatSeq,
+                readUpTo: readUpTo,
+                peerReadUpTo: peerReadUpTo,
+                unread: unread,
+                unreadMentions: unreadMentions,
+                pinned: pinned,
+                role: role,
+                lastText: lastText,
+                lastAt: lastAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String accountId,
+                required String id,
+                required String type,
+                Value<String> title = const Value.absent(),
+                Value<String?> peerId = const Value.absent(),
+                Value<String?> peerAddress = const Value.absent(),
+                Value<String?> peerName = const Value.absent(),
+                Value<int> lastChatSeq = const Value.absent(),
+                Value<int> readUpTo = const Value.absent(),
+                Value<int> peerReadUpTo = const Value.absent(),
+                Value<int> unread = const Value.absent(),
+                Value<int> unreadMentions = const Value.absent(),
+                Value<bool> pinned = const Value.absent(),
+                Value<String> role = const Value.absent(),
+                Value<String> lastText = const Value.absent(),
+                Value<int> lastAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ChatsCompanion.insert(
+                accountId: accountId,
+                id: id,
+                type: type,
+                title: title,
+                peerId: peerId,
+                peerAddress: peerAddress,
+                peerName: peerName,
+                lastChatSeq: lastChatSeq,
+                readUpTo: readUpTo,
+                peerReadUpTo: peerReadUpTo,
+                unread: unread,
+                unreadMentions: unreadMentions,
+                pinned: pinned,
+                role: role,
+                lastText: lastText,
+                lastAt: lastAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$ChatsTable, ChatRow>(table),
+                  BaseReferences<_$AppDatabase, $ChatsTable, ChatRow>(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ChatsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $ChatsTable,
+      ChatRow,
+      $$ChatsTableFilterComposer,
+      $$ChatsTableOrderingComposer,
+      $$ChatsTableAnnotationComposer,
+      $$ChatsTableCreateCompanionBuilder,
+      $$ChatsTableUpdateCompanionBuilder,
+      (ChatRow, BaseReferences<_$AppDatabase, $ChatsTable, ChatRow>),
+      ChatRow,
+      PrefetchHooks Function()
+    >;
+typedef $$MessagesTableCreateCompanionBuilder = MessagesCompanion Function({
+  required String accountId,
+  required String clientMsgId,
+  Value<String?> id,
+  required String chatId,
+  Value<int?> chatSeq,
+  required String senderId,
+  required String sender,
+  required int createdAt,
+  Value<int?> editedAt,
+  Value<int> revision,
+  Value<bool> deleted,
+  required String content,
+  Value<String> reactions,
+  Value<int> status,
+  Value<int> rowid,
+});
+typedef $$MessagesTableUpdateCompanionBuilder = MessagesCompanion Function({
+  Value<String> accountId,
+  Value<String> clientMsgId,
+  Value<String?> id,
+  Value<String> chatId,
+  Value<int?> chatSeq,
+  Value<String> senderId,
+  Value<String> sender,
+  Value<int> createdAt,
+  Value<int?> editedAt,
+  Value<int> revision,
+  Value<bool> deleted,
+  Value<String> content,
+  Value<String> reactions,
+  Value<int> status,
+  Value<int> rowid,
+});
+
+class $$MessagesTableFilterComposer extends Composer<_$AppDatabase, $MessagesTable> {
+  $$MessagesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get accountId =>
+      $composableBuilder(column: $table.accountId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get clientMsgId =>
+      $composableBuilder(column: $table.clientMsgId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get id => $composableBuilder(column: $table.id, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get chatId =>
+      $composableBuilder(column: $table.chatId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get chatSeq =>
+      $composableBuilder(column: $table.chatSeq, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get senderId =>
+      $composableBuilder(column: $table.senderId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get sender =>
+      $composableBuilder(column: $table.sender, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get editedAt =>
+      $composableBuilder(column: $table.editedAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get revision =>
+      $composableBuilder(column: $table.revision, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<bool> get deleted =>
+      $composableBuilder(column: $table.deleted, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get content =>
+      $composableBuilder(column: $table.content, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get reactions =>
+      $composableBuilder(column: $table.reactions, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => ColumnFilters(column));
+}
+
+class $$MessagesTableOrderingComposer extends Composer<_$AppDatabase, $MessagesTable> {
+  $$MessagesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get accountId =>
+      $composableBuilder(column: $table.accountId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get clientMsgId =>
+      $composableBuilder(column: $table.clientMsgId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get id => $composableBuilder(column: $table.id, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get chatId =>
+      $composableBuilder(column: $table.chatId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get chatSeq =>
+      $composableBuilder(column: $table.chatSeq, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get senderId =>
+      $composableBuilder(column: $table.senderId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get sender =>
+      $composableBuilder(column: $table.sender, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get editedAt =>
+      $composableBuilder(column: $table.editedAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get revision =>
+      $composableBuilder(column: $table.revision, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<bool> get deleted =>
+      $composableBuilder(column: $table.deleted, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get content =>
+      $composableBuilder(column: $table.content, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get reactions =>
+      $composableBuilder(column: $table.reactions, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => ColumnOrderings(column));
+}
+
+class $$MessagesTableAnnotationComposer extends Composer<_$AppDatabase, $MessagesTable> {
+  $$MessagesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get accountId => $composableBuilder(column: $table.accountId, builder: (column) => column);
+
+  GeneratedColumn<String> get clientMsgId =>
+      $composableBuilder(column: $table.clientMsgId, builder: (column) => column);
+
+  GeneratedColumn<String> get id => $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get chatId => $composableBuilder(column: $table.chatId, builder: (column) => column);
+
+  GeneratedColumn<int> get chatSeq => $composableBuilder(column: $table.chatSeq, builder: (column) => column);
+
+  GeneratedColumn<String> get senderId => $composableBuilder(column: $table.senderId, builder: (column) => column);
+
+  GeneratedColumn<String> get sender => $composableBuilder(column: $table.sender, builder: (column) => column);
+
+  GeneratedColumn<int> get createdAt => $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<int> get editedAt => $composableBuilder(column: $table.editedAt, builder: (column) => column);
+
+  GeneratedColumn<int> get revision => $composableBuilder(column: $table.revision, builder: (column) => column);
+
+  GeneratedColumn<bool> get deleted => $composableBuilder(column: $table.deleted, builder: (column) => column);
+
+  GeneratedColumn<String> get content => $composableBuilder(column: $table.content, builder: (column) => column);
+
+  GeneratedColumn<String> get reactions => $composableBuilder(column: $table.reactions, builder: (column) => column);
+
+  GeneratedColumn<int> get status => $composableBuilder(column: $table.status, builder: (column) => column);
+}
+
+class $$MessagesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $MessagesTable,
+          MessageRow,
+          $$MessagesTableFilterComposer,
+          $$MessagesTableOrderingComposer,
+          $$MessagesTableAnnotationComposer,
+          $$MessagesTableCreateCompanionBuilder,
+          $$MessagesTableUpdateCompanionBuilder,
+          (MessageRow, BaseReferences<_$AppDatabase, $MessagesTable, MessageRow>),
+          MessageRow,
+          PrefetchHooks Function()
+        > {
+  $$MessagesTableTableManager(_$AppDatabase db, $MessagesTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () => $$MessagesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () => $$MessagesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () => $$MessagesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> accountId = const Value.absent(),
+                Value<String> clientMsgId = const Value.absent(),
+                Value<String?> id = const Value.absent(),
+                Value<String> chatId = const Value.absent(),
+                Value<int?> chatSeq = const Value.absent(),
+                Value<String> senderId = const Value.absent(),
+                Value<String> sender = const Value.absent(),
+                Value<int> createdAt = const Value.absent(),
+                Value<int?> editedAt = const Value.absent(),
+                Value<int> revision = const Value.absent(),
+                Value<bool> deleted = const Value.absent(),
+                Value<String> content = const Value.absent(),
+                Value<String> reactions = const Value.absent(),
+                Value<int> status = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => MessagesCompanion(
+                accountId: accountId,
+                clientMsgId: clientMsgId,
+                id: id,
+                chatId: chatId,
+                chatSeq: chatSeq,
+                senderId: senderId,
+                sender: sender,
+                createdAt: createdAt,
+                editedAt: editedAt,
+                revision: revision,
+                deleted: deleted,
+                content: content,
+                reactions: reactions,
+                status: status,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String accountId,
+                required String clientMsgId,
+                Value<String?> id = const Value.absent(),
+                required String chatId,
+                Value<int?> chatSeq = const Value.absent(),
+                required String senderId,
+                required String sender,
+                required int createdAt,
+                Value<int?> editedAt = const Value.absent(),
+                Value<int> revision = const Value.absent(),
+                Value<bool> deleted = const Value.absent(),
+                required String content,
+                Value<String> reactions = const Value.absent(),
+                Value<int> status = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => MessagesCompanion.insert(
+                accountId: accountId,
+                clientMsgId: clientMsgId,
+                id: id,
+                chatId: chatId,
+                chatSeq: chatSeq,
+                senderId: senderId,
+                sender: sender,
+                createdAt: createdAt,
+                editedAt: editedAt,
+                revision: revision,
+                deleted: deleted,
+                content: content,
+                reactions: reactions,
+                status: status,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$MessagesTable, MessageRow>(table),
+                  BaseReferences<_$AppDatabase, $MessagesTable, MessageRow>(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$MessagesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $MessagesTable,
+      MessageRow,
+      $$MessagesTableFilterComposer,
+      $$MessagesTableOrderingComposer,
+      $$MessagesTableAnnotationComposer,
+      $$MessagesTableCreateCompanionBuilder,
+      $$MessagesTableUpdateCompanionBuilder,
+      (MessageRow, BaseReferences<_$AppDatabase, $MessagesTable, MessageRow>),
+      MessageRow,
+      PrefetchHooks Function()
+    >;
+typedef $$OutboxTableCreateCompanionBuilder = OutboxCompanion Function({
+  required String accountId,
+  required String clientMsgId,
+  required String chatId,
+  required String content,
+  Value<int> attempts,
+  Value<int> nextAttemptAt,
+  Value<int> rowid,
+});
+typedef $$OutboxTableUpdateCompanionBuilder = OutboxCompanion Function({
+  Value<String> accountId,
+  Value<String> clientMsgId,
+  Value<String> chatId,
+  Value<String> content,
+  Value<int> attempts,
+  Value<int> nextAttemptAt,
+  Value<int> rowid,
+});
+
+class $$OutboxTableFilterComposer extends Composer<_$AppDatabase, $OutboxTable> {
+  $$OutboxTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get accountId =>
+      $composableBuilder(column: $table.accountId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get clientMsgId =>
+      $composableBuilder(column: $table.clientMsgId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get chatId =>
+      $composableBuilder(column: $table.chatId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get content =>
+      $composableBuilder(column: $table.content, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get attempts =>
+      $composableBuilder(column: $table.attempts, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get nextAttemptAt =>
+      $composableBuilder(column: $table.nextAttemptAt, builder: (column) => ColumnFilters(column));
+}
+
+class $$OutboxTableOrderingComposer extends Composer<_$AppDatabase, $OutboxTable> {
+  $$OutboxTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get accountId =>
+      $composableBuilder(column: $table.accountId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get clientMsgId =>
+      $composableBuilder(column: $table.clientMsgId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get chatId =>
+      $composableBuilder(column: $table.chatId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get content =>
+      $composableBuilder(column: $table.content, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get attempts =>
+      $composableBuilder(column: $table.attempts, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get nextAttemptAt =>
+      $composableBuilder(column: $table.nextAttemptAt, builder: (column) => ColumnOrderings(column));
+}
+
+class $$OutboxTableAnnotationComposer extends Composer<_$AppDatabase, $OutboxTable> {
+  $$OutboxTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get accountId => $composableBuilder(column: $table.accountId, builder: (column) => column);
+
+  GeneratedColumn<String> get clientMsgId =>
+      $composableBuilder(column: $table.clientMsgId, builder: (column) => column);
+
+  GeneratedColumn<String> get chatId => $composableBuilder(column: $table.chatId, builder: (column) => column);
+
+  GeneratedColumn<String> get content => $composableBuilder(column: $table.content, builder: (column) => column);
+
+  GeneratedColumn<int> get attempts => $composableBuilder(column: $table.attempts, builder: (column) => column);
+
+  GeneratedColumn<int> get nextAttemptAt =>
+      $composableBuilder(column: $table.nextAttemptAt, builder: (column) => column);
+}
+
+class $$OutboxTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $OutboxTable,
+          OutboxRow,
+          $$OutboxTableFilterComposer,
+          $$OutboxTableOrderingComposer,
+          $$OutboxTableAnnotationComposer,
+          $$OutboxTableCreateCompanionBuilder,
+          $$OutboxTableUpdateCompanionBuilder,
+          (OutboxRow, BaseReferences<_$AppDatabase, $OutboxTable, OutboxRow>),
+          OutboxRow,
+          PrefetchHooks Function()
+        > {
+  $$OutboxTableTableManager(_$AppDatabase db, $OutboxTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () => $$OutboxTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () => $$OutboxTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () => $$OutboxTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> accountId = const Value.absent(),
+                Value<String> clientMsgId = const Value.absent(),
+                Value<String> chatId = const Value.absent(),
+                Value<String> content = const Value.absent(),
+                Value<int> attempts = const Value.absent(),
+                Value<int> nextAttemptAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => OutboxCompanion(
+                accountId: accountId,
+                clientMsgId: clientMsgId,
+                chatId: chatId,
+                content: content,
+                attempts: attempts,
+                nextAttemptAt: nextAttemptAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String accountId,
+                required String clientMsgId,
+                required String chatId,
+                required String content,
+                Value<int> attempts = const Value.absent(),
+                Value<int> nextAttemptAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => OutboxCompanion.insert(
+                accountId: accountId,
+                clientMsgId: clientMsgId,
+                chatId: chatId,
+                content: content,
+                attempts: attempts,
+                nextAttemptAt: nextAttemptAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$OutboxTable, OutboxRow>(table),
+                  BaseReferences<_$AppDatabase, $OutboxTable, OutboxRow>(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$OutboxTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $OutboxTable,
+      OutboxRow,
+      $$OutboxTableFilterComposer,
+      $$OutboxTableOrderingComposer,
+      $$OutboxTableAnnotationComposer,
+      $$OutboxTableCreateCompanionBuilder,
+      $$OutboxTableUpdateCompanionBuilder,
+      (OutboxRow, BaseReferences<_$AppDatabase, $OutboxTable, OutboxRow>),
+      OutboxRow,
+      PrefetchHooks Function()
+    >;
+
+class $AppDatabaseManager {
+  final _$AppDatabase _db;
+  $AppDatabaseManager(this._db);
+  $$AccountsTableTableManager get accounts => $$AccountsTableTableManager(_db, _db.accounts);
+  $$ChatsTableTableManager get chats => $$ChatsTableTableManager(_db, _db.chats);
+  $$MessagesTableTableManager get messages => $$MessagesTableTableManager(_db, _db.messages);
+  $$OutboxTableTableManager get outbox => $$OutboxTableTableManager(_db, _db.outbox);
+}

@@ -1,0 +1,271 @@
+// Модели протокола Burrow v1 (docs/openapi.yaml в репозитории сервера).
+// Написаны руками: их немного. Если разрастутся — генерировать из openapi.yaml.
+
+class ServerInfo {
+  ServerInfo({
+    required this.server,
+    required this.api,
+    required this.version,
+    required this.registration,
+    required this.maxFileMb,
+  });
+
+  factory ServerInfo.fromJson(Map<String, dynamic> j) => ServerInfo(
+    server: j['server'] as String,
+    api: j['api'] as String,
+    version: j['version'] as String? ?? '',
+    registration: j['registration'] as String? ?? 'invite_only',
+    maxFileMb: (j['limits']?['max_file_mb'] as num?)?.toInt() ?? 0,
+  );
+
+  final String server;
+  final String api;
+  final String version;
+  final String registration; // invite_only | open | closed
+  final int maxFileMb;
+}
+
+class User {
+  User({
+    required this.id,
+    required this.username,
+    required this.address,
+    required this.displayName,
+    this.bio = '',
+    this.avatarMedia,
+    this.isBot = false,
+  });
+
+  factory User.fromJson(Map<String, dynamic> j) => User(
+    id: j['id'] as String,
+    username: j['username'] as String,
+    address: j['address'] as String,
+    displayName: j['display_name'] as String? ?? '',
+    bio: j['bio'] as String? ?? '',
+    avatarMedia: j['avatar_media'] as String?,
+    isBot: j['is_bot'] as bool? ?? false,
+  );
+
+  final String id;
+  final String username;
+  final String address; // @user@domain
+  final String displayName;
+  final String bio;
+  final String? avatarMedia;
+  final bool isBot;
+
+  String get title => displayName.isNotEmpty ? displayName : username;
+}
+
+class Entity {
+  Entity({required this.type, required this.offset, required this.length, this.url, this.userId, this.address});
+
+  factory Entity.fromJson(Map<String, dynamic> j) => Entity(
+    type: j['type'] as String,
+    offset: (j['offset'] as num).toInt(),
+    length: (j['length'] as num).toInt(),
+    url: j['url'] as String?,
+    userId: j['user_id'] as String?,
+    address: j['address'] as String?,
+  );
+
+  final String type; // bold | italic | code | pre | link | mention | spoiler | strike
+  final int offset; // UTF-16
+  final int length;
+  final String? url;
+  final String? userId; // mention: свой сервер
+  final String? address; // mention: всегда @user@domain
+
+  // user_id и address хранятся локально, чтобы упоминание открывало профиль.
+  // Сервер присланные клиентом упоминания всё равно отбрасывает и размечает текст сам.
+  Map<String, dynamic> toJson() => {
+    'type': type,
+    'offset': offset,
+    'length': length,
+    if (url != null) 'url': url,
+    if (userId != null) 'user_id': userId,
+    if (address != null) 'address': address,
+  };
+}
+
+class Content {
+  Content({required this.type, this.text = '', this.entities = const [], this.media = const []});
+
+  factory Content.text(String text) => Content(type: 'text', text: text);
+
+  factory Content.fromJson(Map<String, dynamic> j) => Content(
+    type: j['type'] as String? ?? 'text',
+    text: j['text'] as String? ?? '',
+    entities: [for (final e in (j['entities'] as List? ?? const [])) Entity.fromJson(e as Map<String, dynamic>)],
+    media: [for (final m in (j['media'] as List? ?? const [])) m as String],
+  );
+
+  final String type;
+  final String text;
+  final List<Entity> entities;
+  final List<String> media;
+
+  Map<String, dynamic> toJson() => {
+    'type': type,
+    if (text.isNotEmpty) 'text': text,
+    if (entities.isNotEmpty) 'entities': [for (final e in entities) e.toJson()],
+    if (media.isNotEmpty) 'media': media,
+  };
+}
+
+class Message {
+  Message({
+    required this.id,
+    required this.clientMsgId,
+    required this.chatId,
+    required this.chatSeq,
+    required this.senderId,
+    required this.sender,
+    required this.createdAt,
+    required this.revision,
+    required this.deleted,
+    required this.content,
+    required this.reactions,
+    this.editedAt,
+    this.replyTo,
+  });
+
+  factory Message.fromJson(Map<String, dynamic> j) => Message(
+    id: j['id'] as String,
+    clientMsgId: j['client_msg_id'] as String,
+    chatId: j['chat_id'] as String,
+    chatSeq: (j['chat_seq'] as num).toInt(),
+    senderId: j['sender_id'] as String,
+    sender: j['sender'] as String,
+    createdAt: (j['created_at'] as num).toInt(),
+    editedAt: (j['edited_at'] as num?)?.toInt(),
+    revision: (j['revision'] as num?)?.toInt() ?? 0,
+    deleted: j['deleted'] as bool? ?? false,
+    replyTo: j['reply_to'] as String?,
+    content: Content.fromJson(j['content'] as Map<String, dynamic>? ?? const {}),
+    reactions: {
+      for (final e in (j['reactions'] as Map<String, dynamic>? ?? const {}).entries) e.key: (e.value as num).toInt(),
+    },
+  );
+
+  final String id;
+  final String clientMsgId;
+  final String chatId;
+  final int chatSeq;
+  final String senderId;
+  final String sender;
+  final int createdAt;
+  final int? editedAt;
+  final int revision;
+  final bool deleted;
+  final String? replyTo;
+  final Content content;
+  final Map<String, int> reactions;
+}
+
+class Chat {
+  Chat({
+    required this.id,
+    required this.type,
+    required this.title,
+    required this.lastChatSeq,
+    required this.readUpTo,
+    required this.unread,
+    required this.unreadMentions,
+    required this.pinned,
+    required this.archived,
+    required this.role,
+    required this.createdAt,
+    this.peer,
+  });
+
+  factory Chat.fromJson(Map<String, dynamic> j) {
+    final me = j['me'] as Map<String, dynamic>? ?? const {};
+    return Chat(
+      id: j['id'] as String,
+      type: j['type'] as String,
+      title: j['title'] as String? ?? '',
+      lastChatSeq: (j['last_chat_seq'] as num?)?.toInt() ?? 0,
+      readUpTo: (me['read_up_to'] as num?)?.toInt() ?? 0,
+      unread: (j['unread_count'] as num?)?.toInt() ?? 0,
+      unreadMentions: (j['unread_mentions'] as num?)?.toInt() ?? 0,
+      pinned: me['pinned'] as bool? ?? false,
+      archived: me['archived'] as bool? ?? false,
+      role: me['role'] as String? ?? 'member',
+      createdAt: (j['created_at'] as num?)?.toInt() ?? 0,
+      peer: j['peer'] == null ? null : User.fromJson(j['peer'] as Map<String, dynamic>),
+    );
+  }
+
+  final String id;
+  final String type; // saved | direct | group | channel
+  final String title;
+  final int lastChatSeq;
+  final int readUpTo;
+  final int unread;
+  final int unreadMentions;
+  final bool pinned;
+  final bool archived;
+  final String role;
+  final int createdAt;
+  final User? peer;
+}
+
+class SyncEvent {
+  SyncEvent({required this.seq, required this.type, required this.data});
+
+  factory SyncEvent.fromJson(Map<String, dynamic> j) => SyncEvent(
+    seq: (j['seq'] as num?)?.toInt() ?? 0,
+    type: j['type'] as String,
+    data: (j['data'] as Map<String, dynamic>?) ?? const {},
+  );
+
+  final int seq; // 0 у летучих событий (typing, presence)
+  final String type;
+  final Map<String, dynamic> data;
+}
+
+class SyncPage {
+  SyncPage({required this.events, required this.nextSince, required this.hasMore, required this.reset});
+
+  factory SyncPage.fromJson(Map<String, dynamic> j) => SyncPage(
+    events: [for (final e in (j['events'] as List? ?? const [])) SyncEvent.fromJson(e as Map<String, dynamic>)],
+    nextSince: (j['next_since'] as num?)?.toInt() ?? 0,
+    hasMore: j['has_more'] as bool? ?? false,
+    reset: j['reset'] as bool? ?? false,
+  );
+
+  final List<SyncEvent> events;
+  final int nextSince;
+  final bool hasMore;
+  final bool reset;
+}
+
+class LoginResult {
+  LoginResult({required this.token, required this.deviceId, required this.user});
+
+  factory LoginResult.fromJson(Map<String, dynamic> j) => LoginResult(
+    token: j['session_token'] as String,
+    deviceId: j['device_id'] as String,
+    user: User.fromJson(j['user'] as Map<String, dynamic>),
+  );
+
+  final String token;
+  final String deviceId;
+  final User user;
+}
+
+/// Ошибка API со стабильным кодом (`invite_required`, `rate_limited`…).
+class ApiException implements Exception {
+  ApiException(this.status, this.code, this.message);
+
+  final int status;
+  final String code;
+  final String message;
+
+  /// Повторять бессмысленно: сервер ответил осознанным отказом.
+  bool get isPermanent => status >= 400 && status < 500 && status != 408 && status != 429;
+
+  @override
+  String toString() => message;
+}

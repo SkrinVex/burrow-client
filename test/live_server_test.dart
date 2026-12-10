@@ -1,0 +1,90 @@
+// Сквозной тест против настоящего сервера Burrow. Запускается, только если задан
+// BURROW_TEST_SERVER (адрес) и BURROW_TEST_INVITES (два инвайта через запятую):
+//   burrow invite create … ; BURROW_TEST_SERVER=http://127.0.0.1:8080 BURROW_TEST_INVITES=a,b flutter test test/live_server_test.dart
+import 'dart:io';
+import 'dart:math';
+
+import 'package:burrow/core/api/api_client.dart';
+import 'package:burrow/core/db/database.dart';
+import 'package:burrow/core/sync/sync_engine.dart';
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  final server = Platform.environment['BURROW_TEST_SERVER'];
+  final invites = Platform.environment['BURROW_TEST_INVITES']?.split(',');
+
+  test('два клиента переписываются через настоящий сервер', () async {
+    final info = await ApiClient.discover(server!);
+    final suffix = Random().nextInt(1 << 20);
+
+    Future<(SyncEngine, AppDatabase, AccountInfo)> client(String name, String invite) async {
+      final res = await ApiClient(apiBase: info.api)
+          .register(username: '$name$suffix', password: 'password123', invite: invite);
+      final acc = AccountInfo(
+        id: '${res.user.username}@${info.server}',
+        userId: res.user.id,
+        username: res.user.username,
+        domain: info.server,
+        apiBase: info.api,
+        token: res.token,
+        deviceId: res.deviceId,
+      );
+      final db = AppDatabase(NativeDatabase.memory());
+      await db
+          .into(db.accounts)
+          .insert(
+            AccountsCompanion.insert(
+              id: acc.id,
+              userId: acc.userId,
+              username: acc.username,
+              domain: acc.domain,
+              apiBase: acc.apiBase,
+            ),
+          );
+      final engine = SyncEngine(
+        db: db,
+        api: ApiClient(apiBase: info.api, token: acc.token),
+        account: acc,
+      )..start();
+      return (engine, db, acc);
+    }
+
+    final (alice, aliceDb, aliceAcc) = await client('alice', invites![0]);
+    final (bob, bobDb, bobAcc) = await client('bob', invites[1]);
+    Future<void> live(SyncEngine e) async {
+      if (e.state == ConnState.live) return;
+      await e.states.firstWhere((s) => s == ConnState.live).timeout(const Duration(seconds: 5));
+    }
+
+    await live(alice);
+    await live(bob);
+
+    final chat = await ApiClient(apiBase: info.api, token: aliceAcc.token).openDirect(bobAcc.username);
+    await alice.sendText(chat.id, 'привет, @${bobAcc.username}!');
+
+    // У Боба сообщение приходит по WebSocket, с упоминанием и счётчиком «@».
+    final row = await bobDb
+        .watchMessages(bobAcc.id, chat.id)
+        .firstWhere((l) => l.isNotEmpty)
+        .timeout(const Duration(seconds: 5));
+    expect(row.single.content, contains('"user_id":"${bobAcc.userId}"'));
+    final bobChat = await bobDb.watchChat(bobAcc.id, chat.id).firstWhere((c) => c != null && c.unreadMentions == 1);
+    expect(bobChat!.unread, 1);
+
+    // Боб прочитал — у Алисы ✓✓, и у неё одно сообщение, а не два (ответ на POST + эхо).
+    await bob.markRead(chat.id, 1);
+    final aliceChat = await aliceDb
+        .watchChat(aliceAcc.id, chat.id)
+        .firstWhere((c) => c != null && c.peerReadUpTo >= 1)
+        .timeout(const Duration(seconds: 5));
+    expect(aliceChat, isNotNull);
+    expect(await aliceDb.select(aliceDb.messages).get(), hasLength(1));
+    expect((await aliceDb.select(aliceDb.messages).getSingle()).status, MsgStatus.sent);
+
+    await alice.dispose();
+    await bob.dispose();
+    await aliceDb.close();
+    await bobDb.close();
+  }, skip: server == null || invites == null ? 'нет BURROW_TEST_SERVER' : false);
+}

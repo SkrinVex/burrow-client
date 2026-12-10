@@ -37,10 +37,14 @@ jobs:
           channel: stable
           cache: true
       - run: flutter build apk --debug
+      # APK — для ручной проверки; хранится недолго, а нехватка квоты на
+      # артефакты не считается ошибкой сборки.
       - uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: burrow-android-debug
           path: build/app/outputs/flutter-apk/app-debug.apk
+          retention-days: 3
 
   linux:
     needs: check

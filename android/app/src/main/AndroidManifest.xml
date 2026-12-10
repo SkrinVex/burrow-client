@@ -1,8 +1,16 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Без этого разрешения релизная сборка не выходит в сеть
+         (в debug и profile Flutter добавляет его сам). -->
+    <uses-permission android:name="android.permission.INTERNET"/>
+
     <application
-        android:label="burrow"
+        android:label="Burrow"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:networkSecurityConfig="@xml/network_security_config">
         <activity
             android:name=".MainActivity"
             android:exported="true"

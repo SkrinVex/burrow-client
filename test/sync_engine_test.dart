@@ -19,6 +19,7 @@ class FakeApi implements BurrowApi {
   int sendCalls = 0;
   Completer<void>? holdSend; // задержать ответ на POST
   Object? sendError;
+  String? lastReplyTo;
 
   Map<String, dynamic> msgJson(String clientId, String sender, String text, {int? seq, int revision = 0}) => {
     'id': 'srv-$clientId',
@@ -43,11 +44,14 @@ class FakeApi implements BurrowApi {
       SyncPage(events: log.where((e) => e.seq > since).toList(), nextSince: log.length, hasMore: false, reset: false);
 
   @override
-  Future<Message> send(String chatId, String clientMsgId, Content content) async {
+  Future<Message> send(String chatId, String clientMsgId, Content content, {String? replyTo}) async {
     sendCalls++;
+    lastReplyTo = replyTo;
     if (sendError != null) throw sendError!;
     final existing = log.where((e) => e.type == 'message.new' && e.data['client_msg_id'] == clientMsgId);
-    final json = existing.isNotEmpty ? existing.first.data : msgJson(clientMsgId, me, content.text);
+    final json = existing.isNotEmpty
+        ? existing.first.data
+        : {...msgJson(clientMsgId, me, content.text), 'reply_to': ?replyTo};
     if (existing.isEmpty) push('message.new', json);
     await holdSend?.future;
     return Message.fromJson(json);
@@ -242,5 +246,48 @@ void main() {
     final d = [for (var i = 0; i < 8; i++) engine.backoff(i).inMilliseconds];
     expect(d.first, inInclusiveRange(800, 1200));
     expect(d.last, inInclusiveRange(24000, 36000));
+  });
+
+  test('ответ: reply_to уходит на сервер и сохраняется локально, переживает повтор', () async {
+    await engine.handleLive(api.push('message.new', api.msgJson('q1', peer, 'вопрос')));
+    api.sendError = ApiException.network();
+    final id = await engine.sendText(chatId, 'ответ', replyTo: 'srv-q1');
+    await engine.pumpOutbox();
+    var row = await (db.select(db.messages)..where((m) => m.clientMsgId.equals(id))).getSingle();
+    expect(row.replyTo, 'srv-q1');
+    expect(row.status, MsgStatus.sending, reason: 'сетевая ошибка — повторим позже');
+
+    api.sendError = null;
+    await db.update(db.outbox).write(const OutboxCompanion(nextAttemptAt: Value(0)));
+    await engine.pumpOutbox();
+    expect(api.lastReplyTo, 'srv-q1');
+    row = await (db.select(db.messages)..where((m) => m.clientMsgId.equals(id))).getSingle();
+    expect(row.status, MsgStatus.sent);
+    expect(row.replyTo, 'srv-q1');
+  });
+
+  test('любая ошибка отправки, не только ApiException, оставляет сообщение в очереди', () async {
+    api.sendError = StateError('boom');
+    await engine.sendText(chatId, 'привет');
+    await engine.pumpOutbox();
+    expect(await db.select(db.outbox).get(), hasLength(1));
+    expect((await db.select(db.messages).getSingle()).status, MsgStatus.sending);
+  });
+
+  test('битое событие пропускается, синхронизация идёт дальше', () async {
+    await engine.applyEvents([
+      api.push('message.new', {'id': 1, 'chat_id': null}),
+      api.push('message.new', api.msgJson('ok', peer, 'дошло')),
+    ]);
+    expect(await lastSeq(), 2);
+    expect((await db.select(db.messages).getSingle()).content, contains('дошло'));
+  });
+
+  test('выход стирает данные аккаунта', () async {
+    await engine.handleLive(api.push('message.new', api.msgJson('a', peer, 'секрет')));
+    await db.wipeAccount(acc);
+    expect(await db.select(db.messages).get(), isEmpty);
+    expect(await db.select(db.chats).get(), isEmpty);
+    expect(await db.select(db.accounts).get(), isEmpty);
   });
 }

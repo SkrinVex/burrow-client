@@ -40,8 +40,8 @@ class User {
     id: j['id'] as String,
     username: j['username'] as String,
     address: j['address'] as String,
-    displayName: j['display_name'] as String? ?? '',
-    bio: j['bio'] as String? ?? '',
+    displayName: cleanName(j['display_name'] as String? ?? ''),
+    bio: cleanName(j['bio'] as String? ?? '', multiline: true),
     avatarMedia: j['avatar_media'] as String?,
     isBot: j['is_bot'] as bool? ?? false,
   );
@@ -184,7 +184,7 @@ class Chat {
     return Chat(
       id: j['id'] as String,
       type: j['type'] as String,
-      title: j['title'] as String? ?? '',
+      title: cleanName(j['title'] as String? ?? ''),
       lastChatSeq: (j['last_chat_seq'] as num?)?.toInt() ?? 0,
       readUpTo: (me['read_up_to'] as num?)?.toInt() ?? 0,
       unread: (j['unread_count'] as num?)?.toInt() ?? 0,
@@ -259,6 +259,9 @@ class LoginResult {
 class ApiException implements Exception {
   ApiException(this.status, this.code, this.message);
 
+  /// Нет связи или ответ, который не удалось разобрать: можно повторить.
+  ApiException.network() : this(0, 'network', 'Нет связи с сервером');
+
   final int status;
   final String code;
   final String message;
@@ -269,3 +272,14 @@ class ApiException implements Exception {
   @override
   String toString() => message;
 }
+
+final _invisible = RegExp(
+  '[\u0000-\u0008\u000B-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]',
+);
+final _invisibleLine = RegExp('[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]');
+
+/// Имя или описание от сервера без управляющих и bidi-символов: имя с U+202E
+/// не сможет показаться задом наперёд и выдать себя за другое. Сервер чистит то же самое, это вторая линия —
+/// на случай чужого (федеративного) сервера.
+String cleanName(String s, {bool multiline = false}) =>
+    s.replaceAll(multiline ? _invisible : _invisibleLine, '').trim();

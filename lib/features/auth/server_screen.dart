@@ -28,7 +28,10 @@ class _ServerScreenState extends State<ServerScreen> {
       final info = await ApiClient.discover(_domain.text);
       if (mounted) context.push('/login', extra: info);
     } on ApiException catch (e) {
-      setState(() => _error = e.message);
+      if (mounted) setState(() => _error = e.message);
+    } catch (e) {
+      debugPrint('discover: $e');
+      if (mounted) setState(() => _error = 'Не удалось найти сервер Burrow по этому адресу');
     } finally {
       if (mounted) setState(() => _busy = false);
     }

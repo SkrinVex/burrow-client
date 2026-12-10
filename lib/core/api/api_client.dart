@@ -1,4 +1,8 @@
+import 'dart:convert' show jsonDecode;
+import 'dart:io' show InternetAddress, InternetAddressType;
+
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show kReleaseMode;
 
 import 'models.dart';
 
@@ -8,7 +12,7 @@ abstract interface class BurrowApi {
   Future<SyncPage> sync(int since);
   Future<List<Chat>> chats();
   Future<List<Message>> history(String chatId, {int? before, int limit});
-  Future<Message> send(String chatId, String clientMsgId, Content content);
+  Future<Message> send(String chatId, String clientMsgId, Content content, {String? replyTo});
   Future<void> markRead(String chatId, int upTo);
 }
 
@@ -28,32 +32,93 @@ class ApiClient implements BurrowApi {
   final Dio _dio;
 
   /// Находит API по домену: `GET https://{domain}/.well-known/burrow`.
-  /// Пользователь вводит только домен. Для локальной разработки — http://host:port.
+  /// Пользователь вводит только домен. Для локальной разработки — http://host:port
+  /// (в релизной сборке http разрешён только для своего компьютера и локальной сети).
+  ///
+  /// Ответу сервера верим не во всём: он должен назвать тот же домен, что ввёл
+  /// пользователь, а API — жить на нём или его поддомене и только по https.
+  /// Иначе подменённый ответ увёл бы пароль на чужой хост.
   static Future<ServerInfo> discover(String input, {Dio? dio}) async {
     var s = input.trim();
     if (s.isEmpty) throw ApiException(0, 'empty_domain', 'Введите адрес сервера');
-    if (!s.startsWith('http://') && !s.startsWith('https://')) s = 'https://$s';
-    final uri = Uri.parse(s);
-    final d = dio ?? Dio(BaseOptions(connectTimeout: const Duration(seconds: 10)));
+    final explicitHttp = s.startsWith('http://');
+    if (!explicitHttp && !s.startsWith('https://')) s = 'https://$s';
+    final Uri uri;
     try {
-      final r = await d.getUri<Map<String, dynamic>>(uri.replace(path: '/.well-known/burrow'));
-      final info = ServerInfo.fromJson(r.data!);
-      // Локальный сервер без TLS сообщает https-адрес по умолчанию — подстраиваемся.
-      if (uri.scheme == 'http') {
-        final api = Uri.parse(info.api);
-        return ServerInfo(
-          server: info.server,
-          api: api.replace(scheme: 'http', host: uri.host, port: uri.port).toString(),
-          version: info.version,
-          registration: info.registration,
-          maxFileMb: info.maxFileMb,
+      uri = Uri.parse(s);
+    } on FormatException {
+      throw ApiException(0, 'bad_address', 'Некорректный адрес сервера');
+    }
+    final host = uri.host.toLowerCase();
+    if (host.isEmpty || uri.userInfo.isNotEmpty) {
+      throw ApiException(0, 'bad_address', 'Некорректный адрес сервера');
+    }
+    if (explicitHttp && kReleaseMode && !isLocalHost(host)) {
+      throw ApiException(0, 'insecure', 'Без https можно подключаться только к серверу в локальной сети');
+    }
+    final d =
+        dio ??
+        Dio(
+          BaseOptions(
+            connectTimeout: const Duration(seconds: 10),
+            receiveTimeout: const Duration(seconds: 15),
+            followRedirects: false,
+          ),
         );
-      }
-      return info;
+    final ServerInfo info;
+    try {
+      final r = await d.getUri<Object?>(
+        Uri(scheme: uri.scheme, host: uri.host, port: uri.hasPort ? uri.port : null, path: '/.well-known/burrow'),
+      );
+      final data = r.data;
+      info = ServerInfo.fromJson(
+        data is String ? jsonDecode(data) as Map<String, dynamic> : data! as Map<String, dynamic>,
+      );
     } on DioException catch (e) {
       throw _wrap(e, fallback: 'Не удалось найти сервер Burrow по этому адресу');
+    } catch (_) {
+      // Ответ есть, но это не Burrow (HTML, чужой JSON, пустое тело).
+      throw ApiException(0, 'not_burrow', 'По этому адресу не сервер Burrow');
     }
+    // Локальный сервер без TLS сообщает https-адрес по умолчанию — подстраиваемся.
+    if (explicitHttp) {
+      final api = Uri.parse(info.api);
+      return ServerInfo(
+        server: info.server,
+        api: api.replace(scheme: 'http', host: uri.host, port: uri.port).toString(),
+        version: info.version,
+        registration: info.registration,
+        maxFileMb: info.maxFileMb,
+      );
+    }
+    final api = Uri.tryParse(info.api);
+    final apiHost = api?.host.toLowerCase() ?? '';
+    if (info.server.toLowerCase() != host ||
+        api == null ||
+        api.scheme != 'https' ||
+        api.userInfo.isNotEmpty ||
+        !(apiHost == host || apiHost.endsWith('.$host'))) {
+      throw ApiException(0, 'server_mismatch', 'Сервер по адресу $host представился иначе — подключение отменено');
+    }
+    return info;
   }
+
+  /// Свой компьютер или локальная сеть: localhost, 127/8, 10/8, 172.16/12, 192.168/16, ::1, *.local.
+  static bool isLocalHost(String host) {
+    if (host == 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return true;
+    final h = host.startsWith('[') ? host.substring(1, host.length - 1) : host;
+    final ip = InternetAddress.tryParse(h);
+    if (ip == null) return false;
+    if (ip.isLoopback || ip.isLinkLocal) return true;
+    final b = ip.rawAddress;
+    if (ip.type == InternetAddressType.IPv4) {
+      return b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] < 32) || (b[0] == 192 && b[1] == 168);
+    }
+    return (b[0] & 0xfe) == 0xfc; // fc00::/7
+  }
+
+  /// Сегмент пути экранируется: id из ответа сервера не превратится в «../».
+  static String _seg(String id) => Uri.encodeComponent(id);
 
   Future<T> _call<T>(Future<T> Function() f) async {
     try {
@@ -136,14 +201,14 @@ class ApiClient implements BurrowApi {
 
   /// Подсказки после «@имя:»: серверы, с которыми есть федерация; сначала те, что уже звучали в чате.
   Future<List<String>> servers(String chatId, {String query = ''}) => _call(() async {
-    final r = await _dio.get<Map<String, dynamic>>('/chats/$chatId/servers', queryParameters: {'q': query});
+    final r = await _dio.get<Map<String, dynamic>>('/chats/${_seg(chatId)}/servers', queryParameters: {'q': query});
     return [for (final s in r.data!['servers'] as List) (s as Map<String, dynamic>)['domain'] as String];
   });
 
   /// Подсказки при вводе «@»: участники чата, сначала совпадения по username.
   Future<List<User>> members(String chatId, {String query = '', int limit = 20}) => _call(() async {
     final r = await _dio.get<Map<String, dynamic>>(
-      '/chats/$chatId/members',
+      '/chats/${_seg(chatId)}/members',
       queryParameters: {'q': query, 'limit': limit},
     );
     return [
@@ -155,24 +220,24 @@ class ApiClient implements BurrowApi {
   @override
   Future<List<Message>> history(String chatId, {int? before, int limit = 50}) => _call(() async {
     final r = await _dio.get<Map<String, dynamic>>(
-      '/chats/$chatId/messages',
+      '/chats/${_seg(chatId)}/messages',
       queryParameters: {'limit': limit, 'before': ?before},
     );
     return [for (final m in r.data!['messages'] as List) Message.fromJson(m as Map<String, dynamic>)];
   });
 
   @override
-  Future<Message> send(String chatId, String clientMsgId, Content content) => _call(() async {
+  Future<Message> send(String chatId, String clientMsgId, Content content, {String? replyTo}) => _call(() async {
     final r = await _dio.post<Map<String, dynamic>>(
-      '/chats/$chatId/messages',
-      data: {'client_msg_id': clientMsgId, 'content': content.toJson()},
+      '/chats/${_seg(chatId)}/messages',
+      data: {'client_msg_id': clientMsgId, 'content': content.toJson(), 'reply_to': ?replyTo},
     );
     return Message.fromJson(r.data!);
   });
 
   @override
   Future<void> markRead(String chatId, int upTo) =>
-      _call(() => _dio.post<void>('/chats/$chatId/read', data: {'up_to': upTo}));
+      _call(() => _dio.post<void>('/chats/${_seg(chatId)}/read', data: {'up_to': upTo}));
 
   @override
   Future<SyncPage> sync(int since) => _call(() async {

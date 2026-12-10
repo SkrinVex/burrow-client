@@ -8,6 +8,27 @@ import '../../core/api/models.dart';
 import '../../core/db/database.dart';
 import 'message_text.dart';
 
+/// Что показать в цитате над ответом.
+class ReplyPreview {
+  const ReplyPreview({required this.author, required this.text});
+
+  final String author;
+  final String text;
+
+  /// Короткий текст сообщения для цитаты и плашки ответа.
+  static String snippet(MessageRow? m) {
+    if (m == null) return 'Сообщение не загружено';
+    if (m.deleted) return 'Сообщение удалено';
+    final c = Content.fromJson(jsonDecode(m.content) as Map<String, dynamic>);
+    return switch (c.type) {
+      'text' => c.text.replaceAll('\n', ' '),
+      'voice' => 'Голосовое сообщение',
+      'sticker' => 'Стикер',
+      _ => 'Файл',
+    };
+  }
+}
+
 class MessageBubble extends StatelessWidget {
   const MessageBubble({
     super.key,
@@ -15,16 +36,22 @@ class MessageBubble extends StatelessWidget {
     required this.mine,
     required this.readByPeer,
     this.senderName,
+    this.reply,
+    this.highlighted = false,
     this.onMention,
     this.onRetry,
+    this.onReplyTap,
   });
 
   final MessageRow message;
   final bool mine;
   final bool readByPeer;
   final String? senderName; // в группах — имя автора над чужим сообщением
+  final ReplyPreview? reply; // цитата, если это ответ
+  final bool highlighted; // подсветка после перехода по цитате
   final void Function(String address)? onMention;
   final VoidCallback? onRetry;
+  final VoidCallback? onReplyTap;
 
   @override
   Widget build(BuildContext context) {
@@ -53,11 +80,12 @@ class MessageBubble extends StatelessWidget {
         constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.78),
         child: GestureDetector(
           onTap: message.status == MsgStatus.failed ? onRetry : null,
-          child: Container(
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 250),
             margin: const EdgeInsets.symmetric(vertical: 2),
             padding: const EdgeInsets.fromLTRB(14, 9, 14, 7),
             decoration: BoxDecoration(
-              color: bg,
+              color: highlighted ? Color.alphaBlend(c.link.withValues(alpha: 0.28), bg) : bg,
               borderRadius: BorderRadius.only(
                 topLeft: const Radius.circular(Radii.bubble),
                 topRight: const Radius.circular(Radii.bubble),
@@ -79,6 +107,8 @@ class MessageBubble extends StatelessWidget {
                       style: TextStyle(color: c.link, fontWeight: FontWeight.w600, fontSize: 13),
                     ),
                   ),
+                if (reply != null && !message.deleted)
+                  _Quote(reply: reply!, accent: mine ? c.linkOnBubbleOut : c.link, fg: fg, onTap: onReplyTap),
                 body,
                 const SizedBox(height: 2),
                 Row(
@@ -107,5 +137,62 @@ class MessageBubble extends StatelessWidget {
     };
     final c = message.status == MsgStatus.failed ? Theme.of(context).colorScheme.error : color;
     return Icon(icon, size: 14, color: c, semanticLabel: semantics);
+  }
+}
+
+/// Цитата оригинала внутри ответа: полоска цвета акцента, автор и начало текста.
+class _Quote extends StatelessWidget {
+  const _Quote({required this.reply, required this.accent, required this.fg, this.onTap});
+
+  final ReplyPreview reply;
+  final Color accent;
+  final Color fg;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 2, bottom: 6),
+      child: Material(
+        color: accent.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(12),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: IntrinsicHeight(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(width: 3, color: accent),
+                Flexible(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(9, 5, 10, 6),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          reply.author,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: accent, fontWeight: FontWeight.w600, fontSize: 13),
+                        ),
+                        Text(
+                          reply.text,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: fg.withValues(alpha: 0.85), fontSize: 13.5),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

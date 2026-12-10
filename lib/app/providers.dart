@@ -5,6 +5,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../core/api/api_client.dart';
 import '../core/api/models.dart';
@@ -21,7 +22,15 @@ final databaseProvider = Provider<AppDatabase>((ref) {
 final sessionStoreProvider = Provider<SessionStore>((ref) => SessionStore());
 
 String get _platform => Platform.operatingSystem;
-String get _device => 'Burrow на ${Platform.localHostname}';
+// Имя компьютера в сети серверу не нужно: хватает платформы.
+String get _device => switch (Platform.operatingSystem) {
+  'android' => 'Burrow · Android',
+  'windows' => 'Burrow · Windows',
+  'linux' => 'Burrow · Linux',
+  'macos' => 'Burrow · macOS',
+  'ios' => 'Burrow · iOS',
+  final os => 'Burrow · $os',
+};
 
 class SessionNotifier extends AsyncNotifier<AccountInfo?> {
   @override
@@ -92,10 +101,21 @@ class SessionNotifier extends AsyncNotifier<AccountInfo?> {
     await forget();
   }
 
-  /// Сеанс завершён на сервере (код 4001) — только локально.
+  /// Сеанс завершён на сервере (код 4001) или выход: забываем токен и стираем
+  /// с устройства переписку этого аккаунта.
   Future<void> forget() async {
+    final s = state.value;
+    // Движок остановить до очистки базы, иначе он допишет туда свежие события.
+    if (s != null) await _engines[s.id]?.stop();
     await ref.read(sessionStoreProvider).clear();
     state = const AsyncData(null);
+    if (s != null) {
+      try {
+        await ref.read(databaseProvider).wipeAccount(s.id);
+      } catch (e) {
+        debugPrint('wipe: $e');
+      }
+    }
   }
 }
 
@@ -107,6 +127,10 @@ final apiProvider = Provider<ApiClient?>((ref) {
   return ApiClient(apiBase: s.apiBase, token: s.token);
 });
 
+/// Запущенные движки по id аккаунта. SessionNotifier останавливает движок через
+/// этот реестр: обратиться к engineProvider он не может — тот сам зависит от сессии.
+final _engines = <String, SyncEngine>{};
+
 final engineProvider = Provider<SyncEngine?>((ref) {
   final s = ref.watch(sessionProvider).value;
   final api = ref.watch(apiProvider);
@@ -117,6 +141,7 @@ final engineProvider = Provider<SyncEngine?>((ref) {
     account: s,
     onSessionRevoked: () => ref.read(sessionProvider.notifier).forget(),
   )..start();
+  _engines[s.id] = engine;
   // Сеть вернулась — подключаемся сразу, не дожидаясь паузы.
   // На Linux без NetworkManager/DBus источника нет — тогда живём на паузах переподключения.
   final sub = Connectivity().onConnectivityChanged.listen((r) {
@@ -124,6 +149,7 @@ final engineProvider = Provider<SyncEngine?>((ref) {
   }, onError: (Object _) {});
   ref.onDispose(() {
     sub.cancel();
+    if (_engines[s.id] == engine) _engines.remove(s.id);
     engine.dispose();
   });
   return engine;
@@ -168,11 +194,37 @@ final memberNamesProvider = FutureProvider.family<Map<String, String>, String>((
   return {for (final u in users) u.id: u.title};
 });
 
+/// Тема: тёмная по умолчанию, выбор хранится в файле в папке данных приложения.
 class ThemeModeNotifier extends Notifier<ThemeMode> {
   @override
-  ThemeMode build() => ThemeMode.dark; // тёмная по умолчанию
+  ThemeMode build() {
+    unawaited(_load());
+    return ThemeMode.dark;
+  }
 
-  void set(ThemeMode m) => state = m;
+  Future<File> _file() async => File('${(await getApplicationSupportDirectory()).path}/theme');
+
+  Future<void> _load() async {
+    try {
+      final f = await _file();
+      if (!await f.exists()) return;
+      final name = (await f.readAsString()).trim();
+      state = ThemeMode.values.firstWhere((m) => m.name == name, orElse: () => state);
+    } catch (e) {
+      debugPrint('theme: $e'); // нет папки данных (тесты) — остаётся тема по умолчанию
+    }
+  }
+
+  void set(ThemeMode m) {
+    state = m;
+    unawaited(() async {
+      try {
+        await (await _file()).writeAsString(m.name);
+      } catch (e) {
+        debugPrint('theme: $e');
+      }
+    }());
+  }
 }
 
 final themeModeProvider = NotifierProvider<ThemeModeNotifier, ThemeMode>(ThemeModeNotifier.new);

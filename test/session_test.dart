@@ -1,6 +1,8 @@
 import 'package:burrow/app/providers.dart';
 import 'package:burrow/core/auth/session_store.dart';
+import 'package:burrow/core/db/database.dart';
 import 'package:burrow/core/sync/sync_engine.dart';
+import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -29,7 +31,22 @@ void main() {
         token: 'bw_test',
         deviceId: 'd1',
       );
-    final container = ProviderContainer(overrides: [sessionStoreProvider.overrideWithValue(store)]);
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    await db
+        .into(db.accounts)
+        .insert(
+          AccountsCompanion.insert(
+            id: 'alice:test.local',
+            userId: 'u1',
+            username: 'alice',
+            domain: 'test.local',
+            apiBase: '',
+          ),
+        );
+    final container = ProviderContainer(
+      overrides: [sessionStoreProvider.overrideWithValue(store), databaseProvider.overrideWithValue(db)],
+    );
     addTearDown(container.dispose);
 
     expect(await container.read(sessionProvider.future), isNotNull);
@@ -40,5 +57,6 @@ void main() {
     expect(container.read(sessionProvider).value, isNull);
     expect(container.read(apiProvider), isNull);
     expect(store.value, isNull);
+    expect(await db.select(db.accounts).get(), isEmpty, reason: 'данные аккаунта стёрты');
   });
 }

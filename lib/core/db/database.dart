@@ -68,6 +68,7 @@ class Messages extends Table {
   TextColumn get content => text()(); // JSON
   TextColumn get reactions => text().withDefault(const Constant('{}'))(); // JSON
   IntColumn get status => integer().withDefault(const Constant(MsgStatus.sent))();
+  TextColumn get replyTo => text().nullable()(); // id сообщения, на которое это ответ
 
   @override
   Set<Column> get primaryKey => {accountId, clientMsgId};
@@ -80,6 +81,7 @@ class Outbox extends Table {
   TextColumn get clientMsgId => text()();
   TextColumn get chatId => text()();
   TextColumn get content => text()();
+  TextColumn get replyTo => text().nullable()();
   IntColumn get attempts => integer().withDefault(const Constant(0))();
   IntColumn get nextAttemptAt => integer().withDefault(const Constant(0))();
 
@@ -101,7 +103,7 @@ class AppDatabase extends _$AppDatabase {
       );
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -109,7 +111,27 @@ class AppDatabase extends _$AppDatabase {
       await m.createAll();
       await customStatement('CREATE INDEX IF NOT EXISTS messages_chat ON messages(account_id, chat_id, chat_seq)');
     },
+    onUpgrade: (m, from, to) async {
+      if (from < 2) {
+        await m.addColumn(messages, messages.replyTo);
+        await m.addColumn(outbox, outbox.replyTo);
+        // Аккаунты в старом формате id (имя@домен) — сироты: текущий формат имя:домен.
+        for (final t in ['messages', 'outbox', 'chats']) {
+          await customStatement("DELETE FROM $t WHERE account_id LIKE '%@%'");
+        }
+        await customStatement("DELETE FROM accounts WHERE id LIKE '%@%'");
+      }
+    },
   );
+
+  /// Удалить всё, что относится к аккаунту: после выхода на устройстве не
+  /// должно остаться чужой переписки.
+  Future<void> wipeAccount(String accountId) => transaction(() async {
+    await (delete(messages)..where((m) => m.accountId.equals(accountId))).go();
+    await (delete(outbox)..where((o) => o.accountId.equals(accountId))).go();
+    await (delete(chats)..where((c) => c.accountId.equals(accountId))).go();
+    await (delete(accounts)..where((a) => a.id.equals(accountId))).go();
+  });
 
   /// Чаты: закреплённые, потом свежие.
   Stream<List<ChatRow>> watchChats(String accountId) =>

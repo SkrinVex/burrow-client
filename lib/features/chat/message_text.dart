@@ -19,12 +19,13 @@ class MessageText extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = content.text;
-    final entities = [...content.entities]..sort((a, b) => a.offset.compareTo(b.offset));
+    final entities = [...content.entities.take(maxEntities)]..sort((a, b) => a.offset.compareTo(b.offset));
     final spans = <InlineSpan>[];
     var pos = 0;
     for (final e in entities) {
-      final start = e.offset.clamp(0, text.length);
-      final end = (e.offset + e.length).clamp(0, text.length);
+      if (e.length <= 0) continue;
+      final start = _snap(text, e.offset.clamp(0, text.length));
+      final end = _snap(text, (e.offset + e.length).clamp(0, text.length));
       if (start < pos || end <= start) continue; // перекрытия пока не рисуем
       if (start > pos) spans.add(TextSpan(text: text.substring(pos, start)));
       spans.add(_span(e, text.substring(start, end)));
@@ -32,6 +33,19 @@ class MessageText extends StatelessWidget {
     }
     if (pos < text.length) spans.add(TextSpan(text: text.substring(pos)));
     return Text.rich(TextSpan(style: style, children: spans));
+  }
+
+  /// Больше сущностей не рисуем: длинная разметка не должна вешать ленту.
+  static const maxEntities = 1000;
+
+  /// Граница посреди суррогатной пары (эмодзи) сдвигается к началу символа,
+  /// иначе substring порежет эмодзи на два битых знака.
+  static int _snap(String text, int i) {
+    if (i > 0 && i < text.length) {
+      final u = text.codeUnitAt(i);
+      if (u >= 0xDC00 && u <= 0xDFFF) return i - 1;
+    }
+    return i;
   }
 
   InlineSpan _span(Entity e, String s) => switch (e.type) {

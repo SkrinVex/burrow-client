@@ -8,6 +8,7 @@ import '../../core/api/models.dart';
 import '../../core/text/mentions.dart';
 import '../../widgets/avatar.dart';
 import '../../widgets/panel.dart';
+import 'message_bubble.dart' show ReplyPreview;
 
 /// Поле ввода — нижняя плашка, скруглена только сверху.
 ///
@@ -25,6 +26,8 @@ class Composer extends StatefulWidget {
     required this.onSend,
     required this.onTyping,
     this.mentionsEnabled = true,
+    this.reply,
+    this.onCancelReply,
   });
 
   final String chatId;
@@ -34,6 +37,8 @@ class Composer extends StatefulWidget {
   final ValueChanged<String> onSend;
   final VoidCallback onTyping;
   final bool mentionsEnabled;
+  final ReplyPreview? reply; // на что отвечаем; плашка над полем
+  final VoidCallback? onCancelReply;
 
   @override
   State<Composer> createState() => _ComposerState();
@@ -69,6 +74,13 @@ class _ComposerState extends State<Composer> {
   void initState() {
     super.initState();
     _text.addListener(_onChanged);
+  }
+
+  @override
+  void didUpdateWidget(Composer old) {
+    super.didUpdateWidget(old);
+    // Выбрали «Ответить» — сразу можно печатать.
+    if (widget.reply != null && widget.reply != old.reply) _focus.requestFocus();
   }
 
   void _onChanged() {
@@ -172,6 +184,14 @@ class _ComposerState extends State<Composer> {
                     ),
                   ),
           ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.bottomCenter,
+            child: widget.reply == null
+                ? const SizedBox(width: double.infinity)
+                : _ReplyBar(reply: widget.reply!, onCancel: widget.onCancelReply),
+          ),
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
             child: Row(
@@ -240,5 +260,54 @@ class _ComposerState extends State<Composer> {
         onTap: () => _pick(x),
       ),
     };
+  }
+}
+
+/// Плашка «Ответ …» над полем ввода.
+class _ReplyBar extends StatelessWidget {
+  const _ReplyBar({required this.reply, this.onCancel});
+
+  final ReplyPreview reply;
+  final VoidCallback? onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final accent = context.burrow.link;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 6, 0),
+      child: Row(
+        children: [
+          Icon(Icons.reply_rounded, color: accent),
+          const SizedBox(width: 12),
+          Container(
+            width: 3,
+            height: 36,
+            decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(2)),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  reply.author,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: accent, fontWeight: FontWeight.w600, fontSize: 13.5),
+                ),
+                Text(
+                  reply.text,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.textTheme.bodyMedium?.copyWith(color: t.colorScheme.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ),
+          IconButton(tooltip: 'Отменить ответ', onPressed: onCancel, icon: const Icon(Icons.close_rounded)),
+        ],
+      ),
+    );
   }
 }

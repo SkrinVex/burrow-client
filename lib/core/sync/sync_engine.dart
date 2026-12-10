@@ -12,6 +12,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:meta/meta.dart';
 import 'package:synchronized/synchronized.dart';
 import 'package:uuid/uuid.dart';
@@ -98,7 +99,7 @@ class SyncEngine {
 
   Future<void> stop() async {
     _running = false;
-    _wakeUp?.complete();
+    if (_wakeUp != null && !_wakeUp!.isCompleted) _wakeUp!.complete();
     await _ws?.sink.close();
     _setState(ConnState.disconnected);
   }
@@ -135,7 +136,13 @@ class SyncEngine {
         _setState(ConnState.live);
         _attempt = 0;
         await for (final raw in ws.stream) {
-          final ev = SyncEvent.fromJson(jsonDecode(raw as String) as Map<String, dynamic>);
+          final SyncEvent ev;
+          try {
+            ev = SyncEvent.fromJson(jsonDecode(raw as String) as Map<String, dynamic>);
+          } catch (err) {
+            debugPrint('ws: bad frame: $err');
+            continue; // битый кадр — не повод рвать соединение
+          }
           await handleLive(ev);
         }
         closeCode = ws.closeCode;
@@ -256,6 +263,17 @@ class SyncEngine {
   Future<void> _applyInTx(SyncEvent e) async {
     final last = await _lastSeq();
     if (e.seq <= last) return;
+    try {
+      await _apply(e);
+    } catch (err) {
+      // Событие, которое не удалось разобрать (сервер новее или данные битые),
+      // не должно останавливать синхронизацию: пропускаем его, seq двигаем.
+      debugPrint('sync: skip event ${e.seq} ${e.type}: $err');
+    }
+    await (db.update(db.accounts)..where((a) => a.id.equals(_acc))).write(AccountsCompanion(lastSeq: Value(e.seq)));
+  }
+
+  Future<void> _apply(SyncEvent e) async {
     switch (e.type) {
       case 'message.new':
       case 'message.edited':
@@ -282,7 +300,6 @@ class SyncEngine {
       default:
       // Неизвестное событие от более нового сервера — пропускаем, но seq двигаем.
     }
-    await (db.update(db.accounts)..where((a) => a.id.equals(_acc))).write(AccountsCompanion(lastSeq: Value(e.seq)));
   }
 
   /// Строка аккаунта должна быть в базе: сессия живёт в защищённом хранилище и может
@@ -357,6 +374,7 @@ class SyncEngine {
             content: stale ? existing.content : jsonEncode(m.content.toJson()),
             reactions: Value(jsonEncode(m.reactions)),
             status: Value(status),
+            replyTo: Value(m.replyTo),
           ),
         );
 
@@ -495,7 +513,7 @@ class SyncEngine {
 
   /// Отправить текст. Сообщение и задача в очереди пишутся одной транзакцией —
   /// после этого его не потерять, даже если приложение убьют.
-  Future<String> sendText(String chatId, String text) async {
+  Future<String> sendText(String chatId, String text, {String? replyTo}) async {
     final clientMsgId = _uuid.v7();
     final content = jsonEncode(Content.text(text).toJson());
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -513,12 +531,19 @@ class SyncEngine {
                 createdAt: now,
                 content: content,
                 status: const Value(MsgStatus.sending),
+                replyTo: Value(replyTo),
               ),
             );
         await db
             .into(db.outbox)
             .insert(
-              OutboxCompanion.insert(accountId: _acc, clientMsgId: clientMsgId, chatId: chatId, content: content),
+              OutboxCompanion.insert(
+                accountId: _acc,
+                clientMsgId: clientMsgId,
+                chatId: chatId,
+                content: content,
+                replyTo: Value(replyTo),
+              ),
             );
         await (db.update(db.chats)..where((c) => c.accountId.equals(_acc) & c.id.equals(chatId))).write(
           ChatsCompanion(lastText: Value(text.replaceAll('\n', ' ')), lastAt: Value(now)),
@@ -542,7 +567,13 @@ class SyncEngine {
         await db
             .into(db.outbox)
             .insertOnConflictUpdate(
-              OutboxCompanion.insert(accountId: _acc, clientMsgId: clientMsgId, chatId: m.chatId, content: m.content),
+              OutboxCompanion.insert(
+                accountId: _acc,
+                clientMsgId: clientMsgId,
+                chatId: m.chatId,
+                content: m.content,
+                replyTo: Value(m.replyTo),
+              ),
             );
       });
     });
@@ -584,9 +615,13 @@ class SyncEngine {
             next.chatId,
             next.clientMsgId,
             Content.fromJson(jsonDecode(next.content) as Map<String, dynamic>),
+            replyTo: next.replyTo,
           );
           await _lock.synchronized(() => db.transaction(() => _upsertMessage(m)));
-        } on ApiException catch (e) {
+        } catch (err) {
+          // Любая ошибка, кроме явного отказа сервера, считается временной:
+          // сообщение остаётся в очереди и уйдёт позже.
+          final e = err is ApiException ? err : ApiException.network();
           final attempts = next.attempts + 1;
           await _lock.synchronized(
             () => db.transaction(() async {

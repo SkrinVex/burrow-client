@@ -53,3 +53,12 @@ flutter {
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }
+
+// UnifiedPush тянет tink (JVM), защищённое хранилище — tink-android: классы одни и те же.
+// Оставляем одну библиотеку — Android-сборку новой версии.
+configurations.all {
+    resolutionStrategy.dependencySubstitution {
+        substitute(module("com.google.crypto.tink:tink"))
+            .using(module("com.google.crypto.tink:tink-android:1.24.0"))
+    }
+}

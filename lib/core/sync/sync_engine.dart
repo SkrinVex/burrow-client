@@ -382,6 +382,7 @@ class SyncEngine {
             status: Value(status),
             replyTo: Value(m.replyTo),
             reactedBy: Value(jsonEncode(m.reactedBy)),
+            attachments: Value(jsonEncode([for (final a in m.attachments) a.toJson()])),
           ),
         );
 
@@ -397,7 +398,11 @@ class SyncEngine {
     // Новое для меня — только то, что дальше последнего известного номера в чате:
     // повторная доставка и проигрывание журнала после загрузки списка не считаются дважды.
     final isNewForMe =
-        fromEvent && m.senderId != account.userId && m.chatSeq > chat!.lastChatSeq && m.chatSeq > chat.readUpTo;
+        fromEvent &&
+        !m.deleted &&
+        m.senderId != account.userId &&
+        m.chatSeq > chat!.lastChatSeq &&
+        m.chatSeq > chat.readUpTo;
     final mentionsMe = m.content.entities.any((e) => e.type == 'mention' && e.userId == account.userId);
     final latest = m.chatSeq >= chat!.lastChatSeq;
     await (db.update(db.chats)..where((c) => c.accountId.equals(_acc) & c.id.equals(m.chatId))).write(
@@ -416,14 +421,26 @@ class SyncEngine {
     if (m.senderId == account.userId && m.chatSeq > chat.readUpTo) await _myRead(m.chatId, m.chatSeq);
   }
 
-  static String _preview(Message m) {
-    if (m.deleted) return 'Сообщение удалено';
-    return switch (m.content.type) {
-      'text' => m.content.text.replaceAll('\n', ' '),
-      'voice' => 'Голосовое сообщение',
-      'sticker' => 'Стикер',
-      _ => 'Файл',
-    };
+  static String _preview(Message m) => m.deleted ? 'Сообщение удалено' : previewOf(m.content, m.attachments);
+
+  /// Строка для списка чатов: текст или подпись, иначе — что за вложение.
+  static String previewOf(Content c, List<Attachment> atts) {
+    final text = c.text.replaceAll('\n', ' ').trim();
+    if (c.type == 'text') return text;
+    if (c.type == 'voice') return 'Голосовое сообщение';
+    if (c.type == 'sticker') return 'Стикер';
+    final kind = atts.isEmpty
+        ? 'Файл'
+        : atts.every((a) => a.isImage)
+        ? (atts.length == 1 ? 'Фото' : 'Фото: ${atts.length}')
+        : atts.every((a) => a.isVideo)
+        ? 'Видео'
+        : (atts.length == 1
+              ? atts.first.name.isEmpty
+                    ? 'Файл'
+                    : atts.first.name
+              : 'Файлы: ${atts.length}');
+    return text.isEmpty ? kind : '$kind · $text';
   }
 
   Future<ChatRow?> _chat(String id) =>
@@ -520,9 +537,21 @@ class SyncEngine {
 
   /// Отправить текст. Сообщение и задача в очереди пишутся одной транзакцией —
   /// после этого его не потерять, даже если приложение убьют.
-  Future<String> sendText(String chatId, String text, {String? replyTo}) async {
+  Future<String> sendText(String chatId, String text, {String? replyTo}) =>
+      _sendContent(chatId, Content.text(text), const [], replyTo: replyTo);
+
+  /// Отправить уже загруженные на сервер файлы (см. ApiClient.upload) с подписью.
+  Future<String> sendMedia(String chatId, List<Attachment> files, {String caption = '', String? replyTo}) =>
+      _sendContent(
+        chatId,
+        Content(type: 'media', text: caption, media: [for (final f in files) f.id]),
+        files,
+        replyTo: replyTo,
+      );
+
+  Future<String> _sendContent(String chatId, Content c, List<Attachment> files, {String? replyTo}) async {
     final clientMsgId = _uuid.v7();
-    final content = jsonEncode(Content.text(text).toJson());
+    final content = jsonEncode(c.toJson());
     final now = DateTime.now().millisecondsSinceEpoch;
     await _lock.synchronized(
       () => db.transaction(() async {
@@ -539,6 +568,7 @@ class SyncEngine {
                 content: content,
                 status: const Value(MsgStatus.sending),
                 replyTo: Value(replyTo),
+                attachments: Value(jsonEncode([for (final f in files) f.toJson()])),
               ),
             );
         await db
@@ -553,7 +583,7 @@ class SyncEngine {
               ),
             );
         await (db.update(db.chats)..where((c) => c.accountId.equals(_acc) & c.id.equals(chatId))).write(
-          ChatsCompanion(lastText: Value(text.replaceAll('\n', ' ')), lastAt: Value(now)),
+          ChatsCompanion(lastText: Value(previewOf(c, files)), lastAt: Value(now)),
         );
       }),
     );

@@ -6,6 +6,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/theme.dart';
 import '../../core/api/models.dart';
 import '../../core/db/database.dart';
+import '../../core/media/media_cache.dart';
+import '../../core/sync/sync_engine.dart';
+import 'attachments.dart';
 import 'message_text.dart';
 
 /// Что показать в цитате над ответом.
@@ -20,12 +23,7 @@ class ReplyPreview {
     if (m == null) return 'Сообщение не загружено';
     if (m.deleted) return 'Сообщение удалено';
     final c = Content.fromJson(jsonDecode(m.content) as Map<String, dynamic>);
-    return switch (c.type) {
-      'text' => c.text.replaceAll('\n', ' '),
-      'voice' => 'Голосовое сообщение',
-      'sticker' => 'Стикер',
-      _ => 'Файл',
-    };
+    return SyncEngine.previewOf(c, Attachment.listFromJson(jsonDecode(m.attachments)));
   }
 }
 
@@ -43,9 +41,11 @@ class MessageBubble extends StatelessWidget {
     this.onReplyTap,
     this.myUserId,
     this.onReact,
+    this.cache,
   });
 
   final MessageRow message;
+  final MediaCache? cache; // откуда брать вложения
   final bool mine;
   final bool readByPeer;
   final String? senderName; // в группах — имя автора над чужим сообщением
@@ -71,12 +71,7 @@ class MessageBubble extends StatelessWidget {
             'Сообщение удалено',
             style: TextStyle(color: metaColor, fontStyle: FontStyle.italic),
           )
-        : MessageText(
-            content: content,
-            style: TextStyle(color: fg, fontSize: 15, height: 1.35),
-            linkColor: mine ? c.linkOnBubbleOut : c.link,
-            onMention: onMention,
-          );
+        : _content(context, content, fg, mine ? c.linkOnBubbleOut : c.link);
 
     return Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
@@ -129,6 +124,26 @@ class MessageBubble extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _content(BuildContext context, Content content, Color fg, Color link) {
+    final text = MessageText(
+      content: content,
+      style: TextStyle(color: fg, fontSize: 15, height: 1.35),
+      linkColor: link,
+      onMention: onMention,
+    );
+    final atts = Attachment.listFromJson(jsonDecode(message.attachments));
+    if (atts.isEmpty) return text;
+    final width = (MediaQuery.sizeOf(context).width * 0.78 - 28).clamp(160.0, 320.0);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        AttachmentsView(items: atts, cache: cache, maxWidth: width),
+        if (content.text.isNotEmpty) ...[const SizedBox(height: 6), text],
+      ],
     );
   }
 

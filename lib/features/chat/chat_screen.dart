@@ -399,6 +399,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     onSecondaryTap: () => _actions(m, chat),
                     child: MessageBubble(
                       message: m,
+                      cache: ref.watch(mediaCacheProvider),
                       mine: mine,
                       highlighted: _highlight == m.clientMsgId,
                       readByPeer: m.chatSeq != null && m.chatSeq! <= (chat?.peerReadUpTo ?? 0),
@@ -456,6 +457,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   _replyTo = null;
                   _editing = null;
                 });
+              },
+              onSendMedia: (files, caption) {
+                engine?.sendMedia(widget.chatId, files, caption: caption, replyTo: _replyTo?.id);
+                setState(() => _replyTo = null);
               },
             ),
         ],

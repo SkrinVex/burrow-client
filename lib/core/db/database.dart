@@ -70,6 +70,7 @@ class Messages extends Table {
   IntColumn get status => integer().withDefault(const Constant(MsgStatus.sent))();
   TextColumn get replyTo => text().nullable()(); // id сообщения, на которое это ответ
   TextColumn get reactedBy => text().withDefault(const Constant('{}'))(); // JSON: эмодзи → [user_id]
+  TextColumn get attachments => text().withDefault(const Constant('[]'))(); // JSON: [{id, mime, size, name}]
 
   @override
   Set<Column> get primaryKey => {accountId, clientMsgId};
@@ -104,7 +105,7 @@ class AppDatabase extends _$AppDatabase {
       );
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -123,6 +124,7 @@ class AppDatabase extends _$AppDatabase {
         await customStatement("DELETE FROM accounts WHERE id LIKE '%@%'");
       }
       if (from < 3) await m.addColumn(messages, messages.reactedBy);
+      if (from < 4) await m.addColumn(messages, messages.attachments);
     },
   );
 

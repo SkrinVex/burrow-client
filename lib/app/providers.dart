@@ -11,6 +11,7 @@ import '../core/api/api_client.dart';
 import '../core/api/models.dart';
 import '../core/auth/session_store.dart';
 import '../core/db/database.dart';
+import '../core/media/media_cache.dart';
 import '../core/sync/sync_engine.dart';
 
 final databaseProvider = Provider<AppDatabase>((ref) {
@@ -112,6 +113,7 @@ class SessionNotifier extends AsyncNotifier<AccountInfo?> {
     if (s != null) {
       try {
         await ref.read(databaseProvider).wipeAccount(s.id);
+        await MediaCache.wipe(s.id);
       } catch (e) {
         debugPrint('wipe: $e');
       }
@@ -125,6 +127,14 @@ final apiProvider = Provider<ApiClient?>((ref) {
   final s = ref.watch(sessionProvider).value;
   if (s == null) return null;
   return ApiClient(apiBase: s.apiBase, token: s.token);
+});
+
+/// Скачанные вложения текущего аккаунта.
+final mediaCacheProvider = Provider<MediaCache?>((ref) {
+  final s = ref.watch(sessionProvider).value;
+  final api = ref.watch(apiProvider);
+  if (s == null || api == null) return null;
+  return MediaCache(api, s.id);
 });
 
 /// Запущенные движки по id аккаунта. SessionNotifier останавливает движок через

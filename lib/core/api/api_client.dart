@@ -1,5 +1,5 @@
 import 'dart:convert' show jsonDecode;
-import 'dart:io' show InternetAddress, InternetAddressType;
+import 'dart:io' show File, InternetAddress, InternetAddressType;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show kReleaseMode;
@@ -248,7 +248,10 @@ class ApiClient implements BurrowApi {
   Future<Message> edit(String messageId, String text) => _call(() async {
     final r = await _dio.patch<Map<String, dynamic>>(
       '/messages/${_seg(messageId)}',
-      data: {'content': Content.text(text).toJson()},
+      // Без type: сервер сохранит прежний (у фото правится подпись).
+      data: {
+        'content': {'text': text},
+      },
     );
     return Message.fromJson(r.data!);
   });
@@ -262,6 +265,52 @@ class ApiClient implements BurrowApi {
     final path = '/messages/${_seg(messageId)}/reactions/${_seg(emoji)}';
     final r = on ? await _dio.put<Map<String, dynamic>>(path) : await _dio.delete<Map<String, dynamic>>(path);
     return Message.fromJson(r.data!);
+  });
+
+  /// Загрузить файл. Тело — сам файл, тип — в Content-Type, имя — в ?name=.
+  /// Ошибки лимитов приходят кодами file_too_large, quota_exceeded, server_storage_full.
+  Future<Attachment> upload(
+    File file, {
+    required String name,
+    required String mime,
+    void Function(int sent, int total)? onProgress,
+    CancelToken? cancel,
+  }) => _call(() async {
+    final size = await file.length();
+    final r = await _dio.post<Map<String, dynamic>>(
+      '/media',
+      data: file.openRead(),
+      queryParameters: {'name': name},
+      cancelToken: cancel,
+      onSendProgress: onProgress,
+      options: Options(
+        contentType: mime,
+        headers: {Headers.contentLengthHeader: size},
+        // Большой файл по медленной сети грузится долго.
+        sendTimeout: const Duration(hours: 2),
+        receiveTimeout: const Duration(minutes: 2),
+      ),
+    );
+    return Attachment.fromJson(r.data!);
+  });
+
+  /// Скачать файл в [path] (сначала во временный файл рядом, чтобы недокачанный
+  /// не выглядел целым).
+  Future<void> download(
+    String mediaId,
+    String path, {
+    void Function(int got, int total)? onProgress,
+    CancelToken? cancel,
+  }) => _call(() async {
+    final tmp = '$path.part';
+    await _dio.download(
+      '/media/${_seg(mediaId)}',
+      tmp,
+      onReceiveProgress: onProgress,
+      cancelToken: cancel,
+      options: Options(receiveTimeout: const Duration(hours: 2)),
+    );
+    await File(tmp).rename(path);
   });
 
   @override

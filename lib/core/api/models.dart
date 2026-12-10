@@ -113,6 +113,35 @@ class Content {
   };
 }
 
+/// Описание вложения: что это и сколько весит, чтобы показать до скачивания.
+class Attachment {
+  Attachment({required this.id, required this.mime, required this.size, required this.name});
+
+  factory Attachment.fromJson(Map<String, dynamic> j) => Attachment(
+    id: j['id'] as String,
+    mime: j['mime'] as String? ?? 'application/octet-stream',
+    size: (j['size'] as num?)?.toInt() ?? 0,
+    name: cleanName(j['name'] as String? ?? ''),
+  );
+
+  final String id;
+  final String mime;
+  final int size;
+  final String name;
+
+  bool get isImage => mime == 'image/jpeg' || mime == 'image/png' || mime == 'image/gif' || mime == 'image/webp';
+  bool get isVideo => mime.startsWith('video/');
+  bool get isAudio => mime.startsWith('audio/');
+
+  Map<String, dynamic> toJson() => {'id': id, 'mime': mime, 'size': size, 'name': name};
+
+  static List<Attachment> listFromJson(Object? j) => [
+    if (j is List)
+      for (final a in j)
+        if (a is Map<String, dynamic> && a['id'] is String) Attachment.fromJson(a),
+  ];
+}
+
 class Message {
   Message({
     required this.id,
@@ -127,6 +156,7 @@ class Message {
     required this.content,
     required this.reactions,
     this.reactedBy = const {},
+    this.attachments = const [],
     this.editedAt,
     this.replyTo,
   });
@@ -148,6 +178,7 @@ class Message {
       for (final e in (j['reactions'] as Map<String, dynamic>? ?? const {}).entries) e.key: (e.value as num).toInt(),
     },
     reactedBy: parseReactedBy(j['reacted_by']),
+    attachments: Attachment.listFromJson(j['attachments']),
   );
 
   final String id;
@@ -164,6 +195,7 @@ class Message {
   final Content content;
   final Map<String, int> reactions;
   final Map<String, List<String>> reactedBy; // эмодзи → кто поставил (до 100)
+  final List<Attachment> attachments;
 }
 
 class Chat {

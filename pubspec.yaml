@@ -48,6 +48,10 @@ dependencies:
   connectivity_plus: ^7.3.2
   intl: ^0.20.3
   meta: ^1.19.0
+  file_picker: ^13.6.1
+  image: ^4.13.1
+  mime: ^2.1.0
+  open_filex: ^5.0.0
 
 dev_dependencies:
   flutter_test:

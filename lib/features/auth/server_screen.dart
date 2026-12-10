@@ -6,6 +6,10 @@ import '../../core/api/models.dart';
 import '../../widgets/burrow_logo.dart';
 import '../../widgets/panel.dart';
 
+/// Официальный сервер — подсказка на первом экране. Сборка для своего сервера:
+/// `--dart-define=BURROW_DEFAULT_SERVER=chat.example.com`; пустое значение убирает кнопку.
+const officialServer = String.fromEnvironment('BURROW_DEFAULT_SERVER', defaultValue: 'burrow.nyxora.top');
+
 /// Шаг 1: пользователь вводит только домен, API клиент находит сам (/.well-known/burrow).
 class ServerScreen extends StatefulWidget {
   const ServerScreen({super.key});
@@ -18,6 +22,11 @@ class _ServerScreenState extends State<ServerScreen> {
   final _domain = TextEditingController();
   String? _error;
   bool _busy = false;
+
+  Future<void> _official() async {
+    _domain.text = officialServer;
+    await _next();
+  }
 
   Future<void> _next() async {
     setState(() {
@@ -97,6 +106,21 @@ class _ServerScreenState extends State<ServerScreen> {
                     ],
                   ),
                 ),
+                if (officialServer.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  Center(
+                    child: TextButton.icon(
+                      onPressed: _busy ? null : _official,
+                      icon: const Icon(Icons.verified_outlined, size: 20),
+                      label: const Text('Официальный сервер Burrow'),
+                    ),
+                  ),
+                  Text(
+                    'Или любой другой — свой, друзей, сообщества',
+                    textAlign: TextAlign.center,
+                    style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
+                  ),
+                ],
               ],
             ),
           ),

@@ -35,8 +35,8 @@ class ApiClient implements BurrowApi {
   /// Пользователь вводит только домен. Для локальной разработки — http://host:port
   /// (в релизной сборке http разрешён только для своего компьютера и локальной сети).
   ///
-  /// Ответу сервера верим не во всём: он должен назвать тот же домен, что ввёл
-  /// пользователь, а API — жить на нём или его поддомене и только по https.
+  /// Ответу сервера верим не во всём: введённый адрес и API должны быть его доменом
+  /// или поддоменами этого домена, API — только по https.
   /// Иначе подменённый ответ увёл бы пароль на чужой хост.
   static Future<ServerInfo> discover(String input, {Dio? dio}) async {
     var s = input.trim();
@@ -91,13 +91,19 @@ class ApiClient implements BurrowApi {
         maxFileMb: info.maxFileMb,
       );
     }
+    // Домен адресов может быть короче адреса сервера: адреса @имя:example.com,
+    // а сервер живёт на burrow.example.com. Поэтому введённый хост и хост API
+    // должны быть этим доменом или его поддоменами — но не чужим доменом.
+    final domain = info.server.toLowerCase();
+    bool within(String h) => h == domain || h.endsWith('.$domain');
     final api = Uri.tryParse(info.api);
     final apiHost = api?.host.toLowerCase() ?? '';
-    if (info.server.toLowerCase() != host ||
+    if (!domain.contains('.') ||
+        !within(host) ||
         api == null ||
         api.scheme != 'https' ||
         api.userInfo.isNotEmpty ||
-        !(apiHost == host || apiHost.endsWith('.$host'))) {
+        !within(apiHost)) {
       throw ApiException(0, 'server_mismatch', 'Сервер по адресу $host представился иначе — подключение отменено');
     }
     return info;

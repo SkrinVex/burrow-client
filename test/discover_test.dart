@@ -56,6 +56,16 @@ void main() {
     expect((await ApiClient.discover('nora.su', dio: _dio(a))).api, 'https://api.nora.su/v1');
   });
 
+  test('короткий домен адресов: вводят burrow.nyxora.top, адреса @имя:nyxora.top', () async {
+    final a = _Adapter(_wk('nyxora.top', 'https://burrow.nyxora.top/api/v1'));
+    final info = await ApiClient.discover('burrow.nyxora.top', dio: _dio(a));
+    expect(info.server, 'nyxora.top');
+    final b = _Adapter(_wk('nyxora.top', 'https://burrow.nyxora.top/api/v1'));
+    expect((await ApiClient.discover('nyxora.top', dio: _dio(b))).api, 'https://burrow.nyxora.top/api/v1');
+    final tld = _Adapter(_wk('top', 'https://burrow.nyxora.top/api/v1'));
+    expect(await _code(ApiClient.discover('burrow.nyxora.top', dio: _dio(tld))), 'server_mismatch');
+  });
+
   test('подменённый ответ: другой сервер, чужой хост API, http — отказ', () async {
     for (final body in [
       _wk('evil.example', 'https://evil.example/api/v1'),

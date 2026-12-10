@@ -6,7 +6,8 @@ plugins {
 
 android {
     namespace = "su.skrinvex.burrow"
-    compileSdk = flutter.compileSdkVersion
+    // flutter_local_notifications собирается против Android 17 (API 37).
+    compileSdk = maxOf(flutter.compileSdkVersion, 37)
     ndkVersion = flutter.ndkVersion
 
     compileOptions {

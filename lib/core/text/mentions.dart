@@ -80,3 +80,27 @@ MentionQuery? mentionAtCursor(String text, int cursor) {
   if (q.length > 32) return null;
   return MentionQuery(at, q);
 }
+
+/// Домен, который набирают после «@имя:» — для подсказки серверов.
+class ServerQuery {
+  const ServerQuery(this.start, this.username, this.query);
+  final int start; // индекс первого символа домена (сразу после «:»)
+  final String username;
+  final String query; // набранная часть домена (может быть пустой)
+}
+
+final _domainChar = RegExp(r'[A-Za-z0-9.-]');
+
+ServerQuery? serverAtCursor(String text, int cursor) {
+  if (cursor < 0 || cursor > text.length) return null;
+  var i = cursor;
+  while (i > 0 && _domainChar.hasMatch(text[i - 1])) {
+    i--;
+  }
+  if (i == 0 || text[i - 1] != ':') return null;
+  final colon = i - 1;
+  final m = mentionAtCursor(text, colon);
+  if (m == null || m.query.length < 3) return null;
+  if (cursor < text.length && _domainChar.hasMatch(text[cursor])) return null;
+  return ServerQuery(i, m.query, text.substring(i, cursor).toLowerCase());
+}

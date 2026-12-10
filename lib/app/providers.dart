@@ -153,6 +153,12 @@ final messagesProvider = StreamProvider.family<List<MessageRow>, String>((ref, c
   return ref.watch(databaseProvider).watchMessages(s.id, chatId);
 });
 
+/// Свой профиль (имя, «о себе»). Для экрана настроек.
+final meProvider = FutureProvider<User?>((ref) async {
+  final api = ref.watch(apiProvider);
+  return api?.me();
+});
+
 /// Имена участников группы (user_id → имя) для подписи над чужими сообщениями.
 /// Не в локальной базе: при ошибке сети подпись откатывается к адресу.
 final memberNamesProvider = FutureProvider.family<Map<String, String>, String>((ref, chatId) async {

@@ -1,8 +1,12 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
 import '../../core/api/models.dart';
+import '../../widgets/burrow_logo.dart';
+import '../../widgets/panel.dart';
+import '../../widgets/pill_switch.dart';
 
 /// Шаг 2: вход или регистрация на найденном сервере.
 class LoginScreen extends ConsumerStatefulWidget {
@@ -71,71 +75,100 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
+            constraints: const BoxConstraints(maxWidth: 440),
             child: ListView(
               shrinkWrap: true,
-              padding: const EdgeInsets.all(24),
+              padding: const EdgeInsets.all(20),
               children: [
-                if (_canRegister)
-                  SegmentedButton<bool>(
-                    segments: const [
-                      ButtonSegment(value: false, label: Text('Вход')),
-                      ButtonSegment(value: true, label: Text('Регистрация')),
-                    ],
-                    selected: {_register},
-                    onSelectionChanged: (s) => setState(() => _register = s.first),
-                  ),
+                const Center(child: BurrowLogo(size: 64)),
                 const SizedBox(height: 24),
-                TextField(
-                  controller: _username,
-                  autocorrect: false,
-                  onChanged: _register ? (_) => setState(() {}) : null,
-                  decoration: InputDecoration(
-                    labelText: 'Имя пользователя',
-                    prefixText: '@',
-                    helperText: _register
-                        ? 'Ваш адрес: @${_username.text.trim().isEmpty ? 'имя' : _username.text.trim()}:${widget.server.server}'
-                        : null,
+                if (_canRegister) ...[
+                  PillSwitch<bool>(
+                    options: const [(false, 'Вход'), (true, 'Регистрация')],
+                    value: _register,
+                    onChanged: (v) => setState(() {
+                      _register = v;
+                      _error = null;
+                    }),
                   ),
-                ),
-                const SizedBox(height: 12),
-                if (_register) ...[
-                  TextField(
-                    controller: _name,
-                    decoration: const InputDecoration(labelText: 'Как вас зовут'),
-                  ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 16),
                 ],
-                TextField(
-                  controller: _password,
-                  obscureText: true,
-                  decoration: InputDecoration(
-                    labelText: 'Пароль',
-                    helperText: _register ? 'Не короче 8 символов' : null,
-                  ),
-                  onSubmitted: (_) => _submit(),
-                ),
-                if (_register && _needsInvite) ...[
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _invite,
-                    autocorrect: false,
-                    decoration: const InputDecoration(
-                      labelText: 'Код приглашения',
-                      helperText: 'Регистрация только по приглашению',
+                Panel(
+                  child: AnimatedSize(
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                    alignment: Alignment.topCenter,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        TextField(
+                          controller: _username,
+                          autocorrect: false,
+                          maxLength: 32,
+                          buildCounter: _noCounter,
+                          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9_]'))],
+                          onChanged: _register ? (_) => setState(() {}) : null,
+                          decoration: InputDecoration(
+                            labelText: 'Имя пользователя',
+                            prefixText: '@',
+                            helperText: _register
+                                ? 'Ваш адрес: @${_username.text.trim().isEmpty ? 'имя' : _username.text.trim()}:${widget.server.server}'
+                                : null,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        if (_register) ...[
+                          TextField(
+                            controller: _name,
+                            maxLength: 64,
+                            buildCounter: _noCounter,
+                            textCapitalization: TextCapitalization.words,
+                            decoration: const InputDecoration(labelText: 'Как вас зовут'),
+                          ),
+                          const SizedBox(height: 12),
+                        ],
+                        TextField(
+                          controller: _password,
+                          obscureText: true,
+                          maxLength: 256,
+                          buildCounter: _noCounter,
+                          decoration: InputDecoration(
+                            labelText: 'Пароль',
+                            helperText: _register ? 'Не короче 8 символов' : null,
+                          ),
+                          onSubmitted: (_) => _submit(),
+                        ),
+                        if (_register && _needsInvite) ...[
+                          const SizedBox(height: 12),
+                          TextField(
+                            controller: _invite,
+                            autocorrect: false,
+                            maxLength: 64,
+                            buildCounter: _noCounter,
+                            decoration: const InputDecoration(
+                              labelText: 'Код приглашения',
+                              helperText: 'Регистрация только по приглашению',
+                            ),
+                          ),
+                        ],
+                        if (_error != null) ...[
+                          const SizedBox(height: 16),
+                          Text(_error!, style: TextStyle(color: t.colorScheme.error)),
+                        ],
+                        const SizedBox(height: 20),
+                        FilledButton(
+                          onPressed: _busy ? null : _submit,
+                          child: _busy
+                              ? const SizedBox(
+                                  width: 22,
+                                  height: 22,
+                                  child: CircularProgressIndicator(strokeWidth: 2.5),
+                                )
+                              : Text(_register ? 'Создать аккаунт' : 'Войти'),
+                        ),
+                      ],
                     ),
                   ),
-                ],
-                if (_error != null) ...[
-                  const SizedBox(height: 16),
-                  Text(_error!, style: TextStyle(color: t.colorScheme.error)),
-                ],
-                const SizedBox(height: 24),
-                FilledButton(
-                  onPressed: _busy ? null : _submit,
-                  child: _busy
-                      ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5))
-                      : Text(_register ? 'Создать аккаунт' : 'Войти'),
                 ),
               ],
             ),
@@ -145,3 +178,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     );
   }
 }
+
+Widget? _noCounter(BuildContext _, {required int currentLength, required bool isFocused, required int? maxLength}) =>
+    null;

@@ -119,6 +119,26 @@ const _lightScheme = ColorScheme.light(
   outlineVariant: Color(0xFFE3D8CD),
 );
 
+/// Радиусы. Правило: край, прилегающий к краю экрана, не скругляется
+/// (верхняя плашка — скруглена только снизу, нижняя — только сверху),
+/// а всё, что «плавает» и не касается краёв, скруглено целиком.
+abstract final class Radii {
+  static const bar = 28.0; // верхняя и нижняя плашки
+  static const card = 24.0; // плавающие карточки
+  static const tile = 22.0; // строки списка чатов
+  static const bubble = 20.0;
+  static const field = 18.0;
+  static const pill = 999.0;
+
+  static const topBar = BorderRadius.vertical(bottom: Radius.circular(bar));
+  static const bottomBar = BorderRadius.vertical(top: Radius.circular(bar));
+}
+
+InputBorder _field() => const UnderlineInputBorder(
+  borderRadius: BorderRadius.all(Radius.circular(Radii.field)),
+  borderSide: BorderSide.none,
+);
+
 ThemeData _build(ColorScheme scheme, BurrowColors colors) {
   final base = ThemeData(colorScheme: scheme, useMaterial3: true);
   return base.copyWith(
@@ -129,21 +149,59 @@ ThemeData _build(ColorScheme scheme, BurrowColors colors) {
       foregroundColor: scheme.onSurface,
       elevation: 0,
       scrolledUnderElevation: 0,
+      toolbarHeight: 64,
+      shape: const RoundedRectangleBorder(borderRadius: Radii.topBar),
+      titleTextStyle: TextStyle(
+        color: scheme.onSurface,
+        fontSize: 21,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.2,
+      ),
     ),
+    // Заливное поле: подпись живёт внутри, без рамки и «выреза» под неё.
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: scheme.surfaceContainerHigh,
-      border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      border: _field(),
+      enabledBorder: _field(),
+      focusedBorder: _field(),
+      errorBorder: _field(),
+      focusedErrorBorder: _field(),
+      floatingLabelStyle: WidgetStateTextStyle.resolveWith(
+        (states) => TextStyle(color: states.contains(WidgetState.error) ? scheme.error : scheme.primary),
+      ),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        minimumSize: const Size(64, 52),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        minimumSize: const Size(64, 54),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.field)),
+        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
       ),
     ),
-    listTileTheme: const ListTileThemeData(contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 4)),
+    floatingActionButtonTheme: FloatingActionButtonThemeData(
+      backgroundColor: scheme.primary,
+      foregroundColor: scheme.onPrimary,
+      elevation: 2,
+      highlightElevation: 4,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.tile)),
+    ),
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: scheme.surfaceContainer,
+      showDragHandle: true,
+      dragHandleColor: scheme.outline,
+      shape: const RoundedRectangleBorder(borderRadius: Radii.bottomBar),
+    ),
+    snackBarTheme: SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.field)),
+    ),
+    dialogTheme: DialogThemeData(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.card))),
+    listTileTheme: ListTileThemeData(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.tile)),
+    ),
+    dividerTheme: DividerThemeData(color: scheme.outlineVariant, space: 1, thickness: 1),
   );
 }
 

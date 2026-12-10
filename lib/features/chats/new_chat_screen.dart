@@ -4,8 +4,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
 import '../../core/api/models.dart';
+import '../../widgets/panel.dart';
 
-/// Новый личный чат: @имя — на этом сервере, @имя@домен — на другом (как почта).
+/// Новый личный чат: @имя — на этом сервере, @имя:домен — на другом.
 class NewChatScreen extends ConsumerStatefulWidget {
   const NewChatScreen({super.key});
 
@@ -48,22 +49,32 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Новый чат')),
       body: ListView(
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
         children: [
-          TextField(
-            controller: _peer,
-            autofocus: true,
-            autocorrect: false,
-            onSubmitted: (_) => _open(),
-            decoration: InputDecoration(
-              labelText: 'Кому',
-              hintText: '@alice или @bob:other.host',
-              helperText: 'Без домена — пользователь сервера $domain',
-              errorText: _error,
+          Panel(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: _peer,
+                  autofocus: true,
+                  autocorrect: false,
+                  maxLength: 300,
+                  buildCounter: (_, {required currentLength, required isFocused, required maxLength}) => null,
+                  onSubmitted: (_) => _open(),
+                  decoration: InputDecoration(
+                    labelText: 'Кому',
+                    hintText: '@alice или @bob:other.host',
+                    prefixIcon: const Icon(Icons.alternate_email_rounded),
+                    helperText: 'Без домена — пользователь сервера $domain',
+                    errorText: _error,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                FilledButton(onPressed: _busy ? null : _open, child: const Text('Написать')),
+              ],
             ),
           ),
-          const SizedBox(height: 16),
-          FilledButton(onPressed: _busy ? null : _open, child: const Text('Написать')),
         ],
       ),
     );

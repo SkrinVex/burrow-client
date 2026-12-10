@@ -55,14 +55,14 @@ class MessageBubble extends StatelessWidget {
           onTap: message.status == MsgStatus.failed ? onRetry : null,
           child: Container(
             margin: const EdgeInsets.symmetric(vertical: 2),
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+            padding: const EdgeInsets.fromLTRB(14, 9, 14, 7),
             decoration: BoxDecoration(
               color: bg,
               borderRadius: BorderRadius.only(
-                topLeft: const Radius.circular(18),
-                topRight: const Radius.circular(18),
-                bottomLeft: Radius.circular(mine ? 18 : 6),
-                bottomRight: Radius.circular(mine ? 6 : 18),
+                topLeft: const Radius.circular(Radii.bubble),
+                topRight: const Radius.circular(Radii.bubble),
+                bottomLeft: Radius.circular(mine ? Radii.bubble : 6),
+                bottomRight: Radius.circular(mine ? 6 : Radii.bubble),
               ),
             ),
             child: Column(
@@ -74,6 +74,8 @@ class MessageBubble extends StatelessWidget {
                     padding: const EdgeInsets.only(bottom: 2),
                     child: Text(
                       senderName!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: c.link, fontWeight: FontWeight.w600, fontSize: 13),
                     ),
                   ),

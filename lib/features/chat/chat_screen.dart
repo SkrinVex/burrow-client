@@ -2,9 +2,11 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../../app/theme.dart';
 import '../../core/api/models.dart';
 import '../../core/db/database.dart';
 import '../../core/text/mentions.dart';
@@ -72,6 +74,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       error = e.code == 'federation_disabled'
           ? 'Пользователь другого сервера. Переписка между серверами пока недоступна.'
           : e.message;
+    } catch (_) {
+      error = 'Не удалось загрузить профиль';
     }
     if (!mounted) return;
     final canWrite = user != null && user.id != session.userId && widget.chatId != _directWith(user.id);
@@ -85,7 +89,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Avatar(title: user?.title ?? address.substring(1), size: 72),
+              Avatar(title: user?.title ?? (address.length > 1 ? address.substring(1) : '?'), seed: user?.id, size: 80),
               const SizedBox(height: 12),
               Text(user?.title ?? address, style: Theme.of(context).textTheme.titleLarge),
               const SizedBox(height: 2),
@@ -155,7 +159,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         titleSpacing: 0,
         title: Row(
           children: [
-            Avatar(title: title, size: 38, icon: chat?.type == 'saved' ? Icons.bookmark_outline : null),
+            Avatar(
+              title: title,
+              seed: chat?.peerId ?? chat?.id,
+              size: 40,
+              icon: chat?.type == 'saved' ? Icons.bookmark_outline : null,
+            ),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -175,12 +184,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           Expanded(
             child: ListView.builder(
               reverse: true,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 12),
               itemCount: msgs.length,
               itemBuilder: (_, i) {
                 final m = msgs[msgs.length - 1 - i];
+                final older = i + 1 < msgs.length ? msgs[msgs.length - 2 - i] : null;
                 final mine = m.senderId == session?.userId;
-                return MessageBubble(
+                final bubble = MessageBubble(
                   key: ValueKey(m.clientMsgId),
                   message: m,
                   mine: mine,
@@ -191,6 +201,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   onMention: _showProfile,
                   onRetry: () => engine?.retry(m.clientMsgId),
                 );
+                if (older != null && _sameDay(older.createdAt, m.createdAt)) return bubble;
+                return Column(children: [_DayPill(m.createdAt), bubble]);
               },
             ),
           ),
@@ -205,6 +217,44 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               onSend: (text) => engine?.sendText(widget.chatId, text),
             ),
         ],
+      ),
+    );
+  }
+}
+
+bool _sameDay(int a, int b) {
+  final x = DateTime.fromMillisecondsSinceEpoch(a);
+  final y = DateTime.fromMillisecondsSinceEpoch(b);
+  return x.year == y.year && x.month == y.month && x.day == y.day;
+}
+
+/// Дата над первым сообщением дня — плавающая «пилюля».
+class _DayPill extends StatelessWidget {
+  const _DayPill(this.at);
+
+  final int at;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final d = DateTime.fromMillisecondsSinceEpoch(at);
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(d.year, d.month, d.day);
+    final label = switch (today.difference(day).inDays) {
+      0 => 'Сегодня',
+      1 => 'Вчера',
+      _ => DateFormat(d.year == now.year ? 'd MMMM' : 'd MMMM y', 'ru').format(d),
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        decoration: BoxDecoration(
+          color: t.colorScheme.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(Radii.pill),
+        ),
+        child: Text(label, style: t.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w600)),
       ),
     );
   }

@@ -2,14 +2,19 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/theme.dart';
 import '../../core/api/api_client.dart';
 import '../../core/api/models.dart';
 import '../../core/text/mentions.dart';
 import '../../widgets/avatar.dart';
+import '../../widgets/panel.dart';
 
-/// Поле ввода. Набрали «@» — над полем подсказки из участников чата
-/// (как в Telegram). Выбор вставляет @username — короткую форму, ведь участники
-/// этого сервера; пользователи других серверов (этап 6) вставятся как @имя@домен.
+/// Поле ввода — нижняя плашка, скруглена только сверху.
+///
+/// Подсказки над полем:
+/// * «@» — участники чата; выбор вставляет короткий адрес (@bob).
+/// * «@имя:» — серверы, с которыми есть федерация; сначала те, что уже звучали
+///   в этом чате. Выбор дописывает домен (@bob:other.host).
 class Composer extends StatefulWidget {
   const Composer({
     super.key,
@@ -34,12 +39,31 @@ class Composer extends StatefulWidget {
   State<Composer> createState() => _ComposerState();
 }
 
+sealed class _Suggestion {}
+
+class _UserSuggestion extends _Suggestion {
+  _UserSuggestion(this.user);
+  final User user;
+}
+
+class _ServerSuggestion extends _Suggestion {
+  _ServerSuggestion(this.domain);
+  final String domain;
+}
+
 class _ComposerState extends State<Composer> {
   final _text = TextEditingController();
   final _focus = FocusNode();
   Timer? _debounce;
-  MentionQuery? _query;
-  List<User> _suggestions = const [];
+  Object? _query; // MentionQuery или ServerQuery — то, что сейчас подсказываем
+  List<_Suggestion> _suggestions = const [];
+  List<String>? _servers; // список серверов чата: грузится один раз, фильтруется локально
+
+  static const maxLength = 4096;
+  static const _round = UnderlineInputBorder(
+    borderRadius: BorderRadius.all(Radius.circular(Radii.bubble + 6)),
+    borderSide: BorderSide.none,
+  );
 
   @override
   void initState() {
@@ -52,33 +76,58 @@ class _ComposerState extends State<Composer> {
     if (_text.text.isNotEmpty) widget.onTyping();
     if (!widget.mentionsEnabled || widget.api == null) return;
     final sel = _text.selection;
-    final q = sel.isCollapsed ? mentionAtCursor(_text.text, sel.baseOffset) : null;
-    _query = q;
+    final server = sel.isCollapsed ? serverAtCursor(_text.text, sel.baseOffset) : null;
+    final user = server == null && sel.isCollapsed ? mentionAtCursor(_text.text, sel.baseOffset) : null;
+    _query = server ?? user;
     _debounce?.cancel();
-    if (q == null) {
+    if (_query == null) {
       if (_suggestions.isNotEmpty) setState(() => _suggestions = const []);
       return;
     }
-    _debounce = Timer(const Duration(milliseconds: 200), () async {
-      try {
-        final list = await widget.api!.members(widget.chatId, query: q.query);
-        if (!mounted || _query != q) return;
-        setState(() => _suggestions = list.where((u) => u.id != widget.myUserId).take(6).toList());
-      } on ApiException {
-        if (mounted) setState(() => _suggestions = const []);
-      }
+    final q = _query;
+    _debounce = Timer(const Duration(milliseconds: 180), () async {
+      final list = server != null ? await _serverSuggestions(server) : await _userSuggestions(user!);
+      if (!mounted || _query != q) return;
+      setState(() => _suggestions = list);
     });
   }
 
-  void _pick(User u) {
+  Future<List<_Suggestion>> _userSuggestions(MentionQuery q) async {
+    try {
+      final list = await widget.api!.members(widget.chatId, query: q.query);
+      return [for (final u in list.where((u) => u.id != widget.myUserId).take(6)) _UserSuggestion(u)];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<List<_Suggestion>> _serverSuggestions(ServerQuery q) async {
+    try {
+      _servers ??= await widget.api!.servers(widget.chatId);
+    } catch (_) {
+      return const [];
+    }
+    return [
+      for (final d in _servers!.where((d) => d.startsWith(q.query) && d != q.query).take(6)) _ServerSuggestion(d),
+    ];
+  }
+
+  void _pick(_Suggestion s) {
     final q = _query;
-    if (q == null) return;
-    final insert = '${displayAddress(u.address, widget.myDomain)} ';
     final end = _text.selection.baseOffset;
-    final text = _text.text.replaceRange(q.start, end, insert);
+    final (int start, String insert) = switch ((s, q)) {
+      (_UserSuggestion(:final user), MentionQuery(:final start)) => (
+        start,
+        '${displayAddress(user.address, widget.myDomain)} ',
+      ),
+      (_ServerSuggestion(:final domain), ServerQuery(:final start)) => (start, '$domain '),
+      _ => (-1, ''),
+    };
+    if (start < 0) return;
+    final text = _text.text.replaceRange(start, end, insert);
     _text.value = TextEditingValue(
       text: text,
-      selection: TextSelection.collapsed(offset: q.start + insert.length),
+      selection: TextSelection.collapsed(offset: start + insert.length),
     );
     setState(() => _suggestions = const []);
     _focus.requestFocus();
@@ -103,66 +152,93 @@ class _ComposerState extends State<Composer> {
   @override
   Widget build(BuildContext context) {
     final s = Theme.of(context).colorScheme;
-    return Material(
-      color: s.surfaceContainer,
-      child: SafeArea(
-        top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (_suggestions.isNotEmpty)
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 240),
-                child: ListView(
-                  shrinkWrap: true,
-                  padding: EdgeInsets.zero,
-                  children: [
-                    for (final u in _suggestions)
-                      ListTile(
-                        dense: true,
-                        leading: Avatar(title: u.title, size: 32),
-                        title: Text(u.title),
-                        subtitle: Text(displayAddress(u.address, widget.myDomain)),
-                        onTap: () => _pick(u),
-                      ),
-                  ],
-                ),
-              ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _text,
-                      focusNode: _focus,
-                      minLines: 1,
-                      maxLines: 6,
-                      textCapitalization: TextCapitalization.sentences,
-                      decoration: InputDecoration(
-                        hintText: 'Сообщение',
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(24),
-                          borderSide: BorderSide.none,
-                        ),
-                      ),
+    final canSend = _text.text.trim().isNotEmpty;
+    return BottomBar(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AnimatedSize(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.bottomCenter,
+            child: _suggestions.isEmpty
+                ? const SizedBox(width: double.infinity)
+                : ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 260),
+                    child: ListView(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.fromLTRB(8, 10, 8, 0),
+                      children: [for (final x in _suggestions) _tile(x)],
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  IconButton.filled(
-                    tooltip: 'Отправить',
-                    iconSize: 22,
-                    style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
-                    onPressed: _text.text.trim().isEmpty ? null : _send,
-                    icon: const Icon(Icons.arrow_upward),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _text,
+                    focusNode: _focus,
+                    minLines: 1,
+                    maxLines: 6,
+                    maxLength: maxLength,
+                    buildCounter: (_, {required currentLength, required isFocused, required maxLength}) =>
+                        currentLength > maxLength! - 200 ? Text('${maxLength - currentLength}') : null,
+                    textCapitalization: TextCapitalization.sentences,
+                    decoration: InputDecoration(
+                      hintText: 'Сообщение',
+                      border: _round,
+                      enabledBorder: _round,
+                      focusedBorder: _round,
+                    ),
                   ),
-                ],
-              ),
+                ),
+                const SizedBox(width: 8),
+                AnimatedScale(
+                  scale: canSend ? 1 : 0.88,
+                  duration: const Duration(milliseconds: 160),
+                  child: IconButton.filled(
+                    tooltip: 'Отправить',
+                    iconSize: 24,
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size(52, 52),
+                      disabledBackgroundColor: s.surfaceContainerHigh,
+                    ),
+                    onPressed: canSend ? _send : null,
+                    icon: const Icon(Icons.arrow_upward_rounded),
+                  ),
+                ),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
+  }
+
+  Widget _tile(_Suggestion x) {
+    final t = Theme.of(context);
+    return switch (x) {
+      _UserSuggestion(:final user) => ListTile(
+        dense: true,
+        leading: Avatar(title: user.title, seed: user.id, size: 36),
+        title: Text(user.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle: Text(displayAddress(user.address, widget.myDomain)),
+        onTap: () => _pick(x),
+      ),
+      _ServerSuggestion(:final domain) => ListTile(
+        dense: true,
+        leading: CircleAvatar(
+          radius: 18,
+          backgroundColor: t.colorScheme.surfaceContainerHigh,
+          child: Icon(Icons.dns_rounded, size: 18, color: t.colorScheme.primary),
+        ),
+        title: Text(domain),
+        subtitle: const Text('связанный сервер'),
+        onTap: () => _pick(x),
+      ),
+    };
   }
 }

@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/api/models.dart';
+import '../../widgets/burrow_logo.dart';
+import '../../widgets/panel.dart';
 
 /// Шаг 1: пользователь вводит только домен, API клиент находит сам (/.well-known/burrow).
 class ServerScreen extends StatefulWidget {
@@ -45,36 +47,52 @@ class _ServerScreenState extends State<ServerScreen> {
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
+            constraints: const BoxConstraints(maxWidth: 440),
             child: ListView(
               shrinkWrap: true,
-              padding: const EdgeInsets.all(24),
+              padding: const EdgeInsets.all(20),
               children: [
+                const Center(child: BurrowLogo(size: 112)),
+                const SizedBox(height: 20),
                 Text(
                   'Burrow',
-                  style: t.textTheme.displaySmall?.copyWith(fontWeight: FontWeight.w700, color: t.colorScheme.primary),
+                  textAlign: TextAlign.center,
+                  style: t.textTheme.displaySmall?.copyWith(fontWeight: FontWeight.w800, letterSpacing: -0.5),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 6),
                 Text(
-                  'Свой мессенджер на своём сервере.',
+                  'Свой мессенджер на своём сервере',
+                  textAlign: TextAlign.center,
                   style: t.textTheme.bodyLarge?.copyWith(color: t.colorScheme.onSurfaceVariant),
                 ),
                 const SizedBox(height: 32),
-                TextField(
-                  controller: _domain,
-                  autofocus: true,
-                  keyboardType: TextInputType.url,
-                  autocorrect: false,
-                  textInputAction: TextInputAction.go,
-                  onSubmitted: (_) => _next(),
-                  decoration: InputDecoration(labelText: 'Сервер', hintText: 'chat.example.com', errorText: _error),
-                ),
-                const SizedBox(height: 16),
-                FilledButton(
-                  onPressed: _busy ? null : _next,
-                  child: _busy
-                      ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5))
-                      : const Text('Дальше'),
+                Panel(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      TextField(
+                        controller: _domain,
+                        autofocus: true,
+                        keyboardType: TextInputType.url,
+                        autocorrect: false,
+                        textInputAction: TextInputAction.go,
+                        onSubmitted: (_) => _next(),
+                        decoration: InputDecoration(
+                          labelText: 'Адрес сервера',
+                          hintText: 'chat.example.com',
+                          prefixIcon: const Icon(Icons.dns_outlined),
+                          errorText: _error,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      FilledButton(
+                        onPressed: _busy ? null : _next,
+                        child: _busy
+                            ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5))
+                            : const Text('Дальше'),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),

@@ -3,6 +3,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
 import '../../widgets/avatar.dart';
+import '../../widgets/burrow_logo.dart';
+import '../../widgets/panel.dart';
+import '../../widgets/pill_switch.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -10,41 +13,68 @@ class SettingsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final s = ref.watch(sessionProvider).value;
+    final me = ref.watch(meProvider).value;
     final mode = ref.watch(themeModeProvider);
     final t = Theme.of(context);
     return Scaffold(
       appBar: AppBar(title: const Text('Настройки')),
       body: ListView(
+        padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
         children: [
           if (s != null)
-            ListTile(
-              leading: Avatar(title: s.username),
-              title: Text('@${s.username}'),
-              subtitle: Text('Полный адрес: @${s.username}:${s.domain}'),
+            Panel(
+              child: Row(
+                children: [
+                  Avatar(title: me?.title ?? s.username, seed: s.userId, size: 64),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          me?.title ?? '@${s.username}',
+                          style: t.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                        const SizedBox(height: 2),
+                        SelectableText(
+                          '@${s.username}:${s.domain}',
+                          style: TextStyle(color: t.colorScheme.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
-          const Divider(),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-            child: Text('Тема', style: t.textTheme.titleSmall?.copyWith(color: t.colorScheme.primary)),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: SegmentedButton<ThemeMode>(
-              segments: const [
-                ButtonSegment(value: ThemeMode.dark, label: Text('Тёмная')),
-                ButtonSegment(value: ThemeMode.light, label: Text('Светлая')),
-                ButtonSegment(value: ThemeMode.system, label: Text('Как в системе')),
+          const SectionLabel('Оформление'),
+          Panel(
+            child: PillSwitch<ThemeMode>(
+              options: const [
+                (ThemeMode.dark, 'Тёмная'),
+                (ThemeMode.light, 'Светлая'),
+                (ThemeMode.system, 'Системная'),
               ],
-              selected: {mode},
-              onSelectionChanged: (v) => ref.read(themeModeProvider.notifier).set(v.first),
+              value: mode,
+              onChanged: ref.read(themeModeProvider.notifier).set,
             ),
           ),
-          const SizedBox(height: 16),
-          const Divider(),
-          ListTile(
-            leading: Icon(Icons.logout, color: t.colorScheme.error),
-            title: Text('Выйти', style: TextStyle(color: t.colorScheme.error)),
+          const SectionLabel('Аккаунт'),
+          Panel(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
             onTap: () => ref.read(sessionProvider.notifier).logout(),
+            child: Row(
+              children: [
+                Icon(Icons.logout_rounded, color: t.colorScheme.error),
+                const SizedBox(width: 16),
+                Text('Выйти', style: t.textTheme.titleMedium?.copyWith(color: t.colorScheme.error)),
+              ],
+            ),
+          ),
+          const SizedBox(height: 40),
+          const Center(child: BurrowLogo(size: 36)),
+          const SizedBox(height: 8),
+          Center(
+            child: Text('Burrow 0.1', style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant)),
           ),
         ],
       ),

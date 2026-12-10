@@ -60,6 +60,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      # setup.sh у flutter-action распаковывает SDK через unzip, а в образе его нет.
+      - run: choco install unzip --no-progress -y
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.50.2

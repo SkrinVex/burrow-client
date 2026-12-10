@@ -134,6 +134,12 @@ class ApiClient implements BurrowApi {
     return Chat.fromJson(r.data!);
   });
 
+  /// Подсказки после «@имя:»: серверы, с которыми есть федерация; сначала те, что уже звучали в чате.
+  Future<List<String>> servers(String chatId, {String query = ''}) => _call(() async {
+    final r = await _dio.get<Map<String, dynamic>>('/chats/$chatId/servers', queryParameters: {'q': query});
+    return [for (final s in r.data!['servers'] as List) (s as Map<String, dynamic>)['domain'] as String];
+  });
+
   /// Подсказки при вводе «@»: участники чата, сначала совпадения по username.
   Future<List<User>> members(String chatId, {String query = '', int limit = 20}) => _call(() async {
     final r = await _dio.get<Map<String, dynamic>>(

@@ -19,6 +19,16 @@ void main() {
     expect(displayAddress('@bob:other.host', 'nora.su'), '@bob:other.host');
   });
 
+  test('«@имя:» под курсором — подсказка серверов', () {
+    expect(serverAtCursor('привет @bob:', 12)?.query, '');
+    expect(serverAtCursor('привет @bob:ot', 14)?.query, 'ot');
+    expect(serverAtCursor('привет @bob:ot', 14)?.username, 'bob');
+    expect(serverAtCursor('привет @bob:ot', 14)?.start, 12);
+    expect(serverAtCursor('время 12:30', 11), isNull);
+    expect(serverAtCursor('@al:x', 5), isNull); // имя короче 3
+    expect(serverAtCursor('mail@bob:x', 10), isNull);
+  });
+
   test('«@» под курсором для подсказок', () {
     expect(mentionAtCursor('привет @bo', 10)?.query, 'bo');
     expect(mentionAtCursor('привет @', 8)?.query, '');

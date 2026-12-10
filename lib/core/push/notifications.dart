@@ -38,12 +38,17 @@ class Notifications {
         ),
         onDidReceiveNotificationResponse: (r) => _open(r.payload),
       );
-      final launch = await _plugin.getNotificationAppLaunchDetails();
-      if (launch?.didNotificationLaunchApp ?? false) _pendingChat = _chatOf(launch!.notificationResponse?.payload);
       _ready = true;
     } catch (e) {
       // Нет службы уведомлений (Linux без D-Bus, тесты) — живём без них.
       debugPrint('notifications: $e');
+      return;
+    }
+    try {
+      final launch = await _plugin.getNotificationAppLaunchDetails();
+      if (launch?.didNotificationLaunchApp ?? false) _pendingChat = _chatOf(launch!.notificationResponse?.payload);
+    } catch (_) {
+      // На Linux запуск по уведомлению не поддерживается — не страшно.
     }
   }
 

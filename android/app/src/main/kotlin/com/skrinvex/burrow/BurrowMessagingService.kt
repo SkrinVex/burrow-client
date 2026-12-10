@@ -1,4 +1,4 @@
-package com.SkrinVex.Burrow
+package com.skrinvex.burrow
 
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage

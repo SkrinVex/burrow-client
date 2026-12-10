@@ -1,4 +1,4 @@
-package com.SkrinVex.Burrow
+package com.skrinvex.burrow
 
 import android.app.Notification
 import android.app.NotificationChannel

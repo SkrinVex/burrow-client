@@ -1,4 +1,4 @@
-package com.SkrinVex.Burrow
+package com.skrinvex.burrow
 
 import android.content.Intent
 import android.os.Build

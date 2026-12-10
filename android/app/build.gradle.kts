@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "com.SkrinVex.Burrow"
+    namespace = "com.skrinvex.burrow"
     // flutter_local_notifications собирается против Android 17 (API 37).
     compileSdk = maxOf(flutter.compileSdkVersion, 37)
     ndkVersion = flutter.ndkVersion
@@ -19,7 +19,7 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.SkrinVex.Burrow"
+        applicationId = "com.skrinvex.burrow"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

@@ -39,7 +39,7 @@ class PushService {
 
   /// Адрес пуш-шлюза FCM. Пусто — FCM в этой сборке выключен.
   static const gateway = String.fromEnvironment('BURROW_PUSH_GATEWAY', defaultValue: 'https://push.nyxora.top/notify');
-  static const appId = 'su.skrinvex.burrow';
+  static const appId = 'com.SkrinVex.Burrow';
 
   /// Для экрана настроек.
   static final via = ValueNotifier<PushVia>(PushVia.none);

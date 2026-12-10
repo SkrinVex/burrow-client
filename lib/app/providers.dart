@@ -155,7 +155,7 @@ final engineProvider = Provider<SyncEngine?>((ref) {
     onSessionRevoked: () => ref.read(sessionProvider.notifier).forget(),
   )..start();
   _engines[s.id] = engine;
-  // UnifiedPush просит регистрироваться при каждом запуске; заодно спрашиваем
+  // И Google, и UnifiedPush советуют регистрироваться при каждом запуске; заодно спрашиваем
   // разрешение на уведомления (Android 13+).
   unawaited(Notifications.requestPermission().then((_) => PushService.enable(api), onError: (_) {}));
   final incoming = engine.incoming.listen((m) => _notify(ref, s, m));

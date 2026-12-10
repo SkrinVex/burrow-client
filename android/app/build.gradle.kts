@@ -52,6 +52,10 @@ flutter {
 }
 
 dependencies {
+    // Пуши FCM. Без google-services.json Firebase просто не включается,
+    // и приложение работает через UnifiedPush.
+    implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
+    implementation("com.google.firebase:firebase-messaging")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }
 
@@ -62,4 +66,10 @@ configurations.all {
         substitute(module("com.google.crypto.tink:tink"))
             .using(module("com.google.crypto.tink:tink-android:1.24.0"))
     }
+}
+
+// google-services.json кладётся в android/app/ (в git его нет — см. README).
+// Нет файла — сборка без FCM.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
 }

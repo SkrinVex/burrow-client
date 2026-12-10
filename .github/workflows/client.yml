@@ -36,6 +36,18 @@ jobs:
           flutter-version: 3.50.2
           channel: stable
           cache: true
+      # Ключ Firebase для пушей через Google. Секрета нет — сборка без FCM
+      # (пуши тогда только через UnifiedPush).
+      - name: google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+            echo "FCM включён"
+          else
+            echo "Секрета GOOGLE_SERVICES_JSON нет — сборка без FCM"
+          fi
       - run: flutter build apk --debug
       # APK — для ручной проверки; хранится недолго, а нехватка квоты на
       # артефакты не считается ошибкой сборки.

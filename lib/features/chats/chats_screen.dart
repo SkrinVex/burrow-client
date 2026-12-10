@@ -9,6 +9,7 @@ import '../../core/db/database.dart';
 import '../../core/sync/sync_engine.dart';
 import '../../widgets/avatar.dart';
 import '../../widgets/burrow_logo.dart';
+import '../settings/push_settings.dart';
 
 String chatTitle(ChatRow c) => switch (c.type) {
   'saved' => 'Избранное',
@@ -23,11 +24,23 @@ String? connLabel(ConnState? s) => switch (s) {
   _ => null,
 };
 
-class ChatsScreen extends ConsumerWidget {
+class ChatsScreen extends ConsumerStatefulWidget {
   const ChatsScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ChatsScreen> createState() => _ChatsScreenState();
+}
+
+class _ChatsScreenState extends ConsumerState<ChatsScreen> {
+  @override
+  void initState() {
+    super.initState();
+    // Первый запуск на телефоне с Google и ntfy — спросить, через что слать пуши.
+    WidgetsBinding.instance.addPostFrameCallback((_) => askPushChoiceOnce(context));
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final chats = ref.watch(chatsProvider);
     final conn = connLabel(ref.watch(connStateProvider).value);
     final t = Theme.of(context);

@@ -80,7 +80,18 @@ class Notifications {
   }
 
   /// Один чат — одно уведомление: новое заменяет предыдущее.
-  static int idFor(String chatId) => chatId.hashCode & 0x7fffffff;
+  /// FNV-1a — тот же номер считает Android-часть (PushBridge.notificationId),
+  /// поэтому открытый чат убирает и уведомление, показанное без Flutter.
+  static int idFor(String chatId) {
+    var h = 0x811c9dc5;
+    for (final b in utf8.encode(chatId)) {
+      h = ((h ^ b) * 0x01000193) & 0xffffffff;
+    }
+    return h & 0x7fffffff;
+  }
+
+  /// Открыть чат по нажатию на уведомление (в том числе нативное, FCM).
+  static void openChat(String chatId) => _open(jsonEncode({'chat_id': chatId}));
 
   static Future<void> show({
     required String chatId,

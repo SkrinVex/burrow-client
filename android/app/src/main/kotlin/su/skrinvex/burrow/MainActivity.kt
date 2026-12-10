@@ -1,5 +1,61 @@
 package su.skrinvex.burrow
 
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
 
-class MainActivity : FlutterActivity()
+class MainActivity : FlutterActivity() {
+    private var launchChat: String? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        launchChat = intent?.getStringExtra(PushBridge.EXTRA_CHAT)
+    }
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PushBridge.CHANNEL)
+        PushBridge.channel = ch
+        ch.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "available" -> result.success(PushBridge.available(this))
+                "token" -> PushBridge.token(this, result)
+                "key" -> result.success(PushBridge.key(this, call.argument<String>("server") ?: ""))
+                "forget" -> {
+                    PushBridge.forget(this)
+                    result.success(null)
+                }
+                "launchChat" -> {
+                    result.success(launchChat)
+                    launchChat = null
+                }
+                "manufacturer" -> result.success(Build.MANUFACTURER ?: "")
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        PushBridge.channel = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.getStringExtra(PushBridge.EXTRA_CHAT)?.let { PushBridge.openChat(it) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        PushBridge.foreground = true
+    }
+
+    override fun onPause() {
+        PushBridge.foreground = false
+        super.onPause()
+    }
+}

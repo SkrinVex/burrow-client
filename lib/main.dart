@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'app/providers.dart';
 import 'app/router.dart';
 import 'app/theme.dart';
+import 'core/push/fcm.dart';
 import 'core/push/notifications.dart';
 import 'core/push/push_service.dart';
 
@@ -37,9 +38,15 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
     super.initState();
     // Нажали на уведомление — открыть этот чат.
     Notifications.onOpenChat = (id) => ref.read(routerProvider).go('/chat/$id');
+    Fcm.onOpenChat = Notifications.openChat;
     final launch = Notifications.takeLaunchChat();
     if (launch != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) => ref.read(routerProvider).go('/chat/$launch'));
+    } else {
+      // Запустили нажатием на уведомление FCM (его показывает Android-часть).
+      Fcm.launchChat().then((id) {
+        if (id != null && mounted) ref.read(routerProvider).go('/chat/$id');
+      });
     }
     // Android: в фоне дольше 30 секунд — закрываем сокет, дальше работают пуши.
     _lifecycle = AppLifecycleListener(

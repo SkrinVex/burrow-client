@@ -280,6 +280,20 @@ class ApiClient implements BurrowApi {
         ),
       );
 
+  /// Пуши через шлюз FCM: сервер шлёт в шлюз сигнал, зашифрованный [pushKey].
+  Future<void> setGateway(
+    String deviceId, {
+    required String gateway,
+    required String token,
+    required String appId,
+    required String pushKey,
+  }) => _call(
+    () => _dio.put<void>(
+      '/devices/${_seg(deviceId)}/push',
+      data: {'type': 'gateway', 'gateway': gateway, 'token': token, 'app_id': appId, 'push_key': pushKey},
+    ),
+  );
+
   Future<void> deletePush(String deviceId) => _call(() => _dio.delete<void>('/devices/${_seg(deviceId)}/push'));
 
   /// Публичный VAPID-ключ сервера для подписки на пуши (пусто — пуши выключены).

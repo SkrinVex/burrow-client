@@ -6,6 +6,7 @@ import '../../widgets/avatar.dart';
 import '../../widgets/burrow_logo.dart';
 import '../../widgets/panel.dart';
 import '../../widgets/pill_switch.dart';
+import 'push_settings.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -58,6 +59,7 @@ class SettingsScreen extends ConsumerWidget {
               onChanged: ref.read(themeModeProvider.notifier).set,
             ),
           ),
+          const PushSettings(),
           const SectionLabel('Аккаунт'),
           Panel(
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),

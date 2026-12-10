@@ -1,21 +1,33 @@
 import 'dart:io';
 
-import 'package:material_ui/material_ui.dart' show debugPrint;
+import 'package:flutter/foundation.dart';
 import 'package:unifiedpush_platform_interface/data/push_endpoint.dart';
 import 'package:unifiedpush_platform_interface/data/push_message.dart';
 import 'package:unifiedpush_platform_interface/unifiedpush_platform_interface.dart';
 
 import '../api/api_client.dart';
 import '../auth/session_store.dart';
+import 'fcm.dart';
 import 'notifications.dart';
 import 'push_payload.dart';
+import 'push_prefs.dart';
 
-/// Пуши на Android через UnifiedPush: приложение-дистрибьютор (ntfy и т. п.)
-/// выдаёт адрес, сервер Burrow шлёт туда зашифрованный Web Push, дистрибьютор
-/// будит приложение. Расшифровывает библиотека — ключи остаются на устройстве.
+/// Через что сейчас приходят пуши.
+enum PushVia { none, fcm, unifiedPush }
+
+/// Пуши на Android, двумя способами.
 ///
-/// Колбэки вызываются и когда приложение закрыто (Android поднимает его в фоне),
-/// поэтому всё нужное — сессию, адрес сервера — берём из хранилища, а не из UI.
+/// **FCM (сервисы Google).** Сервер шлёт сигнал в пуш-шлюз, шлюз — в Google,
+/// Google будит приложение. Работает на любом телефоне с Google, в том числе
+/// на Xiaomi и других прошивках, которые закрывают фоновые приложения: системный
+/// сервис Google они не трогают. Сигнал зашифрован ключом устройства — шлюз и
+/// Google видят только шифротекст.
+///
+/// **UnifiedPush.** Отдельное приложение-посредник (ntfy и др.) держит соединение
+/// и будит Burrow. Без Google; на Xiaomi и подобных посреднику нужно разрешить
+/// работу в фоне.
+///
+/// Колбэки вызываются и когда приложение закрыто, поэтому сессию берём из хранилища.
 class PushService {
   PushService._();
 
@@ -24,21 +36,24 @@ class PushService {
   static UnifiedPushPlatform get _up => UnifiedPushPlatform.instance;
 
   static const instance = 'burrow';
-  static bool _initialized = false;
 
-  /// Есть ли дистрибьютор (иначе пуши не придут, пока приложение закрыто).
-  static Future<bool> available() async {
-    if (!Platform.isAndroid) return false;
-    try {
-      return (await _up.getDistributors(const [])).isNotEmpty;
-    } catch (_) {
-      return false;
-    }
-  }
+  /// Адрес пуш-шлюза FCM. Пусто — FCM в этой сборке выключен.
+  static const gateway = String.fromEnvironment('BURROW_PUSH_GATEWAY', defaultValue: 'https://push.nyxora.top/notify');
+  static const appId = 'su.skrinvex.burrow';
+
+  /// Для экрана настроек.
+  static final via = ValueNotifier<PushVia>(PushVia.none);
+
+  static bool _initialized = false;
 
   static Future<void> init() async {
     if (!Platform.isAndroid || _initialized) return;
     _initialized = true;
+    Fcm.init();
+    Fcm.onToken = (_) {
+      // Google сменил токен — сообщаем серверу новый.
+      if (via.value == PushVia.fcm) enable();
+    };
     try {
       await _up.initializeCallback(
         onNewEndpoint: (e, _) => _onEndpoint(e),
@@ -51,34 +66,95 @@ class PushService {
     }
   }
 
-  /// После входа: подписаться у дистрибьютора (по умолчанию — первый найденный).
-  static Future<void> enable(ApiClient api) async {
-    if (!Platform.isAndroid) return;
+  /// Есть ли в сборке FCM и отвечают ли сервисы Google.
+  static Future<bool> fcmAvailable() async => gateway.isNotEmpty && await Fcm.token() != null;
+
+  /// Установленные посредники UnifiedPush (имена пакетов).
+  static Future<List<String>> distributors() async {
+    if (!Platform.isAndroid) return const [];
     try {
-      final vapid = await api.vapidKey();
-      if (vapid.isEmpty) return; // на сервере пуши выключены
-      if (!await _up.tryUseCurrentOrDefaultDistributor()) {
-        final all = await _up.getDistributors(const []);
-        if (all.isEmpty) return;
-        await _up.saveDistributor(all.first);
+      return await _up.getDistributors(const []);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Человеческое имя посредника по имени пакета.
+  static String distributorName(String pkg) {
+    if (pkg.contains('ntfy')) return 'ntfy';
+    if (pkg.contains('nextpush')) return 'NextPush';
+    if (pkg.contains('sunup')) return 'Sunup';
+    return pkg.split('.').last;
+  }
+
+  /// Подписаться на пуши выбранным способом. Вызывается после входа, при каждом
+  /// запуске (так советуют и Google, и UnifiedPush) и после смены способа.
+  static Future<void> enable([ApiClient? client]) async {
+    if (!Platform.isAndroid) return;
+    final acc = await SessionStore().load();
+    if (acc == null) return;
+    final api = client ?? ApiClient(apiBase: acc.apiBase, token: acc.token);
+    final mode = await PushPrefs.mode();
+    try {
+      if (mode == PushMode.off) {
+        await _stopUnifiedPush();
+        await Fcm.forget();
+        await api.deletePush(acc.deviceId);
+        via.value = PushVia.none;
+        return;
       }
-      await _up.register(instance, const [], null, vapid);
+      if (mode != PushMode.unifiedPush && gateway.isNotEmpty) {
+        final token = await Fcm.token();
+        if (token != null) {
+          final key = await Fcm.key(acc.domain);
+          if (key != null) {
+            await _stopUnifiedPush();
+            await api.setGateway(acc.deviceId, gateway: gateway, token: token, appId: appId, pushKey: key);
+            via.value = PushVia.fcm;
+            return;
+          }
+        }
+        if (mode == PushMode.fcm) {
+          via.value = PushVia.none; // выбран Google, а сервисов Google нет
+          return;
+        }
+      }
+      await Fcm.forget();
+      via.value = await _startUnifiedPush(api) ? PushVia.unifiedPush : PushVia.none;
     } catch (e) {
       debugPrint('push enable: $e');
     }
   }
 
-  /// При выходе: отписаться (на сервере подписка исчезает вместе с сессией).
-  static Future<void> disable() async {
-    if (!Platform.isAndroid) return;
+  static Future<bool> _startUnifiedPush(ApiClient api) async {
+    final vapid = await api.vapidKey();
+    if (vapid.isEmpty) return false; // на сервере пуши выключены
+    if (!await _up.tryUseCurrentOrDefaultDistributor()) {
+      final all = await _up.getDistributors(const []);
+      if (all.isEmpty) return false;
+      await _up.saveDistributor(all.first);
+    }
+    await _up.register(instance, const [], null, vapid);
+    return true;
+  }
+
+  static Future<void> _stopUnifiedPush() async {
     try {
       await _up.unregister(instance);
     } catch (_) {}
   }
 
+  /// При выходе: отписаться везде (на сервере подписка исчезает вместе с сессией).
+  static Future<void> disable() async {
+    if (!Platform.isAndroid) return;
+    await _stopUnifiedPush();
+    await Fcm.forget();
+    via.value = PushVia.none;
+  }
+
   static Future<void> _onEndpoint(PushEndpoint e) async {
     final keys = e.pubKeySet;
-    if (keys == null) return; // дистрибьютор без Web Push: шифровать нечем — не регистрируем
+    if (keys == null) return; // посредник без Web Push: шифровать нечем — не регистрируем
     final acc = await SessionStore().load();
     if (acc == null) return;
     try {

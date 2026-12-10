@@ -46,9 +46,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       }
       // Дальше роутер сам переведёт на список чатов.
     } on ApiException catch (e) {
-      setState(() => _error = e.message);
-    } catch (e) {
-      setState(() => _error = 'Не удалось войти: $e');
+      if (mounted) setState(() => _error = e.message);
+    } catch (e, st) {
+      debugPrint('login failed: $e\n$st');
+      if (mounted) setState(() => _error = 'Нет связи с сервером. Попробуйте ещё раз.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -88,10 +89,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 TextField(
                   controller: _username,
                   autocorrect: false,
+                  onChanged: _register ? (_) => setState(() {}) : null,
                   decoration: InputDecoration(
                     labelText: 'Имя пользователя',
                     prefixText: '@',
-                    helperText: _register ? 'Ваш адрес: @имя@${widget.server.server}' : null,
+                    helperText: _register
+                        ? 'Ваш адрес: @${_username.text.trim().isEmpty ? 'имя' : _username.text.trim()}:${widget.server.server}'
+                        : null,
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -118,7 +122,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     autocorrect: false,
                     decoration: const InputDecoration(
                       labelText: 'Код приглашения',
-                      helperText: 'Регистрация на этом сервере — по приглашению',
+                      helperText: 'Регистрация только по приглашению',
                     ),
                   ),
                 ],

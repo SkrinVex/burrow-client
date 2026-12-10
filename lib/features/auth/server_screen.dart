@@ -56,7 +56,7 @@ class _ServerScreenState extends State<ServerScreen> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Свой мессенджер на своём сервере. Введите адрес сервера — как домен в почте.',
+                  'Свой мессенджер на своём сервере.',
                   style: t.textTheme.bodyLarge?.copyWith(color: t.colorScheme.onSurfaceVariant),
                 ),
                 const SizedBox(height: 32),

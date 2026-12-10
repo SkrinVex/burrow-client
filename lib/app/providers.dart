@@ -52,7 +52,7 @@ class SessionNotifier extends AsyncNotifier<AccountInfo?> {
 
   Future<void> _activate(ServerInfo server, LoginResult res) async {
     final acc = AccountInfo(
-      id: '${res.user.username}@${server.server}',
+      id: '${res.user.username}:${server.server}',
       userId: res.user.id,
       username: res.user.username,
       domain: server.server,
@@ -79,10 +79,16 @@ class SessionNotifier extends AsyncNotifier<AccountInfo?> {
 
   /// Выход: сообщаем серверу (если получится) и забываем токен.
   Future<void> logout() async {
-    final api = ref.read(apiProvider);
-    try {
-      await api?.logout();
-    } catch (_) {}
+    // Не через apiProvider: он сам зависит от этого провайдера.
+    final s = state.value;
+    if (s != null) {
+      try {
+        await ApiClient(apiBase: s.apiBase, token: s.token).logout();
+      } catch (e) {
+        // Сервер недоступен — сессия всё равно забывается локально, на сервере она истечёт.
+        debugPrint('logout: $e');
+      }
+    }
     await forget();
   }
 
@@ -145,6 +151,15 @@ final messagesProvider = StreamProvider.family<List<MessageRow>, String>((ref, c
   final s = ref.watch(sessionProvider).value;
   if (s == null) return Stream.value(const []);
   return ref.watch(databaseProvider).watchMessages(s.id, chatId);
+});
+
+/// Имена участников группы (user_id → имя) для подписи над чужими сообщениями.
+/// Не в локальной базе: при ошибке сети подпись откатывается к адресу.
+final memberNamesProvider = FutureProvider.family<Map<String, String>, String>((ref, chatId) async {
+  final api = ref.watch(apiProvider);
+  if (api == null) return const {};
+  final users = await api.members(chatId, limit: 200);
+  return {for (final u in users) u.id: u.title};
 });
 
 class ThemeModeNotifier extends Notifier<ThemeMode> {

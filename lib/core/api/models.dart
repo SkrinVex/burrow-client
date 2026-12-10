@@ -48,7 +48,7 @@ class User {
 
   final String id;
   final String username;
-  final String address; // @user@domain
+  final String address; // @user:domain
   final String displayName;
   final String bio;
   final String? avatarMedia;
@@ -74,7 +74,7 @@ class Entity {
   final int length;
   final String? url;
   final String? userId; // mention: свой сервер
-  final String? address; // mention: всегда @user@domain
+  final String? address; // mention: всегда @user:domain
 
   // user_id и address хранятся локально, чтобы упоминание открывало профиль.
   // Сервер присланные клиентом упоминания всё равно отбрасывает и размечает текст сам.

@@ -26,7 +26,7 @@ class FakeApi implements BurrowApi {
     'chat_id': chatId,
     'chat_seq': seq ?? ++_chatSeq,
     'sender_id': sender,
-    'sender': '@$sender@test.local',
+    'sender': '@$sender:test.local',
     'created_at': 1,
     'revision': revision,
     'content': <String, dynamic>{'type': 'text', 'text': text},
@@ -181,7 +181,7 @@ void main() {
   test('упоминание меня увеличивает счётчик «@», прочитал — сбросился', () async {
     final data = api.msgJson('m1', peer, '@me глянь');
     (data['content'] as Map<String, dynamic>)['entities'] = [
-      {'type': 'mention', 'offset': 0, 'length': 3, 'user_id': me, 'address': '@me@test.local'},
+      {'type': 'mention', 'offset': 0, 'length': 3, 'user_id': me, 'address': '@me:test.local'},
     ];
     await engine.handleLive(api.push('message.new', data));
     var chat = await db.select(db.chats).getSingle();

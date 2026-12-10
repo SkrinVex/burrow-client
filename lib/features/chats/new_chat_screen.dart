@@ -57,7 +57,7 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
             onSubmitted: (_) => _open(),
             decoration: InputDecoration(
               labelText: 'Кому',
-              hintText: '@alice или @bob@other.host',
+              hintText: '@alice или @bob:other.host',
               helperText: 'Без домена — пользователь сервера $domain',
               errorText: _error,
             ),

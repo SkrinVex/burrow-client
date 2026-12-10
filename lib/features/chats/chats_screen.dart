@@ -68,7 +68,7 @@ class _Empty extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.all(32),
         child: Text(
-          'Пока пусто. Напишите кому-нибудь: @имя на этом сервере или @имя@домен на другом.',
+          'Чатов пока нет. Новый чат — кнопка внизу.',
           textAlign: TextAlign.center,
           style: t.textTheme.bodyLarge?.copyWith(color: t.colorScheme.onSurfaceVariant),
         ),

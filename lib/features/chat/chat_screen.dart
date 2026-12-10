@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
@@ -61,36 +62,65 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   Future<void> _showProfile(String address) async {
     final api = ref.read(apiProvider);
-    final domain = ref.read(sessionProvider).value?.domain ?? '';
-    if (api == null) return;
+    final session = ref.read(sessionProvider).value;
+    if (api == null || session == null) return;
     User? user;
     String? error;
     try {
       user = await api.user(address);
     } on ApiException catch (e) {
       error = e.code == 'federation_disabled'
-          ? 'Пользователь другого сервера. Переписка между серверами появится с федерацией.'
+          ? 'Пользователь другого сервера. Переписка между серверами пока недоступна.'
           : e.message;
     }
     if (!mounted) return;
-    await showModalBottomSheet<void>(
+    final canWrite = user != null && user.id != session.userId && widget.chatId != _directWith(user.id);
+    final open = await showModalBottomSheet<bool>(
       context: context,
       showDragHandle: true,
-      builder: (_) => Padding(
-        padding: const EdgeInsets.fromLTRB(24, 0, 24, 32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Avatar(title: user?.title ?? address.substring(1), size: 72),
-            const SizedBox(height: 12),
-            Text(user?.title ?? address, style: Theme.of(context).textTheme.titleLarge),
-            Text(displayAddress(user?.address ?? address, domain)),
-            if (user?.bio.isNotEmpty ?? false) ...[const SizedBox(height: 8), Text(user!.bio)],
-            if (error != null) ...[const SizedBox(height: 8), Text(error, textAlign: TextAlign.center)],
-          ],
+      builder: (context) => SizedBox(
+        width: double.infinity,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Avatar(title: user?.title ?? address.substring(1), size: 72),
+              const SizedBox(height: 12),
+              Text(user?.title ?? address, style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 2),
+              Text(
+                displayAddress(user?.address ?? address, session.domain),
+                style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
+              ),
+              if (user?.bio.isNotEmpty ?? false) ...[const SizedBox(height: 12), Text(user!.bio)],
+              if (error != null) ...[const SizedBox(height: 12), Text(error, textAlign: TextAlign.center)],
+              if (canWrite) ...[
+                const SizedBox(height: 20),
+                FilledButton.icon(
+                  onPressed: () => Navigator.pop(context, true),
+                  icon: const Icon(Icons.chat_bubble_outline),
+                  label: const Text('Написать'),
+                ),
+              ],
+            ],
+          ),
         ),
       ),
     );
+    if (open != true || user == null || !mounted) return;
+    try {
+      final chat = await api.openDirect(user.address);
+      if (mounted) unawaited(context.push('/chat/${chat.id}'));
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
+  /// id личного чата с пользователем, если этот экран — он; иначе null.
+  String? _directWith(String userId) {
+    final chat = ref.read(chatProvider(widget.chatId)).value;
+    return chat?.type == 'direct' && chat?.peerId == userId ? chat?.id : null;
   }
 
   @override
@@ -117,6 +147,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 _ => null,
               });
     final group = chat?.type == 'group' || chat?.type == 'channel';
+    final names = group ? ref.watch(memberNamesProvider(widget.chatId)).value ?? const {} : const <String, String>{};
     final canPost = chat == null || chat.type != 'channel' || chat.role == 'owner' || chat.role == 'admin';
 
     return Scaffold(
@@ -154,7 +185,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   message: m,
                   mine: mine,
                   readByPeer: m.chatSeq != null && m.chatSeq! <= (chat?.peerReadUpTo ?? 0),
-                  senderName: group && !mine ? displayAddress(m.sender, session?.domain ?? '') : null,
+                  senderName: group && !mine
+                      ? names[m.senderId] ?? displayAddress(m.sender, session?.domain ?? '')
+                      : null,
                   onMention: _showProfile,
                   onRetry: () => engine?.retry(m.clientMsgId),
                 );

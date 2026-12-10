@@ -509,7 +509,7 @@ class SyncEngine {
                 clientMsgId: clientMsgId,
                 chatId: chatId,
                 senderId: account.userId,
-                sender: '@${account.username}@${account.domain}',
+                sender: '@${account.username}:${account.domain}',
                 createdAt: now,
                 content: content,
                 status: const Value(MsgStatus.sending),

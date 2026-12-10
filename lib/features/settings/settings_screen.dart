@@ -20,7 +20,7 @@ class SettingsScreen extends ConsumerWidget {
             ListTile(
               leading: Avatar(title: s.username),
               title: Text('@${s.username}'),
-              subtitle: Text('Полный адрес: @${s.username}@${s.domain}'),
+              subtitle: Text('Полный адрес: @${s.username}:${s.domain}'),
             ),
           const Divider(),
           Padding(

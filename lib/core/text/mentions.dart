@@ -1,9 +1,9 @@
-// Упоминания: @имя — свой сервер, @имя@домен — другой сервер (как в почте).
+// Упоминания: @имя — свой сервер, @имя:домен — другой сервер.
 // Разметку сообщений делает сервер; здесь — то, что нужно клиенту:
 // найти «@…» под курсором для подсказок и показать адрес короче, если он с нашего сервера.
 
 final _label = r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?';
-final _mentionRe = RegExp('@([A-Za-z0-9_]{3,32})(?:@($_label(?:\\.$_label)+))?');
+final _mentionRe = RegExp('@([A-Za-z0-9_]{3,32})(?::($_label(?:\\.$_label)+))?');
 final _wordChar = RegExp(r'[A-Za-z0-9_]');
 
 class MentionRef {
@@ -40,6 +40,8 @@ List<MentionRef> parseMentions(String text) {
     if (m.end < text.length) {
       final next = text[m.end];
       if (_wordChar.hasMatch(next) || next == '@') continue;
+      // «@alice:bob» — после двоеточия не домен: неоднозначно.
+      if (next == ':' && m.end + 1 < text.length && _wordChar.hasMatch(text[m.end + 1])) continue;
     }
     out.add(MentionRef(m.start, m.end - m.start, m.group(1)!, m.group(2)?.toLowerCase()));
   }
@@ -48,7 +50,7 @@ List<MentionRef> parseMentions(String text) {
 
 /// Как показывать адрес: на своём сервере — коротко (@alice), с чужого — полностью.
 String displayAddress(String address, String myDomain) {
-  final parts = address.startsWith('@') ? address.substring(1).split('@') : address.split('@');
+  final parts = (address.startsWith('@') ? address.substring(1) : address).split(':');
   if (parts.length == 2 && parts[1].toLowerCase() == myDomain.toLowerCase()) {
     return '@${parts[0]}';
   }

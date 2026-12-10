@@ -16,7 +16,7 @@ abstract final class MsgStatus {
 
 @DataClassName('AccountRow')
 class Accounts extends Table {
-  TextColumn get id => text()(); // user_id@domain
+  TextColumn get id => text()(); // username:domain
   TextColumn get userId => text()();
   TextColumn get username => text()();
   TextColumn get domain => text()();

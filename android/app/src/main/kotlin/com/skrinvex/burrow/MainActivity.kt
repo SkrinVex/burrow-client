@@ -23,9 +23,11 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "available" -> result.success(PushBridge.available(this))
                 "token" -> PushBridge.token(this, result)
-                "key" -> result.success(PushBridge.key(this, call.argument<String>("server") ?: ""))
-                "dropServer" -> {
-                    PushBridge.dropServer(this, call.argument<String>("server") ?: "")
+                "key" -> result.success(
+                    PushBridge.key(this, call.argument<String>("server") ?: "", call.argument<String>("user") ?: ""),
+                )
+                "dropAccount" -> {
+                    PushBridge.dropAccount(this, call.argument<String>("server") ?: "", call.argument<String>("user") ?: "")
                     result.success(null)
                 }
                 "forget" -> {

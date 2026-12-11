@@ -80,7 +80,12 @@ final routerProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(
             path: 'chat/:id',
-            builder: (_, s) => ChatScreen(chatId: s.pathParameters['id']!),
+            // Ключ с аккаунтом: тот же чат (общая группа) у другого аккаунта — новый экран,
+            // а не старый с чужими черновиком и лентой.
+            builder: (_, s) => ChatScreen(
+              key: ValueKey('${ref.read(sessionProvider).value?.id}/${s.pathParameters['id']}'),
+              chatId: s.pathParameters['id']!,
+            ),
             routes: [
               GoRoute(
                 path: 'info',

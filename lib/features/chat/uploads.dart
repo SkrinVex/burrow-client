@@ -5,6 +5,7 @@ import 'package:dio/dio.dart' show CancelToken;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:material_ui/material_ui.dart';
+import 'package:mime/mime.dart' show lookupMimeType;
 import 'package:path_provider/path_provider.dart';
 
 import '../../core/api/api_client.dart';
@@ -120,7 +121,7 @@ class Uploads extends ChangeNotifier {
   }
 
   /// Почему файл размера [size] не загрузить; null — можно.
-  Future<String?> _tooBig(int size) async {
+  Future<String?> _tooBig(int size, {PendingUpload? self}) async {
     final lim = await _serverLimits();
     final maxFile = lim?.maxFile ?? (maxFileMb << 20);
     if (maxFile > 0 && size > maxFile) {
@@ -130,7 +131,8 @@ class Uploads extends ChangeNotifier {
       // Учитываем и то, что уже грузится в этом сообщении.
       var pending = 0;
       for (final u in items) {
-        if (u.error == null) pending += u.size;
+        // Загруженные уже входят в used — второй раз не считаем.
+        if (u.error == null && u.done == null && u != self) pending += u.size;
       }
       final left = lim.quota - lim.used - pending;
       if (size > left) {
@@ -148,8 +150,11 @@ class Uploads extends ChangeNotifier {
     // Размер проверяем до копирования и загрузки: гигабайты не гоняем зря,
     // а причину отказа показываем сразу.
     final declared = await pf.length().catchError((_) => null) ?? 0;
-    if (declared > 0) {
+    // Фото из галереи пережимается перед отправкой (30 МБ → пара МБ) — его проверим после.
+    final compressed = !asFile && (lookupMimeType(pf.name) ?? '').startsWith('image/');
+    if (declared > 0 && !compressed) {
       final why = await _tooBig(declared);
+      if (_disposed) return;
       if (why != null) {
         items.add(
           PendingUpload(pf.name, 'application/octet-stream')
@@ -171,7 +176,13 @@ class Uploads extends ChangeNotifier {
     }
     final mimeGuess = await detectMime(File(path));
     final u = PendingUpload(pf.name, mimeGuess, preview: !asFile && mimeGuess.startsWith('image/') ? File(path) : null);
+    if (_disposed) {
+      if (copy != null) unawaited(copy.delete().then((_) {}, onError: (_) {}));
+      return;
+    }
     items.add(u);
+    // Уведомление «Отправка» сразу: подготовка видео тоже долгая, свернуть можно и в ней.
+    Transfers.track(u);
     notifyListeners();
     try {
       final prepared = await prepareForUpload(File(path), asFile: asFile, tmpDir: await getTemporaryDirectory());
@@ -183,6 +194,10 @@ class Uploads extends ChangeNotifier {
       u.size = size;
       if (maxFileMb > 0 && size > maxFileMb << 20) {
         throw ApiException(413, 'file_too_large', 'Файл больше $maxFileMb МБ — лимит этого сервера');
+      }
+      if (compressed) {
+        final why = await _tooBig(size, self: u);
+        if (why != null) throw ApiException(413, 'file_too_large', why);
       }
       try {
         u.done = await _limited(() => _send(u, prepared.file, name, prepared.mime));
@@ -202,7 +217,15 @@ class Uploads extends ChangeNotifier {
       if (copy != null) unawaited(copy.delete().then((_) {}, onError: (_) {}));
       Transfers.track(u);
     }
-    notifyListeners();
+    if (!_disposed) notifyListeners();
+  }
+
+  bool _disposed = false;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
   }
 
   /// Одновременно грузится не больше [parallel] файлов: десять больших

@@ -122,7 +122,7 @@ class PushService {
     try {
       if (mode == PushMode.off) {
         await _stopUnifiedPush(_instanceOf(acc));
-        await Fcm.dropServer(acc.domain);
+        await Fcm.dropAccount(acc.domain, acc.userId);
         await api.deletePush(acc.deviceId);
         via.value = PushVia.none;
         return;
@@ -130,7 +130,7 @@ class PushService {
       if (mode != PushMode.unifiedPush && gateway.isNotEmpty) {
         final token = await Fcm.token();
         if (token != null) {
-          final key = await Fcm.key(acc.domain);
+          final key = await Fcm.key(acc.domain, acc.userId);
           if (key != null) {
             await _stopUnifiedPush(_instanceOf(acc));
             await api.setGateway(acc.deviceId, gateway: gateway, token: token, appId: appId, pushKey: key);
@@ -143,7 +143,7 @@ class PushService {
           return;
         }
       }
-      await Fcm.dropServer(acc.domain);
+      await Fcm.dropAccount(acc.domain, acc.userId);
       via.value = await _startUnifiedPush(api, _instanceOf(acc)) ? PushVia.unifiedPush : PushVia.none;
     } catch (e) {
       debugPrint('push enable: $e');
@@ -177,8 +177,10 @@ class PushService {
       if (rest.isEmpty) {
         await Fcm.forget();
         via.value = PushVia.none;
-      } else if (!rest.any((a) => a.domain == acc.domain)) {
-        await Fcm.dropServer(acc.domain);
+      } else {
+        // Пуши ушедшего аккаунта больше не показываем, даже если сервер о выходе
+        // не узнал (выходили без сети).
+        await Fcm.dropAccount(acc.domain, acc.userId);
       }
     });
     _queue = next.catchError((Object _) {});
@@ -215,6 +217,7 @@ class PushService {
     await Notifications.show(
       chatId: p.chatId,
       account: acc.id,
+      key: Notifications.keyFor(p.chatId, acc.domain, acc.userId),
       title: p.group && p.chatTitle.isNotEmpty ? p.chatTitle : (p.sender.isNotEmpty ? p.sender : 'Burrow'),
       body: p.group && p.sender.isNotEmpty && preview ? '${p.sender}: $line' : line,
       mention: p.mention,

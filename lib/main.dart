@@ -83,13 +83,18 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
   Future<void> _openPush(PushTarget t) async {
     final sessions = await ref.read(sessionsProvider.future);
     final acc = t.server.isEmpty ? null : sessions.forPush(t.server, t.to);
+    if (t.server.isNotEmpty && acc == null) return; // аккаунт уже вышел
     await _openChat(OpenChat(t.chatId, account: acc?.id));
   }
 
   Future<void> _openChat(OpenChat c) async {
     if (!Notifications.isChatId(c.chatId) || !mounted) return;
-    await ref.read(sessionsProvider.future);
-    if (c.account != null) await ref.read(sessionsProvider.notifier).switchTo(c.account!);
+    final sessions = await ref.read(sessionsProvider.future);
+    if (c.account != null) {
+      // Аккаунта уже нет на устройстве — не открываем чужой чат в другом аккаунте.
+      if (sessions.byId(c.account!) == null) return;
+      await ref.read(sessionsProvider.notifier).switchTo(c.account!);
+    }
     if (mounted) ref.read(routerProvider).go('/chat/${c.chatId}');
   }
 

@@ -66,32 +66,62 @@ object PushBridge {
     }
 
     /**
-     * Серверы, чьи пуши принимаем: на устройстве может быть несколько аккаунтов
-     * на разных серверах. Раньше сервер был один — он в старом поле "server".
+     * Ключи шифрования пушей — свой для каждого сервера: чужой сервер не подделает
+     * уведомление от имени другого. Хранятся как JSON {сервер: ключ}.
+     * До мультиаккаунта ключ был один — в полях "key" и "server".
      */
-    private fun servers(ctx: Context): Set<String> {
+    private fun keys(ctx: Context): MutableMap<String, String> {
         val p = prefs(ctx)
-        val set = p.getStringSet("servers", null)
-        if (set != null) return set.toSet()
-        return p.getString("server", null)?.let { setOf(it) } ?: emptySet()
-    }
-
-    /** Ключ шифрования пушей: один на устройство, отдаётся каждому серверу с нашим аккаунтом. */
-    fun key(ctx: Context, server: String): String {
-        val p = prefs(ctx)
-        var k = p.getString("key", null)
-        if (k == null) {
-            val raw = ByteArray(32).also { SecureRandom().nextBytes(it) }
-            k = Base64.encodeToString(raw, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        val out = mutableMapOf<String, String>()
+        val raw = p.getString("keys", null)
+        if (raw != null) {
+            try {
+                val j = JSONObject(raw)
+                for (k in j.keys()) out[k] = j.getString(k)
+            } catch (_: Exception) {}
+        } else {
+            val k = p.getString("key", null)
+            val srv = p.getString("server", null)
+            if (k != null && srv != null) out[srv] = k
         }
-        p.edit().putString("key", k).putStringSet("servers", servers(ctx) + server).remove("server").apply()
-        return k!!
+        return out
     }
 
-    /** Вышли из всех аккаунтов сервера — его пуши больше не показываем. */
-    fun dropServer(ctx: Context, server: String) {
+    /** Аккаунты, чьи пуши показываем: "сервер|id". "сервер|*" — старая подписка без id. */
+    private fun accounts(ctx: Context): Set<String> {
         val p = prefs(ctx)
-        p.edit().putStringSet("servers", servers(ctx) - server).remove("server").apply()
+        p.getStringSet("accounts", null)?.let { return it.toSet() }
+        return p.getString("server", null)?.let { setOf("$it|*") } ?: emptySet()
+    }
+
+    private fun save(ctx: Context, keys: Map<String, String>, accounts: Set<String>) {
+        prefs(ctx).edit()
+            .putString("keys", JSONObject(keys).toString())
+            .putStringSet("accounts", accounts)
+            .remove("key").remove("server")
+            .apply()
+    }
+
+    /** Ключ сервера для аккаунта [user]: создаётся один раз и живёт, пока на сервере есть наш аккаунт. */
+    fun key(ctx: Context, server: String, user: String): String {
+        val keys = keys(ctx)
+        val k = keys[server] ?: run {
+            val raw = ByteArray(32).also { SecureRandom().nextBytes(it) }
+            Base64.encodeToString(raw, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        }
+        keys[server] = k
+        val acc = accounts(ctx).filter { it != "$server|*" }.toMutableSet()
+        acc += "$server|$user"
+        save(ctx, keys, acc)
+        return k
+    }
+
+    /** Вышли из аккаунта — его пуши больше не показываем; последний аккаунт сервера уносит и ключ. */
+    fun dropAccount(ctx: Context, server: String, user: String) {
+        val keys = keys(ctx)
+        val acc = accounts(ctx).filter { it != "$server|$user" && it != "$server|*" }.toSet()
+        if (acc.none { it.startsWith("$server|") }) keys.remove(server)
+        save(ctx, keys, acc)
     }
 
     fun forget(ctx: Context) {
@@ -135,6 +165,9 @@ object PushBridge {
         val text: String = "",
     ) {
         val group get() = chatType == "group" || chatType == "channel"
+
+        /** Уведомление — своё у каждого аккаунта: один чат может быть у двух аккаунтов сервера. */
+        val key get() = if (to.isEmpty()) chatId else "$server/$to/$chatId"
     }
 
     /** Показывать ли текст сообщения в уведомлении (настройка на устройстве). */
@@ -145,22 +178,42 @@ object PushBridge {
     /** Чат открыли в приложении — забываем накопленные строки уведомления. */
     fun clearChat(ctx: Context, chatId: String) = prefs(ctx).edit().remove("lines:$chatId").apply()
 
+    private fun decrypt(key: String, raw: ByteArray): JSONObject? = try {
+        val k = Base64.decode(key, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.DECRYPT_MODE, SecretKeySpec(k, "AES"), GCMParameterSpec(128, raw, 0, 12))
+        c.updateAAD(AAD.toByteArray())
+        JSONObject(String(c.doFinal(raw, 12, raw.size - 12), Charsets.UTF_8))
+    } catch (e: Exception) {
+        null
+    }
+
     fun decode(ctx: Context, data: Map<String, String>): Payload? {
-        val p = prefs(ctx)
-        val key = p.getString("key", null) ?: return null // вышли из аккаунта
         val enc = data["enc"] ?: return null // без шифра не принимаем
-        val json = try {
-            val raw = Base64.decode(enc, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
-            val k = Base64.decode(key, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
-            val c = Cipher.getInstance("AES/GCM/NoPadding")
-            c.init(Cipher.DECRYPT_MODE, SecretKeySpec(k, "AES"), GCMParameterSpec(128, raw, 0, 12))
-            c.updateAAD(AAD.toByteArray())
-            JSONObject(String(c.doFinal(raw, 12, raw.size - 12), Charsets.UTF_8))
+        val raw = try {
+            Base64.decode(enc, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
         } catch (e: Exception) {
             return null
         }
-        val server = json.optString("server")
-        if (server !in servers(ctx)) return null
+        if (raw.size < 13) return null
+        // Подходит ключ того сервера, от имени которого пуш: ключом одного сервера
+        // нельзя подписать пуш «от» другого.
+        var json: JSONObject? = null
+        var server = ""
+        for ((srv, key) in keys(ctx)) {
+            val j = decrypt(key, raw) ?: continue
+            if (j.optString("server") == srv) {
+                json = j
+                server = srv
+                break
+            }
+        }
+        if (json == null) return null // вышли из аккаунта или чужой пуш
+        val acc = accounts(ctx)
+        val to = json.optString("to")
+        val known = if (to.isNotEmpty()) "$server|$to" in acc || "$server|*" in acc
+        else acc.any { it.startsWith("$server|") }
+        if (!known) return null // аккаунт с этого устройства уже вышел
         val chat = json.optString("chat_id")
         if (chat.isEmpty()) return null
         fun str(k: String, max: Int) = json.optString(k).replace(Regex("[\\u0000-\\u001F\\u007F\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u2069\\uFEFF]"), " ").trim().take(max)
@@ -230,7 +283,7 @@ object PushBridge {
                 ),
             )
         }
-        val id = notificationId(p.chatId)
+        val id = notificationId(p.key)
         val open = Intent(ctx, MainActivity::class.java)
             .putExtra(EXTRA_CHAT, p.chatId)
             .putExtra(EXTRA_SERVER, p.server)
@@ -255,7 +308,7 @@ object PushBridge {
         }
         val avatar = if (p.avatar.isNotEmpty()) cachedAvatar(ctx, p.avatar) else null
         // Несколько сообщений подряд — стопкой, как в Telegram (последние 6).
-        val lines = rememberLine(ctx, nm, id, p.chatId, p.sender, line)
+        val lines = rememberLine(ctx, nm, id, p.key, p.sender, line)
         if (Build.VERSION.SDK_INT >= 28 && p.sender.isNotEmpty()) {
             val me = android.app.Person.Builder().setName("Вы").build()
             val style = Notification.MessagingStyle(me)

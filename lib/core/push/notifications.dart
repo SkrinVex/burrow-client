@@ -83,6 +83,10 @@ class Notifications {
     }
   }
 
+  /// Уведомление чата в аккаунте: один чат может быть у двух аккаунтов одного сервера.
+  /// Так же считает Android-часть (PushBridge.Payload.key).
+  static String keyFor(String chatId, String server, String userId) => '$server/$userId/$chatId';
+
   /// Один чат — одно уведомление: новое заменяет предыдущее.
   /// FNV-1a — тот же номер считает Android-часть (PushBridge.notificationId),
   /// поэтому открытый чат убирает и уведомление, показанное без Flutter.
@@ -105,6 +109,7 @@ class Notifications {
   static Future<void> show({
     required String chatId,
     String? account,
+    String? key,
     required String title,
     required String body,
     bool mention = false,
@@ -112,7 +117,7 @@ class Notifications {
     if (!_ready) return;
     try {
       await _plugin.show(
-        id: idFor(chatId),
+        id: idFor(key ?? chatId),
         title: title,
         body: body,
         payload: jsonEncode({'chat_id': chatId, 'account': ?account}),
@@ -150,12 +155,16 @@ class Notifications {
     return true;
   }
 
-  static Future<void> cancelChat(String chatId) async {
-    if (Platform.isAndroid) await Fcm.clearChat(chatId);
-    if (!_ready) return;
-    try {
-      await _plugin.cancel(id: idFor(chatId));
-    } catch (_) {}
+  /// Убрать уведомление чата: и по ключу аккаунта, и старое (от сервера без получателя).
+  static Future<void> cancelChat(String chatId, {String? server, String? userId}) async {
+    final keys = [chatId, if (server != null && userId != null) keyFor(chatId, server, userId)];
+    for (final k in keys) {
+      if (Platform.isAndroid) await Fcm.clearChat(k);
+      if (!_ready) continue;
+      try {
+        await _plugin.cancel(id: idFor(k));
+      } catch (_) {}
+    }
   }
 }
 

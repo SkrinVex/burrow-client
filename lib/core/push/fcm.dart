@@ -46,14 +46,15 @@ class Fcm {
   /// Токен устройства; null — нет сервисов Google или сети.
   static Future<String?> token() => _call<String>('token');
 
-  /// Ключ, которым сервер шифрует пуши для этого устройства.
-  static Future<String?> key(String server) => _call<String>('key', {'server': server});
+  /// Ключ, которым сервер шифрует пуши для этого устройства (свой у каждого сервера).
+  static Future<String?> key(String server, String user) => _call<String>('key', {'server': server, 'user': user});
 
   /// Забыть ключ и токен (выход из последнего аккаунта, переход на UnifiedPush).
   static Future<void> forget() => _call<void>('forget');
 
-  /// Пуши с этого сервера больше не принимать (вышли из всех его аккаунтов).
-  static Future<void> dropServer(String server) => _call<void>('dropServer', {'server': server});
+  /// Пуши этого аккаунта больше не показывать (вышли из него).
+  static Future<void> dropAccount(String server, String user) =>
+      _call<void>('dropAccount', {'server': server, 'user': user});
 
   /// Чат, по уведомлению которого запустили приложение.
   static Future<PushTarget?> launchChat() async => PushTarget.from(await _call<Object>('launchChat'));
@@ -63,8 +64,8 @@ class Fcm {
   /// Показывать ли текст в уведомлениях, нарисованных без Flutter.
   static Future<void> setPreview(bool on) => _call<void>('setPreview', {'on': on});
 
-  /// Чат открыт — стопка строк его уведомления начинается заново.
-  static Future<void> clearChat(String chatId) => _call<void>('clearChat', {'chat': chatId});
+  /// Чат открыт — стопка строк его уведомления начинается заново. [key] — см. Notifications.keyFor.
+  static Future<void> clearChat(String key) => _call<void>('clearChat', {'chat': key});
 }
 
 /// Куда ведёт нажатое уведомление: чат и (если известно) чей аккаунт.

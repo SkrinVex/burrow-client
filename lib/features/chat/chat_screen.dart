@@ -13,6 +13,7 @@ import '../../app/theme.dart';
 import '../../core/push/notifications.dart';
 import '../../core/api/models.dart';
 import '../../core/db/database.dart';
+import '../../core/sync/sync_engine.dart' show AccountInfo;
 import '../../core/text/last_seen.dart';
 import '../../core/text/mentions.dart';
 import '../../widgets/avatar.dart';
@@ -59,13 +60,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   bool _farFromBottom = false; // показать кнопку «вниз»
   final _keyFocus = FocusNode(debugLabel: 'chat');
 
+  /// Аккаунт, в котором открыт чат: черновик пишется ему, даже если тем временем
+  /// переключились на другой.
+  AccountInfo? _account;
+
+  void _cancelNotifications() =>
+      unawaited(Notifications.cancelChat(widget.chatId, server: _account?.domain, userId: _account?.userId));
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     FocusManager.instance.addListener(_keepFocus);
     final engine = ref.read(engineProvider);
-    unawaited(Notifications.cancelChat(widget.chatId));
+    _account = ref.read(sessionProvider).value;
+    _cancelNotifications();
     unawaited(
       engine?.loadHistory(widget.chatId).then<void>((_) => _historyFailed = false).catchError((Object e) {
         if (e is ApiException && e.isPermanent && mounted) setState(() => _historyFailed = true);
@@ -94,7 +103,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // Вернулись в приложение с открытым чатом — убрать его уведомления и отметить прочитанным.
     if (state == AppLifecycleState.resumed && mounted) {
-      unawaited(Notifications.cancelChat(widget.chatId));
+      _cancelNotifications();
       setState(() {});
     }
   }
@@ -772,8 +781,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                   myDomain: session?.domain ?? '',
                   mentionsEnabled: chat.type != 'saved',
                   onTyping: () => engine?.sendTyping(widget.chatId),
-                  loadDraft: session == null ? null : () async => (await db.draft(session.id, widget.chatId))?.body,
-                  saveDraft: session == null ? null : (t) => db.saveDraft(session.id, widget.chatId, t),
+                  loadDraft: _account == null ? null : () async => (await db.draft(_account!.id, widget.chatId))?.body,
+                  saveDraft: _account == null ? null : (t) => db.saveDraft(_account!.id, widget.chatId, t),
                   reply: replyTo == null
                       ? null
                       : ReplyPreview(

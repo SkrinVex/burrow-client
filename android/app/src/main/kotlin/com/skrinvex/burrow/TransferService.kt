@@ -19,6 +19,14 @@ import android.os.IBinder
 class TransferService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
+    // Android 15: дневной лимит фоновой передачи исчерпан — останавливаемся сами.
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        running = false
+        requested = false
+        stopForegroundCompat()
+        stopSelf()
+    }
+
     override fun onDestroy() {
         running = false
         super.onDestroy()
@@ -68,6 +76,9 @@ class TransferService : Service() {
 
         @Volatile private var running = false
 
+        // Службу попросили запустить; onStartCommand ещё может не успеть прийти.
+        @Volatile private var requested = false
+
         fun update(ctx: Context, text: String, progress: Int) {
             if (running) {
                 // Служба уже идёт — только обновляем уведомление (запускать службу из фона нельзя).
@@ -75,6 +86,7 @@ class TransferService : Service() {
                 nm.notify(ID, build(ctx, text, progress))
                 return
             }
+            requested = true
             val i = Intent(ctx, TransferService::class.java)
                 .putExtra(EXTRA_TEXT, text)
                 .putExtra(EXTRA_PROGRESS, progress)
@@ -82,11 +94,15 @@ class TransferService : Service() {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i) else ctx.startService(i)
             } catch (_: Exception) {
                 // Запуск службы из фона запрещён (Android 12+) — загрузка просто идёт без неё.
+                requested = false
             }
         }
 
         fun stop(ctx: Context) {
-            if (!running) return
+            // Остановка встаёт в очередь за запуском: даже если onStartCommand ещё
+            // не пришёл, служба запустится и сразу остановится, а не повиснет.
+            if (!running && !requested) return
+            requested = false
             try {
                 ctx.startService(Intent(ctx, TransferService::class.java).setAction(ACTION_STOP))
             } catch (_: Exception) {

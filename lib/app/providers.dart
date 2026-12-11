@@ -102,8 +102,12 @@ class SessionNotifier extends AsyncNotifier<Sessions> {
           ),
         );
     final old = _now.byId(acc.id);
-    // Тот же аккаунт заново: старый движок со старым токеном больше не нужен.
-    if (old != null) await _engines[acc.id]?.stop();
+    if (old != null) {
+      // Тот же аккаунт заново: старый движок со старым токеном больше не нужен,
+      // а старую сессию закрываем на сервере, чтобы не было двойных пушей.
+      await _engines.remove(acc.id)?.stop();
+      unawaited(ApiClient(apiBase: old.apiBase, token: old.token).logout().then((_) {}, onError: (_) {}));
+    }
     final next = Sessions([
       for (final a in _now.all)
         if (a.id != acc.id) a,
@@ -142,8 +146,9 @@ class SessionNotifier extends AsyncNotifier<Sessions> {
     final now = _now;
     final s = id == null ? now.active : now.byId(id);
     if (s == null) return;
-    // Движок остановить до очистки базы, иначе он допишет туда свежие события.
-    await _engines[s.id]?.stop();
+    // Движок остановить до очистки базы, иначе он допишет туда свежие события,
+    // и убрать из реестра, чтобы разворот приложения его не запустил.
+    await _engines.remove(s.id)?.stop();
     final rest = [
       for (final a in now.all)
         if (a.id != s.id) a,
@@ -255,7 +260,7 @@ final engineProvider = Provider<SyncEngine?>((ref) {
 });
 
 /// Непрочитанное в аккаунте — для переключателя аккаунтов.
-final unreadForProvider = StreamProvider.family<int, String>(
+final unreadForProvider = StreamProvider.autoDispose.family<int, String>(
   (ref, id) => ref
       .watch(databaseProvider)
       .watchChats(id)
@@ -291,6 +296,7 @@ Future<void> _notify(Ref ref, AccountInfo s, Message m) async {
   await Notifications.show(
     chatId: m.chatId,
     account: s.id,
+    key: Notifications.keyFor(m.chatId, s.domain, s.userId),
     title: title.isEmpty ? 'Burrow' : title,
     body: group && preview ? '$who: $text' : text,
     mention: mention,

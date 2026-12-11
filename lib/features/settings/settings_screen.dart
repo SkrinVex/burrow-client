@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/providers.dart';
 import '../../core/media/media_cache.dart';
@@ -15,6 +14,7 @@ import '../../widgets/avatar.dart';
 import '../../widgets/burrow_logo.dart';
 import '../../widgets/panel.dart';
 import '../../widgets/pill_switch.dart';
+import 'about.dart';
 import 'push_settings.dart';
 
 /// Версия сборки: CI передаёт её при сборке релиза.
@@ -28,136 +28,152 @@ class SettingsScreen extends ConsumerWidget {
     final s = ref.watch(sessionProvider).value;
     final me = ref.watch(meProvider).value;
     final mode = ref.watch(themeModeProvider);
+    final about = s == null ? null : ref.watch(aboutProvider(s.apiBase)).value;
     final t = Theme.of(context);
     return Scaffold(
       appBar: AppBar(title: const Text('Настройки')),
-      body: ListView(
+      // Не ListView: ленивый список пересоздавал блоки вне экрана, они заново грузились
+      // с другой высотой — и список прыгал при касании.
+      body: SingleChildScrollView(
         padding: readablePadding(context),
-        children: [
-          if (s != null)
-            Panel(
-              onTap: () => context.push('/profile'),
-              child: Row(
-                children: [
-                  Avatar(title: me?.title ?? s.username, seed: s.userId, mediaId: me?.avatarMedia, size: 64),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          me?.title ?? '@${s.username}',
-                          style: t.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
-                        ),
-                        const SizedBox(height: 2),
-                        Text('@${s.username}:${s.domain}', style: TextStyle(color: t.colorScheme.onSurfaceVariant)),
-                      ],
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (s != null)
+              Panel(
+                onTap: () => context.push('/profile'),
+                child: Row(
+                  children: [
+                    Avatar(title: me?.title ?? s.username, seed: s.userId, mediaId: me?.avatarMedia, size: 64),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            me?.title ?? '@${s.username}',
+                            style: t.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(height: 2),
+                          Text('@${s.username}:${s.domain}', style: TextStyle(color: t.colorScheme.onSurfaceVariant)),
+                        ],
+                      ),
                     ),
-                  ),
-                  Icon(Icons.chevron_right_rounded, color: t.colorScheme.onSurfaceVariant),
+                    Icon(Icons.chevron_right_rounded, color: t.colorScheme.onSurfaceVariant),
+                  ],
+                ),
+              ),
+            const SectionLabel('Оформление'),
+            Panel(
+              child: PillSwitch<ThemeMode>(
+                options: const [
+                  (ThemeMode.dark, 'Тёмная'),
+                  (ThemeMode.light, 'Светлая'),
+                  (ThemeMode.system, 'Системная'),
                 ],
+                value: mode,
+                onChanged: ref.read(themeModeProvider.notifier).set,
               ),
             ),
-          const SectionLabel('Оформление'),
-          Panel(
-            child: PillSwitch<ThemeMode>(
-              options: const [
-                (ThemeMode.dark, 'Тёмная'),
-                (ThemeMode.light, 'Светлая'),
-                (ThemeMode.system, 'Системная'),
-              ],
-              value: mode,
-              onChanged: ref.read(themeModeProvider.notifier).set,
-            ),
-          ),
-          const PushSettings(),
-          const SectionLabel('Уведомления'),
-          const _NotifySettings(),
-          const SectionLabel('Данные'),
-          const _CacheTile(),
-          if (me?.isAdmin ?? false) ...[
-            const SectionLabel('Сервер'),
+            const PushSettings(),
+            const SectionLabel('Уведомления'),
+            const _NotifySettings(),
+            const SectionLabel('Данные'),
+            const _CacheTile(),
+            if (me?.isAdmin ?? false) ...[
+              const SectionLabel('Сервер'),
+              Panel(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Column(
+                  children: [
+                    ListTile(
+                      leading: const Icon(Icons.dns_outlined),
+                      title: const Text('Управление сервером'),
+                      subtitle: const Text('Регистрация, лимиты, статистика'),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => context.push('/settings/server'),
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.group_outlined),
+                      title: const Text('Люди'),
+                      subtitle: const Text('Блокировка, сброс пароля, удаление'),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => context.push('/settings/people'),
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.article_outlined),
+                      title: const Text('Страницы и контакты'),
+                      subtitle: const Text('Политика, справка, как связаться с вами'),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => context.push('/settings/pages'),
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.confirmation_number_outlined),
+                      title: const Text('Приглашения'),
+                      subtitle: const Text('Позвать людей на ваш сервер'),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => context.push('/settings/invites'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            const SectionLabel('Помощь'),
             Panel(
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Column(
                 children: [
                   ListTile(
-                    leading: const Icon(Icons.dns_outlined),
-                    title: const Text('Управление сервером'),
-                    subtitle: const Text('Регистрация, лимиты, статистика'),
+                    leading: const Icon(Icons.help_outline_rounded),
+                    title: const Text('Как пользоваться'),
                     trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => context.push('/settings/server'),
+                    onTap: () => context.push('/settings/help'),
                   ),
-                  ListTile(
-                    leading: const Icon(Icons.group_outlined),
-                    title: const Text('Люди'),
-                    subtitle: const Text('Блокировка, сброс пароля, удаление'),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => context.push('/settings/people'),
-                  ),
-                  ListTile(
-                    leading: const Icon(Icons.confirmation_number_outlined),
-                    title: const Text('Приглашения'),
-                    subtitle: const Text('Позвать людей на ваш сервер'),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => context.push('/settings/invites'),
-                  ),
+                  if (s != null && about != null)
+                    // Контакты показаны ниже списком, а справка сервера дублирует «Как пользоваться».
+                    PagesList(pages: about.pages, origin: originOf(s.apiBase), skip: const {'contacts', 'help'})
+                  else if (s != null)
+                    ListTile(
+                      leading: const Icon(Icons.privacy_tip_outlined),
+                      title: const Text('Политика конфиденциальности'),
+                      trailing: const Icon(Icons.open_in_new_rounded, size: 20),
+                      onTap: () => openLink(context, '${originOf(s.apiBase)}/privacy'),
+                    ),
                 ],
               ),
             ),
+            if (about != null && about.contacts.isNotEmpty) ...[
+              const SectionLabel('Связаться с администратором'),
+              Panel(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: ContactsList(contacts: about.contacts, canWrite: true),
+              ),
+            ],
+            const SectionLabel('Аккаунт'),
+            Panel(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+              onTap: () => _confirmLogout(context, ref),
+              child: Row(
+                children: [
+                  Icon(Icons.logout_rounded, color: t.colorScheme.error),
+                  const SizedBox(width: 16),
+                  Text('Выйти', style: t.textTheme.titleMedium?.copyWith(color: t.colorScheme.error)),
+                ],
+              ),
+            ),
+            const SizedBox(height: 40),
+            const Center(child: BurrowLogo(size: 36)),
+            const SizedBox(height: 8),
+            Center(
+              child: Text(
+                'Burrow $appVersion',
+                style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
+              ),
+            ),
           ],
-          const SectionLabel('Помощь'),
-          Panel(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Column(
-              children: [
-                ListTile(
-                  leading: const Icon(Icons.help_outline_rounded),
-                  title: const Text('Как пользоваться'),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () => context.push('/settings/help'),
-                ),
-                if (s != null)
-                  ListTile(
-                    leading: const Icon(Icons.privacy_tip_outlined),
-                    title: const Text('Политика конфиденциальности'),
-                    trailing: const Icon(Icons.open_in_new_rounded, size: 20),
-                    onTap: () => _openUrl(context, 'https://${s.domain}/privacy'),
-                  ),
-              ],
-            ),
-          ),
-          const SectionLabel('Аккаунт'),
-          Panel(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-            onTap: () => _confirmLogout(context, ref),
-            child: Row(
-              children: [
-                Icon(Icons.logout_rounded, color: t.colorScheme.error),
-                const SizedBox(width: 16),
-                Text('Выйти', style: t.textTheme.titleMedium?.copyWith(color: t.colorScheme.error)),
-              ],
-            ),
-          ),
-          const SizedBox(height: 40),
-          const Center(child: BurrowLogo(size: 36)),
-          const SizedBox(height: 8),
-          Center(
-            child: Text(
-              'Burrow $appVersion',
-              style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
-            ),
-          ),
-        ],
+        ),
       ),
     );
-  }
-}
-
-Future<void> _openUrl(BuildContext context, String url) async {
-  final ok = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication).catchError((_) => false);
-  if (!ok && context.mounted) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Не удалось открыть $url')));
   }
 }
 

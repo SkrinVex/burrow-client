@@ -163,7 +163,8 @@ class _ServerScreenState extends ConsumerState<ServerAdminScreen> {
         child: ListView(
           padding: readablePadding(context, top: 8),
           children: [
-            if (stats != null) _StatsCard(stats),
+            // Карточка есть всегда (с прочерками, пока грузится), чтобы список не сдвигался.
+            _StatsCard(stats),
             if (_error != null)
               Padding(
                 padding: const EdgeInsets.all(24),
@@ -297,10 +298,11 @@ class _NumberTile extends StatelessWidget {
 class _StatsCard extends StatelessWidget {
   const _StatsCard(this.s);
 
-  final ServerStats s;
+  final ServerStats? s;
 
   @override
   Widget build(BuildContext context) {
+    final s = this.s;
     final t = Theme.of(context);
     Widget cell(String value, String label) => Expanded(
       child: Column(
@@ -315,17 +317,17 @@ class _StatsCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              cell('${s.users}', 'людей'),
-              cell('${s.chats}', 'чатов'),
-              cell('${s.messagesToday}', 'сообщ. за сутки'),
+              cell(s == null ? '—' : '${s.users}', 'людей'),
+              cell(s == null ? '—' : '${s.chats}', 'чатов'),
+              cell(s == null ? '—' : '${s.messagesToday}', 'сообщ. за сутки'),
             ],
           ),
           const SizedBox(height: 16),
           Row(
             children: [
-              cell('${s.messages}', 'сообщений'),
-              cell(formatSize(s.mediaBytes), 'файлы'),
-              cell(formatSize(s.databaseBytes), 'база'),
+              cell(s == null ? '—' : '${s.messages}', 'сообщений'),
+              cell(s == null ? '—' : formatSize(s.mediaBytes), 'файлы'),
+              cell(s == null ? '—' : formatSize(s.databaseBytes), 'база'),
             ],
           ),
         ],

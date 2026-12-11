@@ -78,8 +78,9 @@ class _PeopleScreenState extends ConsumerState<PeopleScreen> {
   }
 
   Future<void> _open(Account a) async {
-    final changed = await context.push<bool>('/settings/people/${Uri.encodeComponent(a.user.id)}', extra: a);
-    if (changed == true) _load();
+    // Список обновляется всегда: результат через pop() с системной кнопкой «назад» ненадёжен.
+    await context.push('/settings/people/${Uri.encodeComponent(a.user.id)}', extra: a);
+    if (mounted) _load();
   }
 
   @override
@@ -228,7 +229,6 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
   Account? _a;
   String? _error;
   String? _busy;
-  bool _changed = false;
 
   @override
   void initState() {
@@ -255,7 +255,6 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
       if (!mounted) return;
       setState(() {
         if (a != null) _a = a;
-        _changed = true;
       });
       if (done != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(done)));
     } on ApiException catch (e) {
@@ -442,136 +441,130 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
     final a = _a;
     final me = ref.watch(meProvider).value;
     final self = me != null && a != null && me.id == a.user.id;
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) Navigator.of(context).pop(_changed);
-      },
-      child: Scaffold(
-        appBar: AppBar(title: const Text('Человек')),
-        body: a == null
-            ? Center(
-                child: _error == null
-                    ? const CircularProgressIndicator()
-                    : Text(_error!, style: TextStyle(color: t.colorScheme.error)),
-              )
-            : ListView(
-                padding: readablePadding(context, top: 8),
-                children: [
+    return Scaffold(
+      appBar: AppBar(title: const Text('Человек')),
+      body: a == null
+          ? Center(
+              child: _error == null
+                  ? const CircularProgressIndicator()
+                  : Text(_error!, style: TextStyle(color: t.colorScheme.error)),
+            )
+          : ListView(
+              padding: readablePadding(context, top: 8),
+              children: [
+                Panel(
+                  child: Column(
+                    children: [
+                      Avatar(
+                        title: a.user.title,
+                        seed: a.user.id,
+                        mediaId: a.user.avatarMedia,
+                        size: 88,
+                        online: a.user.online && !a.blocked,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(a.user.title, style: t.textTheme.titleLarge, textAlign: TextAlign.center),
+                      const SizedBox(height: 4),
+                      SelectableText(
+                        a.user.deleted ? 'аккаунт удалён' : a.user.address,
+                        style: TextStyle(color: t.colorScheme.onSurfaceVariant),
+                      ),
+                      if (a.isAdmin || a.blocked || self) ...[
+                        const SizedBox(height: 12),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          alignment: WrapAlignment.center,
+                          children: [
+                            if (a.isAdmin) _Badge('администратор', color: t.colorScheme.primary),
+                            if (a.blocked) _Badge('заблокирован', color: t.colorScheme.error),
+                            if (self) _Badge('это вы', color: t.colorScheme.tertiary),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                if (!a.user.deleted) ...[
+                  const SectionLabel('Сведения'),
                   Panel(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
                     child: Column(
                       children: [
-                        Avatar(
-                          title: a.user.title,
-                          seed: a.user.id,
-                          mediaId: a.user.avatarMedia,
-                          size: 88,
-                          online: a.user.online && !a.blocked,
+                        ListTile(
+                          leading: const Icon(Icons.schedule_rounded),
+                          title: const Text('Последний визит'),
+                          subtitle: Text(lastSeenLabel(online: a.user.online, lastSeen: a.seenAt)),
                         ),
-                        const SizedBox(height: 12),
-                        Text(a.user.title, style: t.textTheme.titleLarge, textAlign: TextAlign.center),
-                        const SizedBox(height: 4),
-                        SelectableText(
-                          a.user.deleted ? 'аккаунт удалён' : a.user.address,
-                          style: TextStyle(color: t.colorScheme.onSurfaceVariant),
+                        ListTile(
+                          leading: const Icon(Icons.devices_rounded),
+                          title: const Text('Вошёл на устройствах'),
+                          subtitle: Text(a.sessions == 0 ? 'ни на одном' : '${a.sessions}'),
                         ),
-                        if (a.isAdmin || a.blocked || self) ...[
-                          const SizedBox(height: 12),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            alignment: WrapAlignment.center,
-                            children: [
-                              if (a.isAdmin) _Badge('администратор', color: t.colorScheme.primary),
-                              if (a.blocked) _Badge('заблокирован', color: t.colorScheme.error),
-                              if (self) _Badge('это вы', color: t.colorScheme.tertiary),
-                            ],
+                        if (a.blocked && a.blockedAt != null)
+                          ListTile(
+                            leading: const Icon(Icons.block_rounded),
+                            title: const Text('Заблокирован'),
+                            subtitle: Text(
+                              DateFormat(
+                                'd MMMM yyyy, HH:mm',
+                                'ru',
+                              ).format(DateTime.fromMillisecondsSinceEpoch(a.blockedAt!)),
+                            ),
                           ),
-                        ],
                       ],
                     ),
                   ),
-                  if (!a.user.deleted) ...[
-                    const SectionLabel('Сведения'),
+                  const SectionLabel('Действия'),
+                  if (self)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Text(
+                        'Со своим аккаунтом здесь ничего сделать нельзя: пароль меняется в профиле, '
+                        'а права администратора может снять только другой администратор.',
+                        style: TextStyle(color: t.colorScheme.onSurfaceVariant),
+                      ),
+                    )
+                  else
                     Panel(
                       padding: const EdgeInsets.symmetric(vertical: 4),
                       child: Column(
                         children: [
-                          ListTile(
-                            leading: const Icon(Icons.schedule_rounded),
-                            title: const Text('Последний визит'),
-                            subtitle: Text(lastSeenLabel(online: a.user.online, lastSeen: a.seenAt)),
+                          _Action(
+                            icon: Icons.password_rounded,
+                            title: 'Сбросить пароль',
+                            subtitle: 'Одноразовый код на сутки',
+                            busy: _busy == 'reset',
+                            onTap: _busy != null || a.blocked ? null : () => _resetCode(a),
                           ),
-                          ListTile(
-                            leading: const Icon(Icons.devices_rounded),
-                            title: const Text('Вошёл на устройствах'),
-                            subtitle: Text(a.sessions == 0 ? 'ни на одном' : '${a.sessions}'),
+                          _Action(
+                            icon: a.isAdmin ? Icons.remove_moderator_outlined : Icons.add_moderator_outlined,
+                            title: a.isAdmin ? 'Снять права администратора' : 'Сделать администратором',
+                            busy: _busy == 'admin',
+                            onTap: _busy != null || a.blocked ? null : () => _toggleAdmin(a),
                           ),
-                          if (a.blocked && a.blockedAt != null)
-                            ListTile(
-                              leading: const Icon(Icons.block_rounded),
-                              title: const Text('Заблокирован'),
-                              subtitle: Text(
-                                DateFormat(
-                                  'd MMMM yyyy, HH:mm',
-                                  'ru',
-                                ).format(DateTime.fromMillisecondsSinceEpoch(a.blockedAt!)),
-                              ),
-                            ),
+                          _Action(
+                            icon: a.blocked ? Icons.lock_open_rounded : Icons.block_rounded,
+                            title: a.blocked ? 'Разблокировать' : 'Заблокировать',
+                            subtitle: a.isAdmin ? 'Сначала снимите права администратора' : null,
+                            danger: !a.blocked,
+                            busy: _busy == 'block',
+                            onTap: _busy != null || a.isAdmin ? null : () => _toggleBlock(a),
+                          ),
+                          _Action(
+                            icon: Icons.delete_forever_outlined,
+                            title: 'Удалить аккаунт',
+                            subtitle: a.isAdmin ? 'Сначала снимите права администратора' : null,
+                            danger: true,
+                            busy: _busy == 'delete',
+                            onTap: _busy != null || a.isAdmin ? null : () => _delete(a),
+                          ),
                         ],
                       ),
                     ),
-                    const SectionLabel('Действия'),
-                    if (self)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: Text(
-                          'Со своим аккаунтом здесь ничего сделать нельзя: пароль меняется в профиле, '
-                          'а права администратора может снять только другой администратор.',
-                          style: TextStyle(color: t.colorScheme.onSurfaceVariant),
-                        ),
-                      )
-                    else
-                      Panel(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        child: Column(
-                          children: [
-                            _Action(
-                              icon: Icons.password_rounded,
-                              title: 'Сбросить пароль',
-                              subtitle: 'Одноразовый код на сутки',
-                              busy: _busy == 'reset',
-                              onTap: _busy != null || a.blocked ? null : () => _resetCode(a),
-                            ),
-                            _Action(
-                              icon: a.isAdmin ? Icons.remove_moderator_outlined : Icons.add_moderator_outlined,
-                              title: a.isAdmin ? 'Снять права администратора' : 'Сделать администратором',
-                              busy: _busy == 'admin',
-                              onTap: _busy != null || a.blocked ? null : () => _toggleAdmin(a),
-                            ),
-                            _Action(
-                              icon: a.blocked ? Icons.lock_open_rounded : Icons.block_rounded,
-                              title: a.blocked ? 'Разблокировать' : 'Заблокировать',
-                              subtitle: a.isAdmin ? 'Сначала снимите права администратора' : null,
-                              danger: !a.blocked,
-                              busy: _busy == 'block',
-                              onTap: _busy != null || a.isAdmin ? null : () => _toggleBlock(a),
-                            ),
-                            _Action(
-                              icon: Icons.delete_forever_outlined,
-                              title: 'Удалить аккаунт',
-                              subtitle: a.isAdmin ? 'Сначала снимите права администратора' : null,
-                              danger: true,
-                              busy: _busy == 'delete',
-                              onTap: _busy != null || a.isAdmin ? null : () => _delete(a),
-                            ),
-                          ],
-                        ),
-                      ),
-                  ],
                 ],
-              ),
-      ),
+              ],
+            ),
     );
   }
 }

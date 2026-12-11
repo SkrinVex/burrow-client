@@ -357,6 +357,44 @@ class ApiClient implements BurrowApi {
   Future<Account> deleteAccount(String id) =>
       _call(() async => Account.fromJson((await _dio.delete<Map<String, dynamic>>('$_admin/users/${_seg(id)}')).data!));
 
+  /// Страницы и контакты администратора; работает и без входа.
+  Future<ServerAbout> about() =>
+      _call(() async => ServerAbout.fromJson((await _dio.get<Map<String, dynamic>>('/about')).data!));
+
+  Future<List<ServerPage>> adminPages() => _call(() async {
+    final r = await _dio.get<Map<String, dynamic>>('$_admin/pages');
+    return [for (final p in r.data!['pages'] as List) ServerPage.fromJson(p as Map<String, dynamic>)];
+  });
+
+  Future<ServerPage> adminPage(String slug) => _call(
+    () async => ServerPage.fromJson((await _dio.get<Map<String, dynamic>>('$_admin/pages/${_seg(slug)}')).data!),
+  );
+
+  Future<ServerPage> savePage(String slug, {required String title, required String body, bool visible = true}) =>
+      _call(() async {
+        final r = await _dio.put<Map<String, dynamic>>(
+          '$_admin/pages/${_seg(slug)}',
+          data: {'title': title, 'body': body, 'visible': visible},
+        );
+        return ServerPage.fromJson(r.data!);
+      });
+
+  /// Своя страница удаляется, встроенной возвращается шаблон.
+  Future<void> deletePage(String slug) => _call(() => _dio.delete<void>('$_admin/pages/${_seg(slug)}'));
+
+  Future<List<ServerContact>> setContacts(List<ServerContact> contacts) => _call(() async {
+    final r = await _dio.put<Map<String, dynamic>>(
+      '$_admin/contacts',
+      data: {
+        'contacts': [for (final c in contacts) c.toJson()],
+      },
+    );
+    return [for (final c in r.data!['contacts'] as List) ServerContact.fromJson(c as Map<String, dynamic>)];
+  });
+
+  /// Адрес сайта сервера: …/api/v1 → корень.
+  String get origin => _dio.options.baseUrl.replaceFirst(RegExp(r'/api/v1/?$'), '');
+
   String get _admin => _dio.options.baseUrl.replaceFirst(RegExp(r'/api/v1/?$'), '/admin/v1');
 
   /// Подсказки после «@имя:»: серверы, с которыми есть федерация; сначала те, что уже звучали в чате.

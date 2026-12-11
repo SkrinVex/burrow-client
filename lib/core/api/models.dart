@@ -115,6 +115,81 @@ class Account {
   final int seenAt;
 }
 
+/// Страница сервера: справка, политика, контакты или своя страница администратора.
+class ServerPage {
+  ServerPage({
+    required this.slug,
+    required this.title,
+    required this.url,
+    this.body = '',
+    this.visible = true,
+    this.builtin = false,
+    this.edited = false,
+  });
+
+  factory ServerPage.fromJson(Map<String, dynamic> j) => ServerPage(
+    slug: j['slug'] as String,
+    title: cleanName(j['title'] as String? ?? ''),
+    url: j['url'] as String? ?? '/p/${j['slug']}',
+    body: j['body'] as String? ?? '',
+    visible: j['visible'] as bool? ?? true,
+    builtin: j['builtin'] as bool? ?? false,
+    edited: j['edited'] as bool? ?? false,
+  );
+
+  Map<String, dynamic> toJson() => {'slug': slug, 'title': title, 'url': url, 'visible': visible, 'builtin': builtin};
+
+  final String slug;
+  final String title;
+
+  /// Путь на сервере, например /privacy или /p/rules.
+  final String url;
+
+  /// Markdown (только для администратора).
+  final String body;
+  final bool visible;
+  final bool builtin;
+
+  /// Встроенная страница со своим текстом вместо шаблона.
+  final bool edited;
+}
+
+/// Как связаться с администратором сервера.
+class ServerContact {
+  ServerContact({required this.kind, required this.value, this.label = ''});
+
+  factory ServerContact.fromJson(Map<String, dynamic> j) => ServerContact(
+    kind: j['kind'] as String? ?? 'text',
+    value: cleanName(j['value'] as String? ?? ''),
+    label: cleanName(j['label'] as String? ?? ''),
+  );
+
+  Map<String, dynamic> toJson() => {'kind': kind, 'value': value, if (label.isNotEmpty) 'label': label};
+
+  /// burrow, telegram, email, phone, link, text.
+  final String kind;
+  final String value;
+  final String label;
+}
+
+/// Что сервер рассказывает о себе: страницы и контакты администратора.
+class ServerAbout {
+  ServerAbout({required this.pages, required this.contacts});
+
+  factory ServerAbout.fromJson(Map<String, dynamic> j) => ServerAbout(
+    pages: [for (final p in (j['pages'] as List? ?? const [])) ServerPage.fromJson(p as Map<String, dynamic>)],
+    contacts: [for (final c in (j['contacts'] as List? ?? const [])) ServerContact.fromJson(c as Map<String, dynamic>)],
+  );
+
+  Map<String, dynamic> toJson() => {
+    'pages': [for (final p in pages) p.toJson()],
+    'contacts': [for (final c in contacts) c.toJson()],
+  };
+
+  final List<ServerPage> pages;
+  final List<ServerContact> contacts;
+}
+
 /// Одноразовый код сброса пароля.
 class ResetCode {
   ResetCode(this.code, this.expiresAt);

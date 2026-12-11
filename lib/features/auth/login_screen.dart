@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/providers.dart';
 import '../../core/api/models.dart';
 import '../../widgets/burrow_logo.dart';
+import '../settings/about.dart';
 import '../../widgets/panel.dart';
 import '../../widgets/password_field.dart';
 import '../../widgets/pill_switch.dart';
@@ -81,7 +82,17 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Widget build(BuildContext context) {
     final t = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: Text(widget.server.server)),
+      appBar: AppBar(
+        title: Text(widget.server.server),
+        actions: [
+          TextButton.icon(
+            onPressed: () => showServerHelp(context, widget.server),
+            icon: const Icon(Icons.support_agent_rounded),
+            label: const Text('Помощь'),
+          ),
+          const SizedBox(width: 8),
+        ],
+      ),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -261,6 +272,14 @@ class _ResetDialogState extends ConsumerState<_ResetDialog> {
               'Пароль восстанавливает администратор сервера ${widget.server.server}. '
               'Попросите у него код сброса и введите его здесь.',
               style: TextStyle(color: t.colorScheme.onSurfaceVariant),
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => showServerHelp(context, widget.server),
+                icon: const Icon(Icons.support_agent_rounded),
+                label: const Text('Как связаться с администратором'),
+              ),
             ),
             const SizedBox(height: 16),
             TextField(

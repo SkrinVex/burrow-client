@@ -8,6 +8,9 @@ import '../../widgets/panel.dart';
 import '../../widgets/pill_switch.dart';
 import 'push_settings.dart';
 
+/// Версия сборки: CI передаёт её при сборке релиза.
+const appVersion = String.fromEnvironment('BURROW_VERSION', defaultValue: '0.1-dev');
+
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
 
@@ -76,7 +79,10 @@ class SettingsScreen extends ConsumerWidget {
           const Center(child: BurrowLogo(size: 36)),
           const SizedBox(height: 8),
           Center(
-            child: Text('Burrow 0.1', style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant)),
+            child: Text(
+              'Burrow $appVersion',
+              style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
+            ),
           ),
         ],
       ),

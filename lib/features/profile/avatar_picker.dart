@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:image/image.dart' as img;
@@ -58,7 +59,9 @@ class AvatarCropScreen extends StatefulWidget {
 
 class _AvatarCropScreenState extends State<AvatarCropScreen> {
   final _ctl = TransformationController();
-  Size? _image; // размер картинки в пикселях
+  Size? _image; // размер превью в пикселях
+  ui.Image? _preview; // уменьшенная копия для экрана (поворот из EXIF уже учтён)
+  double _ratio = 1; // во сколько раз оригинал больше превью
   double? _centeredFor; // для какой рамки уже выставили картинку по центру
   bool _busy = false;
   String? _error;
@@ -66,20 +69,60 @@ class _AvatarCropScreenState extends State<AvatarCropScreen> {
   @override
   void initState() {
     super.initState();
-    decodeImageFromList(widget.bytes).then(
-      (im) {
-        if (mounted) setState(() => _image = Size(im.width.toDouble(), im.height.toDouble()));
-        im.dispose();
-      },
-      onError: (Object _) {
-        if (mounted) setState(() => _error = 'Не удалось открыть картинку');
+    _load();
+  }
+
+  /// Длинная сторона превью: фото с камеры на 50–200 Мп целиком в память не тащим.
+  static const _previewSide = 2048;
+
+  /// Раскодировать системным декодером сразу в нужном размере: быстро и без
+  /// гигабайтов памяти (раньше фото разбиралось на Dart и грузилось минуту).
+  static Future<ui.Image> _decode(Uint8List bytes, int maxSide) async {
+    final buf = await ui.ImmutableBuffer.fromUint8List(bytes);
+    final codec = await ui.instantiateImageCodecWithSize(
+      buf,
+      getTargetSize: (w, h) {
+        final long = w > h ? w : h;
+        if (long <= maxSide) return ui.TargetImageSize(width: w, height: h);
+        final k = maxSide / long;
+        return ui.TargetImageSize(width: (w * k).round(), height: (h * k).round());
       },
     );
+    try {
+      return (await codec.getNextFrame()).image;
+    } finally {
+      codec.dispose();
+    }
+  }
+
+  Future<void> _load() async {
+    try {
+      final buf = await ui.ImmutableBuffer.fromUint8List(widget.bytes);
+      final d = await ui.ImageDescriptor.encoded(buf);
+      final fullLong = d.width > d.height ? d.width : d.height;
+      d.dispose();
+      buf.dispose();
+      final im = await _decode(widget.bytes, _previewSide);
+      if (!mounted) {
+        im.dispose();
+        return;
+      }
+      final long = im.width > im.height ? im.width : im.height;
+      setState(() {
+        _preview = im;
+        _ratio = fullLong / long;
+        _image = Size(im.width.toDouble(), im.height.toDouble());
+      });
+    } catch (e) {
+      debugPrint('avatar decode: $e');
+      if (mounted) setState(() => _error = 'Не удалось открыть картинку');
+    }
   }
 
   @override
   void dispose() {
     _ctl.dispose();
+    _preview?.dispose();
     super.dispose();
   }
 
@@ -95,39 +138,61 @@ class _AvatarCropScreenState extends State<AvatarCropScreen> {
     // Рамка — квадрат (0,0)-(side,side) в координатах вьюпорта. Переводим в пиксели картинки.
     final x = (-t.x) / scale;
     final y = (-t.y) / scale;
-    final w = side / scale;
+    final w = (side / scale).clamp(1.0, im.width < im.height ? im.width : im.height);
     setState(() => _busy = true);
-    // В изолят — только данные: замыкание не должно захватить State.
-    final bytes = widget.bytes;
-    final cx = x.round(), cy = y.round(), cw = w.round().clamp(1, im.width.round());
-    final out = await Isolate.run(() => _crop(bytes, cx, cy, cw, im));
-    if (!mounted) return;
-    if (out == null) {
+    try {
+      final out = await _crop(x, y, w);
+      if (!mounted) return;
+      Navigator.of(context).pop(out);
+    } catch (e) {
+      debugPrint('avatar crop: $e');
+      if (!mounted) return;
       setState(() {
         _busy = false;
         _error = 'Не удалось обработать картинку';
       });
-      return;
     }
-    Navigator.of(context).pop(out);
   }
 
-  static Uint8List? _crop(Uint8List bytes, int x, int y, int w, Size size) {
-    final src = img.decodeImage(bytes);
-    if (src == null) return null;
-    final im = img.bakeOrientation(src)..exif = img.ExifData();
-    final cx = x.clamp(0, im.width - 1);
-    final cy = y.clamp(0, im.height - 1);
-    final cw = w.clamp(1, im.width - cx).clamp(1, im.height - cy);
-    var out = img.copyCrop(im, x: cx, y: cy, width: cw, height: cw);
-    if (cw > avatarSide) {
-      out = img.copyResize(out, width: avatarSide, height: avatarSide, interpolation: img.Interpolation.average);
+  /// В изолят — только данные: статический метод не захватывает State.
+  static Uint8List _jpeg(Uint8List rgba, int side) {
+    final im = img.Image.fromBytes(width: side, height: side, bytes: rgba.buffer, numChannels: 4);
+    return Uint8List.fromList(img.encodeJpg(im, quality: 85));
+  }
+
+  /// Вырезать квадрат (x, y, w в пикселях превью) и сжать в JPEG [avatarSide]².
+  Future<Uint8List> _crop(double x, double y, double w) async {
+    var src = _preview!;
+    var k = 1.0; // пиксели превью → пиксели src
+    ui.Image? hi;
+    // Сильно увеличили маленький кусок: превью для него мало — берём оригинал покрупнее.
+    if (w < avatarSide && _ratio > 1) {
+      final need = (avatarSide / w).clamp(1.0, _ratio);
+      final long = (_image!.width > _image!.height ? _image!.width : _image!.height) * need;
+      hi = await _decode(widget.bytes, long.round());
+      src = hi;
+      k = src.width / _image!.width;
     }
-    if (out.hasAlpha) {
-      final bg = img.Image(width: out.width, height: out.height)..clear(img.ColorRgb8(255, 255, 255));
-      out = img.compositeImage(bg, out);
+    try {
+      final rect = Rect.fromLTWH(x * k, y * k, w * k, w * k);
+      final side = rect.width.clamp(1.0, avatarSide.toDouble()).round();
+      final rec = ui.PictureRecorder();
+      final c = Canvas(rec);
+      final dst = Rect.fromLTWH(0, 0, side.toDouble(), side.toDouble());
+      c.drawRect(dst, Paint()..color = Colors.white); // прозрачный PNG — на белом
+      c.drawImageRect(src, rect, dst, Paint()..filterQuality = FilterQuality.high);
+      final pic = rec.endRecording();
+      final out = await pic.toImage(side, side);
+      pic.dispose();
+      final raw = await out.toByteData(format: ui.ImageByteFormat.rawRgba);
+      out.dispose();
+      if (raw == null) throw StateError('no pixels');
+      final rgba = raw.buffer.asUint8List();
+      // JPEG из 512×512 — доли секунды, но всё равно не на UI-потоке.
+      return await Isolate.run(() => _jpeg(rgba, side));
+    } finally {
+      hi?.dispose();
     }
-    return Uint8List.fromList(img.encodeJpg(out, quality: 85));
   }
 
   @override
@@ -170,11 +235,12 @@ class _AvatarCropScreenState extends State<AvatarCropScreen> {
                                 minScale: 1,
                                 maxScale: 8,
                                 boundaryMargin: EdgeInsets.zero,
-                                child: Image.memory(
-                                  widget.bytes,
+                                child: RawImage(
+                                  image: _preview,
                                   width: _image!.width * base,
                                   height: _image!.height * base,
                                   fit: BoxFit.fill,
+                                  filterQuality: FilterQuality.medium,
                                 ),
                               ),
                               const IgnorePointer(child: _RingMask()),

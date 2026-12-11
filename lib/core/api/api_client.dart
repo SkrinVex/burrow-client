@@ -650,9 +650,26 @@ class ApiClient implements BurrowApi {
     return [for (final e in list is List ? list : const []) ?(e is Map<String, dynamic> ? e : null)];
   }
 
+  /// Сколько просить за страницу в списках ссылок и заявок (больше сервер не отдаёт).
+  static const _pageMax = 500;
+
+  /// Все ссылки чата (новые сверху): страницы по курсору (created_at, code).
   Future<List<ChatLink>> chatLinks(String chatId) => _call(() async {
-    final r = await _dio.get<Object?>('/chats/${_seg(chatId)}/links');
-    return [for (final l in _items(r.data, 'links')) ChatLink.fromJson(l)];
+    final all = <ChatLink>[];
+    for (var page = 0; page < 10; page++) {
+      final last = all.isEmpty ? null : all.last;
+      final r = await _dio.get<Object?>(
+        '/chats/${_seg(chatId)}/links',
+        queryParameters: {
+          'limit': _pageMax,
+          if (last != null) ...{'before': last.createdAt, 'before_code': last.code},
+        },
+      );
+      final items = [for (final l in _items(r.data, 'links')) ChatLink.fromJson(l)];
+      all.addAll(items);
+      if (items.length < _pageMax) break;
+    }
+    return all;
   });
 
   /// [expiresIn] и [maxUses] не заданы — ссылка бессрочная и без лимита.
@@ -678,9 +695,23 @@ class ApiClient implements BurrowApi {
   Future<void> revokeChatLink(String chatId, String code) =>
       _call(() => _dio.delete<void>('/chats/${_seg(chatId)}/links/${_seg(code)}'));
 
+  /// Все ждущие заявки (старые сверху): страницы по курсору (created_at, user.id).
   Future<List<JoinRequest>> joinRequests(String chatId) => _call(() async {
-    final r = await _dio.get<Object?>('/chats/${_seg(chatId)}/requests');
-    return [for (final j in _items(r.data, 'requests')) JoinRequest.fromJson(j)];
+    final all = <JoinRequest>[];
+    for (var page = 0; page < 10; page++) {
+      final last = all.isEmpty ? null : all.last;
+      final r = await _dio.get<Object?>(
+        '/chats/${_seg(chatId)}/requests',
+        queryParameters: {
+          'limit': _pageMax,
+          if (last != null) ...{'after': last.createdAt, 'after_user': last.user.id},
+        },
+      );
+      final items = [for (final j in _items(r.data, 'requests')) JoinRequest.fromJson(j)];
+      all.addAll(items);
+      if (items.length < _pageMax) break;
+    }
+    return all;
   });
 
   /// Одобрить или отклонить заявку человека [userId].
@@ -692,12 +723,15 @@ class ApiClient implements BurrowApi {
   Future<void> banMember(String chatId, String userId) =>
       _call(() => _dio.delete<void>('/chats/${_seg(chatId)}/members/${_seg(userId)}', queryParameters: {'ban': 1}));
 
-  /// Заблокированные в чате (видят админы), новые сверху. Следующая страница — [before] =
-  /// `createdAt` последнего в предыдущей.
-  Future<List<ChatBan>> chatBans(String chatId, {int limit = 50, int? before}) => _call(() async {
+  /// Заблокированные в чате (видят админы), новые сверху. Следующая страница — после
+  /// последнего из предыдущей ([after]): курсор (created_at, user.id).
+  Future<List<ChatBan>> chatBans(String chatId, {int limit = 50, ChatBan? after}) => _call(() async {
     final r = await _dio.get<Object?>(
       '/chats/${_seg(chatId)}/bans',
-      queryParameters: {'limit': limit, 'before': ?before},
+      queryParameters: {
+        'limit': limit,
+        if (after != null) ...{'before': after.createdAt, 'before_user': after.user.id},
+      },
     );
     return [
       for (final b in _items(r.data, 'bans'))

@@ -208,7 +208,7 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
             title: const Text('Удалить и заблокировать?'),
             content: Text(
               '${m.user.title} будет удалён(а) из чата и не сможет вернуться ни по ссылке, '
-              'ни по публичному имени, ни по заявке, пока его не разблокируют.',
+              'ни по публичному имени, ни по заявке, пока его не разблокируют. Ждущая заявка будет отклонена.',
             ),
             actions: [
               TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Отмена')),

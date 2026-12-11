@@ -42,8 +42,8 @@ class _ChatBansScreenState extends ConsumerState<ChatBansScreen> {
       _error = null;
     });
     try {
-      final before = reset || _list.isEmpty ? null : _list.last.createdAt;
-      final page = await api.chatBans(widget.chatId, limit: ChatBansScreen.pageSize, before: before);
+      final after = reset || _list.isEmpty ? null : _list.last;
+      final page = await api.chatBans(widget.chatId, limit: ChatBansScreen.pageSize, after: after);
       if (!mounted) return;
       setState(() {
         if (reset) _list.clear();

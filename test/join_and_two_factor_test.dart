@@ -444,10 +444,12 @@ void main() {
         ],
       });
       final api = _api(server);
-      final bans = await api.chatBans('c1', limit: 20, before: 5);
+      final bans = await api.chatBans('c1', limit: 20);
       expect(bans.single.user.id, 'u1');
       expect(bans.single.bannedBy, 'me');
-      expect(server.requests.last.queryParameters, {'limit': 20, 'before': 5});
+      expect(server.requests.last.queryParameters, {'limit': 20});
+      await api.chatBans('c1', limit: 20, after: bans.single);
+      expect(server.requests.last.queryParameters, {'limit': 20, 'before': 1700000000000, 'before_user': 'u1'});
       await api.banMember('c1', 'u1');
       expect(server.requests.last.queryParameters, {'ban': 1});
       await api.unbanMember('c1', 'u1');
@@ -455,10 +457,27 @@ void main() {
       expect(reqs.single.via, 'link');
       expect(server.calls, [
         'GET /api/v1/chats/c1/bans',
+        'GET /api/v1/chats/c1/bans',
         'DELETE /api/v1/chats/c1/members/u1',
         'DELETE /api/v1/chats/c1/bans/u1',
         'GET /api/v1/chats/c1/requests',
       ]);
+    });
+
+    test('API: заявки и ссылки догружаются страницами по составному курсору', () async {
+      Map<String, dynamic> req(int i) => {'user': _user('u$i'), 'created_at': i, 'via': 'public'};
+      Map<String, dynamic> link(int i) => {'code': 'c$i', 'created_at': 1000 - i};
+      final server = _Server({
+        'GET /chats/c1/requests': (o) =>
+            o.queryParameters['after'] == null ? [for (var i = 0; i < 500; i++) req(i)] : [req(500), req(501)],
+        'GET /chats/c1/links': (o) =>
+            o.queryParameters['before'] == null ? [for (var i = 0; i < 500; i++) link(i)] : [link(500)],
+      });
+      final api = _api(server);
+      expect(await api.joinRequests('c1'), hasLength(502));
+      expect(server.requests.last.queryParameters, {'limit': 500, 'after': 499, 'after_user': 'u499'});
+      expect(await api.chatLinks('c1'), hasLength(501));
+      expect(server.requests.last.queryParameters, {'limit': 500, 'before': 501, 'before_code': 'c499'});
     });
 
     test('пуш security', () {

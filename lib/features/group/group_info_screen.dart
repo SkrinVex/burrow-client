@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../../app/server_features.dart';
 import '../../core/api/models.dart';
 import '../../core/db/database.dart';
 import '../../core/text/last_seen.dart';
@@ -12,6 +13,7 @@ import '../../core/text/mentions.dart';
 import '../../widgets/avatar.dart';
 import '../../widgets/panel.dart';
 import '../profile/avatar_picker.dart';
+import 'chat_access_screen.dart' show chatAccessLabel;
 import 'people_picker.dart';
 
 /// Информация о группе или канале: участники, приглашение, выход.
@@ -138,6 +140,7 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
     if (api == null || m.user.id == myId) return;
     final owner = chat.role == 'owner';
     final admin = owner || chat.role == 'admin';
+    final links = ref.read(activeSupportsProvider('chat_links'));
     final action = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
@@ -164,6 +167,12 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
                 onTap: () => Navigator.pop(context, 'remove'),
+              ),
+            if (m.role != 'owner' && (owner || (admin && !m.isAdmin)) && links)
+              ListTile(
+                leading: Icon(Icons.block_rounded, color: Theme.of(context).colorScheme.error),
+                title: Text('Удалить и заблокировать', style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                onTap: () => Navigator.pop(context, 'ban'),
               ),
           ],
         ),
@@ -192,6 +201,31 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
           ),
         );
         if (ok == true) await _run(() => api.removeMember(widget.chatId, m.user.id));
+      case 'ban':
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Удалить и заблокировать?'),
+            content: Text(
+              '${m.user.title} будет удалён(а) из чата и не сможет вернуться ни по ссылке, '
+              'ни по публичному имени, ни по заявке, пока его не разблокируют.',
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Отмена')),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: Theme.of(context).colorScheme.error,
+                  foregroundColor: Theme.of(context).colorScheme.onError,
+                ),
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Заблокировать'),
+              ),
+            ],
+          ),
+        );
+        if (ok == true && await _run(() => api.banMember(widget.chatId, m.user.id))) {
+          _snack('${m.user.title} удалён(а) и заблокирован(а)');
+        }
     }
   }
 
@@ -326,6 +360,7 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
             ],
           ),
           if (chat.about.isNotEmpty) ...[const SizedBox(height: 12), Panel(child: SelectableText(chat.about))],
+          if (admin && ref.watch(activeSupportsProvider('chat_links'))) _ManagePanel(chatId: widget.chatId),
           if (!channel || admin) ...[
             SectionLabel(channel ? 'Подписчики и администраторы' : 'Участники'),
             Panel(
@@ -357,6 +392,68 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// Управление вступлением (владелец и админы): тип чата, ссылки, заявки, блокировки.
+class _ManagePanel extends ConsumerWidget {
+  const _ManagePanel({required this.chatId});
+
+  final String chatId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = Theme.of(context);
+    final info = ref.watch(chatInfoProvider(chatId)).value;
+    final requests = ref.watch(joinRequestCountProvider(chatId)).value ?? 0;
+    final base = '/chat/${Uri.encodeComponent(chatId)}/info';
+    final type = info == null ? '' : chatAccessLabel(info);
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Panel(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Column(
+          children: [
+            ListTile(
+              leading: const Icon(Icons.public_rounded),
+              title: const Text('Тип чата'),
+              subtitle: type.isEmpty ? null : Text(type),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => context.push('$base/type'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.link_rounded),
+              title: const Text('Пригласительные ссылки'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => context.push('$base/links'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.how_to_reg_outlined),
+              title: const Text('Заявки'),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (requests > 0)
+                    Badge(
+                      label: Text('$requests'),
+                      backgroundColor: t.colorScheme.primary,
+                      textColor: t.colorScheme.onPrimary,
+                    ),
+                  const Icon(Icons.chevron_right_rounded),
+                ],
+              ),
+              onTap: () => context.push('$base/requests'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.block_rounded),
+              title: const Text('Заблокированные'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => context.push('$base/bans'),
+            ),
+          ],
+        ),
       ),
     );
   }

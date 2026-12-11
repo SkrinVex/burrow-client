@@ -167,7 +167,7 @@ class ApiClient implements BurrowApi {
           '/auth/login',
           data: {'username': username, 'password': password, 'device_name': device, 'platform': platform},
         );
-        return LoginResult.fromJson(r.data!);
+        return LoginResult.parse(r.data!);
       });
 
   Future<LoginResult> register({
@@ -189,7 +189,7 @@ class ApiClient implements BurrowApi {
         'platform': platform,
       },
     );
-    return LoginResult.fromJson(r.data!);
+    return LoginResult.parse(r.data!);
   });
 
   /// Новый пароль по одноразовому коду от администратора сервера.
@@ -204,7 +204,7 @@ class ApiClient implements BurrowApi {
       '/auth/reset',
       data: {'username': username, 'code': code, 'password': password, 'device_name': device, 'platform': platform},
     );
-    return LoginResult.fromJson(r.data!);
+    return LoginResult.parse(r.data!);
   });
 
   /// Смена своего пароля; остальные устройства выходят.
@@ -559,9 +559,152 @@ class ApiClient implements BurrowApi {
   Future<void> markRead(String chatId, int upTo) =>
       _call(() => _dio.post<void>('/chats/${_seg(chatId)}/read', data: {'up_to': upTo}));
 
+  // ───────────── возможности сервера, ссылки на чаты и профили ─────────────
+
+  /// Возможности сервера из /.well-known/burrow (features), по одному запросу на сервер за полчаса.
+  /// Пока список неизвестен (нет связи), считаем, что новых возможностей нет:
+  /// старый сервер ответил бы 400 на незнакомое поле.
+  Future<Set<String>> features() {
+    final key = origin;
+    final hit = _features[key];
+    if (hit != null && DateTime.now().difference(hit.at) < const Duration(minutes: 30)) return hit.value;
+    late final Future<Set<String>> f;
+    f =
+        () async {
+          final base = Uri.parse(_dio.options.baseUrl);
+          final r = await _dio.getUri<Object?>(base.replace(path: '/.well-known/burrow'));
+          final data = r.data is String ? jsonDecode(r.data! as String) : r.data;
+          final list = data is Map ? data['features'] : null;
+          return {if (list is List) ...list.whereType<String>()};
+        }().catchError((Object e) {
+          // Ошибку не запоминаем: следующий вызов спросит сервер снова.
+          if (identical(_features[key]?.value, f)) _features.remove(key);
+          return <String>{};
+        });
+    _features[key] = (at: DateTime.now(), value: f);
+    return f;
+  }
+
+  static final _features = <String, ({DateTime at, Future<Set<String>> value})>{};
+
+  /// Сервер умеет [feature] (link_preview, chat_links, profile_links, …).
+  Future<bool> supports(String feature) async => (await features()).contains(feature);
+
+  /// Подставить список возможностей сервера (тесты).
+  static void debugSetFeatures(String origin, Set<String>? features) => features == null
+      ? _features.remove(origin)
+      : _features[origin] = (at: DateTime.now(), value: Future.value(features));
+
   @override
   Future<SyncPage> sync(int since) => _call(() async {
     final r = await _dio.get<Map<String, dynamic>>('/sync', queryParameters: {'since': since});
     return SyncPage.fromJson(r.data!);
   });
+
+  // ───────────── Двухфакторная защита, ссылки в чаты, заявки ─────────────
+
+  /// Второй шаг входа: билет из /auth/login и код (TOTP или код восстановления).
+  Future<LoginResult> loginTwoFactor(String ticket, String code) => _call(() async {
+    final r = await _dio.post<Map<String, dynamic>>('/auth/login/2fa', data: {'ticket': ticket, 'code': code});
+    return LoginResult.parse(r.data!);
+  });
+
+  /// Новый секрет для приложения-аутентификатора; защита включится после [enableTwoFactor].
+  Future<TwoFactorSetup> setupTwoFactor() =>
+      _call(() async => TwoFactorSetup.fromJson((await _dio.post<Map<String, dynamic>>('/me/2fa/setup')).data!));
+
+  /// Включить 2FA кодом из приложения (и паролем). [logoutOthers] — заодно отключить
+  /// остальные устройства. Ответ — 10 одноразовых кодов восстановления.
+  Future<List<String>> enableTwoFactor(String code, {required String password, bool logoutOthers = true}) =>
+      _call(() async {
+        Future<List<String>> post(Map<String, Object> data) async {
+          final r = await _dio.post<Map<String, dynamic>>('/me/2fa/enable', data: data);
+          return [for (final c in r.data!['recovery_codes'] as List) c as String];
+        }
+
+        try {
+          return await post({'code': code, 'password': password, 'logout_others': logoutOthers});
+        } on DioException catch (e) {
+          // Сервер до проверки пароля при включении не знает этих полей и отвечает bad_json.
+          final err = e.response?.data is Map ? (e.response!.data as Map)['error'] : null;
+          if (e.response?.statusCode != 400 || err is! Map || err['code'] != 'bad_json') rethrow;
+          return post({'code': code});
+        }
+      });
+
+  Future<void> disableTwoFactor({required String password, required String code}) =>
+      _call(() => _dio.post<void>('/me/2fa/disable', data: {'password': password, 'code': code}));
+
+  /// Тип чата: публичное имя (null — закрытый) и кто может вступить (invite | open | request).
+  Future<Chat> setChatAccess(String chatId, {required String? publicName, required String joinMode}) => _call(() async {
+    final r = await _dio.patch<Map<String, dynamic>>(
+      '/chats/${_seg(chatId)}',
+      data: {'public_name': publicName, 'join_mode': joinMode},
+    );
+    return Chat.fromJson(r.data!);
+  });
+
+  /// Список из ответа: голый массив или объект с массивом (постраничные ответы).
+  static List<Map<String, dynamic>> _items(Object? data, String key) {
+    final list = data is List ? data : (data is Map ? (data[key] ?? data['items']) : null);
+    return [for (final e in list is List ? list : const []) ?(e is Map<String, dynamic> ? e : null)];
+  }
+
+  Future<List<ChatLink>> chatLinks(String chatId) => _call(() async {
+    final r = await _dio.get<Object?>('/chats/${_seg(chatId)}/links');
+    return [for (final l in _items(r.data, 'links')) ChatLink.fromJson(l)];
+  });
+
+  /// [expiresIn] и [maxUses] не заданы — ссылка бессрочная и без лимита.
+  Future<ChatLink> createChatLink(
+    String chatId, {
+    Duration? expiresIn,
+    int? maxUses,
+    bool approval = false,
+    String title = '',
+  }) => _call(() async {
+    final r = await _dio.post<Map<String, dynamic>>(
+      '/chats/${_seg(chatId)}/links',
+      data: {
+        'expires_in_sec': ?expiresIn?.inSeconds,
+        'max_uses': ?maxUses,
+        'approval': approval,
+        if (title.isNotEmpty) 'title': title,
+      },
+    );
+    return ChatLink.fromJson(r.data!);
+  });
+
+  Future<void> revokeChatLink(String chatId, String code) =>
+      _call(() => _dio.delete<void>('/chats/${_seg(chatId)}/links/${_seg(code)}'));
+
+  Future<List<JoinRequest>> joinRequests(String chatId) => _call(() async {
+    final r = await _dio.get<Object?>('/chats/${_seg(chatId)}/requests');
+    return [for (final j in _items(r.data, 'requests')) JoinRequest.fromJson(j)];
+  });
+
+  /// Одобрить или отклонить заявку человека [userId].
+  Future<void> decideJoinRequest(String chatId, String userId, {required bool approve}) => _call(
+    () => _dio.post<void>('/chats/${_seg(chatId)}/requests/${_seg(userId)}/${approve ? 'approve' : 'decline'}'),
+  );
+
+  /// Исключить участника и запретить ему возвращаться по ссылкам и заявкам.
+  Future<void> banMember(String chatId, String userId) =>
+      _call(() => _dio.delete<void>('/chats/${_seg(chatId)}/members/${_seg(userId)}', queryParameters: {'ban': 1}));
+
+  /// Заблокированные в чате (видят админы), новые сверху. Следующая страница — [before] =
+  /// `createdAt` последнего в предыдущей.
+  Future<List<ChatBan>> chatBans(String chatId, {int limit = 50, int? before}) => _call(() async {
+    final r = await _dio.get<Object?>(
+      '/chats/${_seg(chatId)}/bans',
+      queryParameters: {'limit': limit, 'before': ?before},
+    );
+    return [
+      for (final b in _items(r.data, 'bans'))
+        if (b['user'] is Map<String, dynamic>) ChatBan.fromJson(b),
+    ];
+  });
+
+  Future<void> unbanMember(String chatId, String userId) =>
+      _call(() => _dio.delete<void>('/chats/${_seg(chatId)}/bans/${_seg(userId)}'));
 }

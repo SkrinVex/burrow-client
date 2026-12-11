@@ -8,7 +8,11 @@ import '../features/auth/server_screen.dart';
 import '../features/chat/chat_screen.dart';
 import '../features/chats/chats_screen.dart';
 import '../features/chats/new_chat_screen.dart';
+import '../features/group/chat_access_screen.dart';
+import '../features/group/chat_bans_screen.dart';
+import '../features/group/chat_links_screen.dart';
 import '../features/group/group_info_screen.dart';
+import '../features/group/join_requests_screen.dart';
 import '../features/group/new_group_screen.dart';
 import '../features/profile/edit_profile_screen.dart';
 import '../features/profile/user_screen.dart';
@@ -18,6 +22,7 @@ import '../features/settings/pages_admin_screen.dart';
 import '../features/settings/people_screen.dart';
 import '../features/settings/server_admin_screen.dart';
 import '../features/settings/settings_screen.dart';
+import '../features/settings/two_factor_screen.dart';
 import 'providers.dart';
 
 final routerProvider = Provider<GoRouter>((ref) {
@@ -76,6 +81,7 @@ final routerProvider = Provider<GoRouter>((ref) {
                 ),
               ),
               GoRoute(path: 'help', builder: (_, _) => const HelpScreen()),
+              GoRoute(path: '2fa', builder: (_, _) => const TwoFactorScreen()),
             ],
           ),
           GoRoute(
@@ -90,6 +96,24 @@ final routerProvider = Provider<GoRouter>((ref) {
               GoRoute(
                 path: 'info',
                 builder: (_, s) => GroupInfoScreen(chatId: s.pathParameters['id']!),
+                routes: [
+                  GoRoute(
+                    path: 'type',
+                    builder: (_, s) => ChatAccessScreen(chatId: s.pathParameters['id']!),
+                  ),
+                  GoRoute(
+                    path: 'links',
+                    builder: (_, s) => ChatLinksScreen(chatId: s.pathParameters['id']!),
+                  ),
+                  GoRoute(
+                    path: 'requests',
+                    builder: (_, s) => JoinRequestsScreen(chatId: s.pathParameters['id']!),
+                  ),
+                  GoRoute(
+                    path: 'bans',
+                    builder: (_, s) => ChatBansScreen(chatId: s.pathParameters['id']!),
+                  ),
+                ],
               ),
             ],
           ),

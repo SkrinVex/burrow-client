@@ -16,6 +16,7 @@ class PushPayload {
     this.chatTitle = '',
     this.sender = '',
     this.text = '',
+    this.type = 'message',
   });
 
   final String server;
@@ -30,15 +31,29 @@ class PushPayload {
   final String sender;
   final String text;
 
+  /// message — новое сообщение; join_request — заявка на вступление (админам чата);
+  /// security — тревога о безопасности аккаунта (текст в [text], чата нет).
+  final String type;
+
+  bool get joinRequest => type == 'join_request';
+
+  bool get security => type == 'security';
+
   bool get group => chatType == 'group' || chatType == 'channel';
 
   /// null — не наш формат или мусор.
   static PushPayload? parse(Uint8List content) {
     try {
       final j = jsonDecode(utf8.decode(content));
-      if (j is! Map<String, dynamic> || j['type'] != 'message') return null;
-      final chat = j['chat_id'], server = j['server'], id = j['message_id'];
-      if (chat is! String || server is! String || id is! String || chat.isEmpty) return null;
+      if (j is! Map<String, dynamic>) return null;
+      final type = j['type'];
+      if (type != 'message' && type != 'join_request' && type != 'security') return null;
+      final server = j['server'];
+      // У заявки и тревоги нет сообщения — message_id пустой; у тревоги нет и чата.
+      final chat = j['chat_id'] ?? (type == 'security' ? '' : null);
+      final id = j['message_id'] ?? (type == 'message' ? null : '');
+      if (chat is! String || server is! String || id is! String) return null;
+      if (chat.isEmpty && type != 'security') return null;
       String str(String k, int max) {
         final v = j[k];
         if (v is! String) return '';
@@ -56,6 +71,7 @@ class PushPayload {
         chatTitle: str('chat_title', 128),
         sender: str('sender', 64),
         text: str('text', 200),
+        type: type as String,
       );
     } catch (_) {
       return null;

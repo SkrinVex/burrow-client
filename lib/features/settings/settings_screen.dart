@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../../app/server_features.dart';
 import '../../core/media/media_cache.dart';
 import '../../core/push/fcm.dart';
 import '../../core/push/notifications.dart';
@@ -79,6 +80,19 @@ class SettingsScreen extends ConsumerWidget {
             const PushSettings(),
             const SectionLabel('Уведомления'),
             const _NotifySettings(),
+            if (ref.watch(activeSupportsProvider('two_factor'))) ...[
+              const SectionLabel('Безопасность'),
+              Panel(
+                padding: EdgeInsets.zero,
+                child: ListTile(
+                  leading: const Icon(Icons.shield_outlined),
+                  title: const Text('Двухфакторная защита'),
+                  subtitle: Text(me == null ? '' : (me.twoFactor ? 'Включена' : 'Выключена')),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => context.push('/settings/2fa'),
+                ),
+              ),
+            ],
             const SectionLabel('Данные'),
             const _CacheTile(),
             if (me?.isAdmin ?? false) ...[

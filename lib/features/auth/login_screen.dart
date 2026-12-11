@@ -59,6 +59,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     }
   }
 
+  Future<void> _forgot() async {
+    final done = await showDialog<bool>(
+      context: context,
+      builder: (_) => _ResetDialog(server: widget.server, username: _username.text.trim()),
+    );
+    // После успешного сброса устройство уже вошло — роутер уведёт на список чатов.
+    if (done == true && mounted) setState(() => _error = null);
+  }
+
   @override
   void dispose() {
     for (final c in [_username, _password, _name, _invite]) {
@@ -166,6 +175,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 )
                               : Text(_register ? 'Создать аккаунт' : 'Войти'),
                         ),
+                        if (!_register) ...[
+                          const SizedBox(height: 4),
+                          TextButton(onPressed: _busy ? null : _forgot, child: const Text('Забыли пароль?')),
+                        ],
                       ],
                     ),
                   ),
@@ -181,3 +194,113 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
 Widget? _noCounter(BuildContext _, {required int currentLength, required bool isFocused, required int? maxLength}) =>
     null;
+
+/// «Забыли пароль?»: пароль восстанавливает администратор сервера — он выдаёт
+/// одноразовый код, с ним здесь задаётся новый пароль.
+class _ResetDialog extends ConsumerStatefulWidget {
+  const _ResetDialog({required this.server, required this.username});
+
+  final ServerInfo server;
+  final String username;
+
+  @override
+  ConsumerState<_ResetDialog> createState() => _ResetDialogState();
+}
+
+class _ResetDialogState extends ConsumerState<_ResetDialog> {
+  late final _username = TextEditingController(text: widget.username);
+  final _code = TextEditingController();
+  final _password = TextEditingController();
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    for (final c in [_username, _code, _password]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_username.text.trim().isEmpty || _code.text.trim().isEmpty) {
+      return setState(() => _error = 'Введите имя пользователя и код');
+    }
+    if (_password.text.length < 8) return setState(() => _error = 'Пароль — не короче 8 символов');
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await ref
+          .read(sessionProvider.notifier)
+          .resetPassword(
+            widget.server,
+            username: _username.text.trim(),
+            code: _code.text.trim(),
+            password: _password.text,
+          );
+      if (mounted) Navigator.pop(context, true);
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Нет связи с сервером. Попробуйте ещё раз.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    return AlertDialog(
+      title: const Text('Новый пароль'),
+      content: SizedBox(
+        width: 380,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Пароль восстанавливает администратор сервера ${widget.server.server}. '
+              'Попросите у него код сброса и введите его здесь.',
+              style: TextStyle(color: t.colorScheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _username,
+              autocorrect: false,
+              inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9_]'))],
+              decoration: const InputDecoration(labelText: 'Имя пользователя', prefixText: '@'),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _code,
+              autocorrect: false,
+              autofocus: widget.username.isNotEmpty,
+              textCapitalization: TextCapitalization.characters,
+              inputFormatters: [TextInputFormatter.withFunction((_, v) => v.copyWith(text: v.text.toUpperCase()))],
+              decoration: const InputDecoration(labelText: 'Код сброса', hintText: 'XXXX-XXXX-XXXX'),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _password,
+              obscureText: true,
+              decoration: InputDecoration(
+                labelText: 'Новый пароль',
+                helperText: 'Не короче 8 символов',
+                errorText: _error,
+                errorMaxLines: 3,
+              ),
+              onSubmitted: (_) => _busy ? null : _submit(),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Отмена')),
+        FilledButton(onPressed: _busy ? null : _submit, child: const Text('Сохранить и войти')),
+      ],
+    );
+  }
+}

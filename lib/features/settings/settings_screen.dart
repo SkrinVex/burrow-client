@@ -89,6 +89,13 @@ class SettingsScreen extends ConsumerWidget {
                     onTap: () => context.push('/settings/server'),
                   ),
                   ListTile(
+                    leading: const Icon(Icons.group_outlined),
+                    title: const Text('Люди'),
+                    subtitle: const Text('Блокировка, сброс пароля, удаление'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => context.push('/settings/people'),
+                  ),
+                  ListTile(
                     leading: const Icon(Icons.confirmation_number_outlined),
                     title: const Text('Приглашения'),
                     subtitle: const Text('Позвать людей на ваш сервер'),

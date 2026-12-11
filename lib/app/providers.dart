@@ -63,6 +63,18 @@ class SessionNotifier extends AsyncNotifier<AccountInfo?> {
     await _activate(server, res);
   }
 
+  /// Новый пароль по коду от администратора; устройство сразу входит.
+  Future<void> resetPassword(
+    ServerInfo server, {
+    required String username,
+    required String code,
+    required String password,
+  }) async {
+    final res = await ApiClient(apiBase: server.api)
+        .resetPassword(username: username, code: code, password: password, device: _device, platform: _platform);
+    await _activate(server, res);
+  }
+
   Future<void> _activate(ServerInfo server, LoginResult res) async {
     final acc = AccountInfo(
       id: '${res.user.username}:${server.server}',

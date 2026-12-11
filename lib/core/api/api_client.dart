@@ -192,6 +192,25 @@ class ApiClient implements BurrowApi {
     return LoginResult.fromJson(r.data!);
   });
 
+  /// Новый пароль по одноразовому коду от администратора сервера.
+  Future<LoginResult> resetPassword({
+    required String username,
+    required String code,
+    required String password,
+    String device = 'Burrow',
+    String platform = '',
+  }) => _call(() async {
+    final r = await _dio.post<Map<String, dynamic>>(
+      '/auth/reset',
+      data: {'username': username, 'code': code, 'password': password, 'device_name': device, 'platform': platform},
+    );
+    return LoginResult.fromJson(r.data!);
+  });
+
+  /// Смена своего пароля; остальные устройства выходят.
+  Future<void> changePassword(String oldPassword, String newPassword) =>
+      _call(() => _dio.put<void>('/me/password', data: {'old_password': oldPassword, 'new_password': newPassword}));
+
   Future<void> logout() => _call(() => _dio.post<void>('/auth/logout'));
 
   Future<User> me() => _call(() async => User.fromJson((await _dio.get<Map<String, dynamic>>('/me')).data!));
@@ -302,6 +321,41 @@ class ApiClient implements BurrowApi {
     final r = await _dio.delete<Map<String, dynamic>>('$_admin/settings/${_seg(key)}');
     return ServerSetting.listFromJson(r.data!);
   });
+
+  /// Люди на сервере (для администратора): поиск по имени, сначала новые.
+  Future<({List<Account> users, int total})> accounts({String query = '', int limit = 50, int offset = 0}) =>
+      _call(() async {
+        final r = await _dio.get<Map<String, dynamic>>(
+          '$_admin/users',
+          queryParameters: {'q': query, 'limit': limit, 'offset': offset},
+        );
+        return (
+          users: [for (final u in r.data!['users'] as List) Account.fromJson(u as Map<String, dynamic>)],
+          total: (r.data!['total'] as num?)?.toInt() ?? 0,
+        );
+      });
+
+  Future<Account> account(String id) =>
+      _call(() async => Account.fromJson((await _dio.get<Map<String, dynamic>>('$_admin/users/${_seg(id)}')).data!));
+
+  Future<Account> setBlocked(String id, {required bool blocked}) => _call(() async {
+    final path = '$_admin/users/${_seg(id)}/block';
+    final r = blocked ? await _dio.post<Map<String, dynamic>>(path) : await _dio.delete<Map<String, dynamic>>(path);
+    return Account.fromJson(r.data!);
+  });
+
+  Future<Account> setServerAdmin(String id, {required bool admin}) => _call(() async {
+    final r = await _dio.put<Map<String, dynamic>>('$_admin/users/${_seg(id)}/admin', data: {'admin': admin});
+    return Account.fromJson(r.data!);
+  });
+
+  Future<ResetCode> createResetCode(String id) => _call(
+    () async =>
+        ResetCode.fromJson((await _dio.post<Map<String, dynamic>>('$_admin/users/${_seg(id)}/reset-code')).data!),
+  );
+
+  Future<Account> deleteAccount(String id) =>
+      _call(() async => Account.fromJson((await _dio.delete<Map<String, dynamic>>('$_admin/users/${_seg(id)}')).data!));
 
   String get _admin => _dio.options.baseUrl.replaceFirst(RegExp(r'/api/v1/?$'), '/admin/v1');
 

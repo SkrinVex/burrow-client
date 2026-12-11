@@ -54,11 +54,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   bool _jumpedToUnread = false;
   final _unreadKey = GlobalKey();
   bool _farFromBottom = false; // показать кнопку «вниз»
+  final _keyFocus = FocusNode(debugLabel: 'chat');
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    FocusManager.instance.addListener(_keepFocus);
     final engine = ref.read(engineProvider);
     unawaited(Notifications.cancelChat(widget.chatId));
     unawaited(
@@ -131,6 +133,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    FocusManager.instance.removeListener(_keepFocus);
+    _keyFocus.dispose();
     _typingSub?.cancel();
     _incomingSub?.cancel();
     _highlightTimer?.cancel();
@@ -144,6 +148,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   void _markRead(List<MessageRow> msgs, ChatRow chat) {
     // Окно свёрнуто или не в фокусе — пользователь не видит сообщений: не читаем за него.
     if (!appInForeground() || !mounted) return;
+    // Человек листает историю далеко наверху — новые внизу он ещё не видел: они ждут
+    // со счётчиком на кнопке «вниз» и прочитаются, когда он туда вернётся.
+    if (_farFromBottom) return;
     final top = msgs.lastWhere((m) => m.chatSeq != null, orElse: () => msgs.first).chatSeq ?? 0;
     if (top > chat.readUpTo && top > _markedUpTo) {
       _markedUpTo = top;
@@ -237,6 +244,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
 
   /// Esc на ПК: сначала отменяет ответ или правку, потом закрывает чат.
   /// Подсказки @имени и диалоги ловят Esc раньше — до сюда он не доходит.
+  /// Фокус клавиатуры ушёл из чата в никуда — например, исчезла нажатая кнопка «вниз».
+  /// Возвращаем его, иначе Esc и горячие клавиши перестанут работать.
+  void _keepFocus() {
+    if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
+    // Фокус у живого поля или кнопки — всё в порядке; потерян — значит, остался у одной из областей.
+    final f = FocusManager.instance.primaryFocus;
+    if (f != null && f is! FocusScopeNode) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) _keyFocus.requestFocus();
+    });
+  }
+
   KeyEventResult _onKey(FocusNode _, KeyEvent e) {
     if (e is! KeyDownEvent || e.logicalKey != LogicalKeyboardKey.escape) return KeyEventResult.ignored;
     if (!(ModalRoute.of(context)?.isCurrent ?? false)) return KeyEventResult.ignored;
@@ -518,6 +537,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final firstUnread = _firstUnread(msgs, myId);
 
     return Focus(
+      focusNode: _keyFocus,
       autofocus: true,
       onKeyEvent: _onKey,
       child: Scaffold(

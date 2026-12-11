@@ -231,8 +231,103 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                     ],
                   ),
                 ),
+                const SectionLabel('Безопасность'),
+                Panel(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: ListTile(
+                    leading: const Icon(Icons.password_rounded),
+                    title: const Text('Сменить пароль'),
+                    subtitle: const Text('Остальные устройства выйдут из аккаунта'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => showDialog<void>(context: context, builder: (_) => const ChangePasswordDialog()),
+                  ),
+                ),
               ],
             ),
+    );
+  }
+}
+
+/// Смена своего пароля: старый, новый, повтор.
+class ChangePasswordDialog extends ConsumerStatefulWidget {
+  const ChangePasswordDialog({super.key});
+
+  @override
+  ConsumerState<ChangePasswordDialog> createState() => _ChangePasswordDialogState();
+}
+
+class _ChangePasswordDialogState extends ConsumerState<ChangePasswordDialog> {
+  final _old = TextEditingController();
+  final _new = TextEditingController();
+  final _repeat = TextEditingController();
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    for (final c in [_old, _new, _repeat]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_new.text.length < 8) return setState(() => _error = 'Новый пароль — не короче 8 символов');
+    if (_new.text != _repeat.text) return setState(() => _error = 'Пароли не совпадают');
+    final api = ref.read(apiProvider);
+    if (api == null) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await api.changePassword(_old.text, _new.text);
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
+      Navigator.pop(context);
+      messenger.showSnackBar(const SnackBar(content: Text('Пароль изменён. Другие устройства вышли из аккаунта.')));
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Сменить пароль'),
+      content: SizedBox(
+        width: 360,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _old,
+              obscureText: true,
+              autofocus: true,
+              decoration: const InputDecoration(labelText: 'Текущий пароль'),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _new,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'Новый пароль', helperText: 'Не короче 8 символов'),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _repeat,
+              obscureText: true,
+              decoration: InputDecoration(labelText: 'Ещё раз', errorText: _error, errorMaxLines: 3),
+              onSubmitted: (_) => _busy ? null : _save(),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Отмена')),
+        FilledButton(onPressed: _busy ? null : _save, child: const Text('Сменить')),
+      ],
     );
   }
 }

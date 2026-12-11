@@ -90,7 +90,7 @@ class UserScreen extends ConsumerWidget {
                 ),
               ),
               const SizedBox(height: 20),
-              if (!me)
+              if (!me && !u.deleted)
                 Row(
                   children: [
                     Expanded(

@@ -39,6 +39,7 @@ class User {
     this.online = false,
     this.hidesLastSeen = false,
     this.privacy,
+    this.deleted = false,
   });
 
   factory User.fromJson(Map<String, dynamic> j) => User(
@@ -54,6 +55,7 @@ class User {
     online: j['online'] as bool? ?? false,
     hidesLastSeen: j['hides_last_seen'] as bool? ?? false,
     privacy: j['privacy'] is Map<String, dynamic> ? Privacy.fromJson(j['privacy'] as Map<String, dynamic>) : null,
+    deleted: j['deleted'] as bool? ?? false,
   );
 
   final String id;
@@ -75,7 +77,53 @@ class User {
   /// Только в своём профиле.
   final Privacy? privacy;
 
-  String get title => displayName.isNotEmpty ? displayName : username;
+  /// Аккаунт удалён администратором: писать ему нельзя, вместо имени — «Удалённый аккаунт».
+  final bool deleted;
+
+  String get title => deleted ? 'Удалённый аккаунт' : (displayName.isNotEmpty ? displayName : username);
+}
+
+/// Человек на сервере глазами администратора.
+class Account {
+  Account({
+    required this.user,
+    this.isAdmin = false,
+    this.blocked = false,
+    this.blockedAt,
+    this.sessions = 0,
+    this.seenAt = 0,
+  });
+
+  factory Account.fromJson(Map<String, dynamic> j) => Account(
+    user: User.fromJson(j),
+    isAdmin: j['is_admin'] as bool? ?? false,
+    blocked: j['blocked'] as bool? ?? false,
+    blockedAt: (j['blocked_at'] as num?)?.toInt(),
+    sessions: (j['sessions'] as num?)?.toInt() ?? 0,
+    seenAt: (j['seen_at'] as num?)?.toInt() ?? 0,
+  );
+
+  final User user;
+  final bool isAdmin;
+  final bool blocked;
+  final int? blockedAt;
+
+  /// Сколько устройств сейчас вошло в аккаунт.
+  final int sessions;
+
+  /// Последний визит (мс); администратору виден, даже если скрыт от остальных.
+  final int seenAt;
+}
+
+/// Одноразовый код сброса пароля.
+class ResetCode {
+  ResetCode(this.code, this.expiresAt);
+
+  factory ResetCode.fromJson(Map<String, dynamic> j) =>
+      ResetCode(j['code'] as String, (j['expires_at'] as num?)?.toInt() ?? 0);
+
+  final String code;
+  final int expiresAt;
 }
 
 class Privacy {

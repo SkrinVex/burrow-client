@@ -201,6 +201,34 @@ flutter test test/live_server_test.dart
 
 Установщики собираются скриптами `packaging/linux/build-deb.sh` и `packaging/windows/burrow.iss`.
 
+### Ссылки burrow://
+
+Ссылки `burrow://{домен}/u/{имя}`, `/c/{имя}` и `/join/{код}` (кнопка «Открыть в Burrow» на страницах
+сервера) открывают приложение. Android принимает их сам; установщик Windows и пакет `.deb` регистрируют
+схему `burrow`. Приложение работает в одном экземпляре: повторный запуск со ссылкой отдаёт её уже
+открытому окну. Ссылки `https://{домен}/u|c|join/…` из сообщений открываются в приложении, если
+на этом сервере есть аккаунт.
+
+Linux из `tar.gz` — зарегистрировать схему вручную (путь к распакованному `burrow` поправьте на свой):
+
+```bash
+mkdir -p ~/.local/share/applications
+cat > ~/.local/share/applications/com.skrinvex.burrow.desktop <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Burrow
+Exec=/home/me/burrow/burrow %u
+Icon=/home/me/burrow/data/flutter_assets/assets/brand/icon-256.png
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+StartupWMClass=com.skrinvex.burrow
+MimeType=x-scheme-handler/burrow;
+DESKTOP
+update-desktop-database ~/.local/share/applications
+xdg-mime default com.skrinvex.burrow.desktop x-scheme-handler/burrow
+xdg-open burrow://example.com/u/alice   # проверка
+```
+
 Секреты репозитория (**Settings → Secrets and variables → Actions → New repository secret**):
 
 | Секрет | Что это |

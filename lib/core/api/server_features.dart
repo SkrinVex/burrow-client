@@ -1,0 +1,126 @@
+/// Возможности сервера: список `features` из `GET /.well-known/burrow`.
+///
+/// Сервер строго отвергает незнакомые поля JSON (`400 bad_json`), поэтому новое поле
+/// клиент шлёт и новый раздел показывает, только если сервер назвал возможность.
+/// Не узнали (нет сети, старый сервер) — возможностей нет; неудача не запоминается,
+/// следующий вызов спросит сервер снова.
+library;
+
+import 'dart:convert' show jsonDecode;
+
+import 'package:dio/dio.dart';
+
+class ServerFeatures {
+  const ServerFeatures([this.names = const {}]);
+
+  /// Ответ `/.well-known/burrow` (JSON-объект или его текст). Чужое — пустой список.
+  factory ServerFeatures.fromWellKnown(Object? json) {
+    var j = json;
+    if (j is String) {
+      try {
+        j = jsonDecode(j);
+      } on FormatException {
+        return none;
+      }
+    }
+    final list = j is Map ? j['features'] : null;
+    return ServerFeatures({if (list is List) ...list.whereType<String>()});
+  }
+
+  /// Поле `content.preview` у сообщений.
+  static const linkPreview = 'link_preview';
+
+  /// Публичные имена групп и каналов, пригласительные ссылки, заявки.
+  static const chatLinks = 'chat_links';
+
+  /// Двухфакторная защита и вход в два шага.
+  static const twoFactor = 'two_factor';
+
+  /// Поле `links` (соцсети) в профиле.
+  static const profileLinks = 'profile_links';
+
+  /// Соединение «в фоне» (`away`).
+  static const presenceAway = 'presence_away';
+
+  /// Ничего нового сервер не умеет (или мы этого пока не знаем).
+  static const none = ServerFeatures();
+
+  final Set<String> names;
+
+  bool has(String feature) => names.contains(feature);
+
+  @override
+  String toString() => 'ServerFeatures($names)';
+
+  // ───────────── кеш по серверу ─────────────
+
+  /// Сколько верим узнанному списку: он меняется только с обновлением сервера.
+  static const ttl = Duration(minutes: 30);
+
+  static final _cache = <String, ({DateTime at, Future<ServerFeatures> value})>{};
+  static final _known = <String, ServerFeatures>{};
+
+  static String _key(String origin) => origin.trim().toLowerCase().replaceFirst(RegExp(r'/+$'), '');
+
+  /// Возможности сервера с сайтом [origin] (`https://example.com`, `http://127.0.0.1:8080`).
+  /// Один запрос на сервер за [ttl]; одновременные вызовы ждут один запрос. Никогда не бросает:
+  /// не узнали — [none]. [dio] — клиент аккаунта (таймауты, прокси, подмена в тестах).
+  static Future<ServerFeatures> of(String origin, {Dio? dio}) {
+    final key = _key(origin);
+    final hit = _cache[key];
+    if (hit != null && DateTime.now().difference(hit.at) < ttl) return hit.value;
+    late final Future<ServerFeatures> f;
+    f = _fetch(key, dio)
+        .then((v) {
+          _known[key] = v;
+          return v;
+        })
+        .catchError((Object _) {
+          if (identical(_cache[key]?.value, f)) _cache.remove(key);
+          return _known[key] ?? none; // прежний список лучше, чем ничего
+        });
+    _cache[key] = (at: DateTime.now(), value: f);
+    return f;
+  }
+
+  /// Уже узнанный список без запроса; null — ещё не спрашивали или не получилось.
+  static ServerFeatures? known(String origin) => _known[_key(origin)];
+
+  /// Забыть список сервера (или всех): следующий [of] спросит заново.
+  static void forget([String? origin]) {
+    if (origin == null) {
+      _cache.clear();
+      _known.clear();
+    } else {
+      _cache.remove(_key(origin));
+      _known.remove(_key(origin));
+    }
+  }
+
+  /// Подставить список для тестов; null — убрать.
+  static void debugSet(String origin, ServerFeatures? features) {
+    final key = _key(origin);
+    if (features == null) {
+      forget(key);
+    } else {
+      _known[key] = features;
+      _cache[key] = (at: DateTime.now(), value: Future.value(features));
+    }
+  }
+
+  static Future<ServerFeatures> _fetch(String origin, Dio? dio) async {
+    final d =
+        dio ??
+        Dio(
+          BaseOptions(
+            connectTimeout: const Duration(seconds: 10),
+            receiveTimeout: const Duration(seconds: 15),
+            followRedirects: false,
+          ),
+        );
+    final r = await d.getUri<Object?>(Uri.parse('$origin/.well-known/burrow'));
+    final data = r.data;
+    if (data is! Map && data is! String) throw const FormatException('not burrow');
+    return ServerFeatures.fromWellKnown(data);
+  }
+}

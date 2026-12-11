@@ -2,12 +2,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../../app/server_features.dart';
 import '../../core/api/models.dart';
+import '../../core/api/server_features.dart';
 import '../../widgets/avatar.dart';
 import '../../widgets/panel.dart';
 import '../../widgets/password_field.dart';
 import '../../widgets/pill_switch.dart';
+import '../links/share_links.dart';
 import 'avatar_picker.dart';
+import 'social_links.dart';
 
 /// Мой профиль: аватарка, имя, «о себе» и приватность.
 class EditProfileScreen extends ConsumerStatefulWidget {
@@ -24,6 +28,7 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
   bool _busy = false;
   bool _avatarBusy = false;
   String? _error;
+  final _links = GlobalKey<SocialLinksEditorState>();
 
   @override
   void dispose() {
@@ -42,11 +47,21 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
       _error = null;
     });
     try {
+      // Соцсети: ошибки ввода подсвечены в своих строках, сохранять рано.
+      final editor = _links.currentState;
+      final links = editor != null && editor.changed ? editor.collect() : null;
+      if (editor != null && editor.changed && links == null) return;
+      // Сначала соцсети: их сервер проверяет строже, и при отказе остальное не сохранится наполовину.
+      if (links != null) await api.setProfileLinks(links);
       await api.updateMe(displayName: _name.text.trim(), bio: _bio.text.trim());
       ref.invalidate(meProvider);
       if (mounted) Navigator.of(context).pop();
     } on ApiException catch (e) {
-      setState(() => _error = e.message);
+      if (e.code == 'invalid_links' || e.code == 'unsupported') {
+        _links.currentState?.setError(e.message.isNotEmpty ? e.message : 'Сервер не принял ссылки');
+      } else {
+        setState(() => _error = e.message);
+      }
     } catch (_) {
       setState(() => _error = 'Нет связи с сервером');
     } finally {
@@ -127,6 +142,12 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
       appBar: AppBar(
         title: const Text('Профиль'),
         actions: [
+          if (me != null && session != null)
+            IconButton(
+              tooltip: 'Поделиться профилем',
+              onPressed: () => shareProfile(context, me, session),
+              icon: const Icon(Icons.share_outlined),
+            ),
           if (me != null) TextButton(onPressed: _busy ? null : () => _save(me), child: const Text('Сохранить')),
           const SizedBox(width: 8),
         ],
@@ -194,6 +215,12 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                     ],
                   ),
                 ),
+                if (ref.watch(activeSupportsProvider(ServerFeatures.profileLinks))) ...[
+                  const SectionLabel('Соцсети и сайт'),
+                  Panel(
+                    child: SocialLinksEditor(key: _links, initial: me.links),
+                  ),
+                ],
                 const SectionLabel('Кто видит, когда я был в сети'),
                 Panel(
                   child: Column(

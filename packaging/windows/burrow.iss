@@ -57,5 +57,12 @@ Name: "{group}\Burrow"; Filename: "{app}\burrow.exe"
 Name: "{group}\{cm:UninstallProgram,Burrow}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\Burrow"; Filename: "{app}\burrow.exe"; Tasks: desktopicon
 
+[Registry]
+; Ссылки burrow://{домен}/u|c|join/… открывают Burrow (HKA: HKCU без прав администратора, HKLM с ними).
+Root: HKA; Subkey: "Software\Classes\burrow"; ValueType: string; ValueName: ""; ValueData: "URL:Burrow"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\burrow"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\burrow\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\burrow.exe"",0"
+Root: HKA; Subkey: "Software\Classes\burrow\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\burrow.exe"" ""%1"""
+
 [Run]
 Filename: "{app}\burrow.exe"; Description: "{cm:LaunchProgram,Burrow}"; Flags: nowait postinstall skipifsilent

@@ -17,6 +17,7 @@ import '../../core/db/shared_media.dart';
 import '../../core/links/link_previewer.dart';
 import '../../core/sync/sync_engine.dart' show AccountInfo, ConnState, SyncEngine;
 import '../../core/text/last_seen.dart';
+import '../../core/text/links.dart' show containsWholeLink;
 import '../../core/text/mentions.dart';
 import '../../widgets/avatar.dart';
 import '../chats/chats_screen.dart';
@@ -918,7 +919,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                       if (engine != null) {
                         // Превью остаётся, только если его ссылку не стёрли из текста.
                         final old = Content.fromJson(jsonDecode(editing.content) as Map<String, dynamic>).preview;
-                        final keep = old != null && text.contains(old.url) ? old : null;
+                        final keep = old != null && containsWholeLink(text, old.url) ? old : null;
                         _run(
                           () => engine.edit(editing.id!, text, preview: keep),
                           onError: () {

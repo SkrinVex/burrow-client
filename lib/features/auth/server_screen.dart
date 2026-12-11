@@ -49,6 +49,19 @@ class _ServerScreenState extends State<ServerScreen> {
   /// Добавляем ещё один аккаунт (открыто из настроек).
   bool get _adding => GoRouterState.of(context).uri.queryParameters['add'] == '1';
 
+  /// Адрес из ссылки, который уже подставили (ссылку могут открыть и когда этот экран уже на виду).
+  String? _prefilled;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Открыли ссылку на сервер без аккаунта — его адрес уже известен.
+    final domain = GoRouterState.of(context).uri.queryParameters['domain'];
+    if (domain == null || domain.isEmpty || domain == _prefilled) return;
+    _prefilled = domain;
+    _domain.text = domain;
+  }
+
   @override
   void dispose() {
     _domain.dispose();

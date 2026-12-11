@@ -7,11 +7,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
 import '../../core/api/models.dart';
+import '../../core/links/social_links.dart' show isShownSocial;
 import '../../core/text/last_seen.dart';
 import '../../core/text/mentions.dart';
 import '../../widgets/avatar.dart';
 import '../../widgets/panel.dart';
+import '../links/share_links.dart';
 import '../media/shared_media_screen.dart';
+import 'social_links.dart';
 
 /// Профиль пользователя: как в Telegram — аватарка, имя, «был в сети», адрес, о себе.
 /// Сначала сохранённый профиль (открывается без сети), затем свежий с сервера.
@@ -104,24 +107,36 @@ class UserScreen extends ConsumerWidget {
                   color: (live?.online ?? u.online) && !me ? t.colorScheme.primary : t.colorScheme.onSurfaceVariant,
                 ),
               ),
+              if (!u.deleted && u.links.any(isShownSocial)) ...[
+                const SizedBox(height: 16),
+                SocialLinksRow(links: u.links),
+              ],
               const SizedBox(height: 20),
-              if (!me && !u.deleted)
+              if (!u.deleted)
                 Row(
                   children: [
                     Expanded(
-                      child: FilledButton.icon(
-                        onPressed: () => _write(context, ref, u),
-                        icon: const Icon(Icons.chat_bubble_outline_rounded),
-                        label: const Text('Написать'),
-                      ),
+                      child: me
+                          ? FilledButton.tonalIcon(
+                              onPressed: () => context.push('/profile'),
+                              icon: const Icon(Icons.edit_outlined),
+                              label: const Text('Изменить профиль'),
+                            )
+                          : FilledButton.icon(
+                              onPressed: () => _write(context, ref, u),
+                              icon: const Icon(Icons.chat_bubble_outline_rounded),
+                              label: const Text('Написать'),
+                            ),
                     ),
+                    if (session != null) ...[
+                      const SizedBox(width: 8),
+                      IconButton.filledTonal(
+                        tooltip: 'Поделиться',
+                        onPressed: () => shareProfile(context, u, session),
+                        icon: const Icon(Icons.share_outlined),
+                      ),
+                    ],
                   ],
-                ),
-              if (me)
-                FilledButton.tonalIcon(
-                  onPressed: () => context.push('/profile'),
-                  icon: const Icon(Icons.edit_outlined),
-                  label: const Text('Изменить профиль'),
                 ),
               const SizedBox(height: 12),
               Panel(

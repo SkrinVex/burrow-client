@@ -42,6 +42,7 @@ class User {
     this.hidesLastSeen = false,
     this.privacy,
     this.deleted = false,
+    this.links = const [],
   });
 
   factory User.fromJson(Map<String, dynamic> j) => User(
@@ -58,6 +59,7 @@ class User {
     hidesLastSeen: j['hides_last_seen'] as bool? ?? false,
     privacy: j['privacy'] is Map<String, dynamic> ? Privacy.fromJson(j['privacy'] as Map<String, dynamic>) : null,
     deleted: j['deleted'] as bool? ?? false,
+    links: ProfileLink.listFromJson(j['links']),
   );
 
   final String id;
@@ -92,10 +94,14 @@ class User {
     'hides_last_seen': hidesLastSeen,
     if (privacy != null) 'privacy': privacy!.toJson(),
     if (deleted) 'deleted': true,
+    if (links.isNotEmpty) 'links': [for (final l in links) l.toJson()],
   };
 
   /// Аккаунт удалён администратором: писать ему нельзя, вместо имени — «Удалённый аккаунт».
   final bool deleted;
+
+  /// Соцсети и сайт из профиля (сервер с возможностью profile_links).
+  final List<ProfileLink> links;
 
   String get title => deleted ? 'Удалённый аккаунт' : (displayName.isNotEmpty ? displayName : username);
 }
@@ -695,4 +701,116 @@ String formatDuration(int ms) {
   final h = t ~/ 3600, m = (t % 3600) ~/ 60, sec = t % 60;
   String two(int v) => v.toString().padLeft(2, '0');
   return h > 0 ? '$h:${two(m)}:${two(sec)}' : '$m:${two(sec)}';
+}
+
+// ───────────────────────── ссылки на профили и чаты ─────────────────────────
+
+/// Соцсеть или сайт в профиле: kind — telegram, discord, …, site; value — имя или https-ссылка.
+class ProfileLink {
+  const ProfileLink(this.kind, this.value);
+
+  factory ProfileLink.fromJson(Map<String, dynamic> j) => ProfileLink(j['kind'] as String, j['value'] as String);
+
+  static List<ProfileLink> listFromJson(Object? j) => [
+    if (j is List)
+      for (final l in j)
+        if (l is Map<String, dynamic> && l['kind'] is String && l['value'] is String) ProfileLink.fromJson(l),
+  ];
+
+  final String kind;
+  final String value;
+
+  Map<String, dynamic> toJson() => {'kind': kind, 'value': value};
+
+  @override
+  bool operator ==(Object other) => other is ProfileLink && other.kind == kind && other.value == value;
+
+  @override
+  int get hashCode => Object.hash(kind, value);
+}
+
+/// Чат, в который ведёт ссылка /c/{имя} или /join/{код}: то, что видно до вступления.
+class LinkChatPreview {
+  LinkChatPreview({
+    required this.id,
+    required this.type,
+    required this.title,
+    this.about = '',
+    this.avatarMedia,
+    this.membersCount = 0,
+    this.joinMode,
+    this.publicName,
+    this.approval = false,
+    this.isMember = false,
+    this.requestPending = false,
+  });
+
+  /// Ответ GET /public/chats/{name} или GET /links/{code}.
+  factory LinkChatPreview.fromJson(Map<String, dynamic> j) {
+    final c = j['chat'] as Map<String, dynamic>;
+    return LinkChatPreview(
+      id: c['id'] as String,
+      type: c['type'] as String? ?? 'group',
+      title: cleanName(c['title'] as String? ?? ''),
+      about: cleanName(c['about'] as String? ?? '', multiline: true),
+      avatarMedia: c['avatar_media'] as String?,
+      membersCount: (c['members_count'] as num?)?.toInt() ?? 0,
+      joinMode: c['join_mode'] as String?,
+      publicName: c['public_name'] as String?,
+      approval: j['approval'] as bool? ?? false,
+      isMember: j['is_member'] as bool? ?? false,
+      requestPending: j['request_pending'] as bool? ?? false,
+    );
+  }
+
+  final String id;
+  final String type; // group | channel
+  final String title;
+  final String about;
+  final String? avatarMedia;
+  final int membersCount;
+
+  /// invite | open | request — только у публичного чата (/c/…).
+  final String? joinMode;
+  final String? publicName;
+
+  /// Приглашение с одобрением админа (/join/…).
+  final bool approval;
+  final bool isMember;
+  final bool requestPending;
+
+  bool get isChannel => type == 'channel';
+
+  /// Вступить сразу нельзя — только подать заявку.
+  bool get byRequest => approval || joinMode == 'request';
+
+  /// Публичный чат только по приглашениям: вступить по имени нельзя.
+  bool get closed => joinMode == 'invite';
+
+  LinkChatPreview copyWith({bool? requestPending}) => LinkChatPreview(
+    id: id,
+    type: type,
+    title: title,
+    about: about,
+    avatarMedia: avatarMedia,
+    membersCount: membersCount,
+    joinMode: joinMode,
+    publicName: publicName,
+    approval: approval,
+    isMember: isMember,
+    requestPending: requestPending ?? this.requestPending,
+  );
+}
+
+/// Ответ на вступление по ссылке: joined — уже участник, requested — заявка ждёт админа.
+class JoinOutcome {
+  const JoinOutcome(this.status, this.chatId);
+
+  factory JoinOutcome.fromJson(Map<String, dynamic> j) =>
+      JoinOutcome(j['status'] as String? ?? 'joined', j['chat_id'] as String? ?? '');
+
+  final String status;
+  final String chatId;
+
+  bool get joined => status == 'joined';
 }

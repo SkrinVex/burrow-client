@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:app_links/app_links.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
@@ -10,6 +11,8 @@ import 'package:material_ui/material_ui.dart';
 import 'app/providers.dart';
 import 'core/api/models.dart';
 import 'core/db/database.dart' show MessageRow;
+import 'core/links/burrow_links.dart';
+import 'features/links/link_opener.dart';
 import 'app/router.dart';
 import 'app/theme.dart';
 import 'core/push/fcm.dart';
@@ -47,6 +50,8 @@ class BurrowApp extends ConsumerStatefulWidget {
 class _BurrowAppState extends ConsumerState<BurrowApp> {
   late final AppLifecycleListener _lifecycle;
   Timer? _background;
+  late final LinkOpener _links = LinkOpener(ref);
+  StreamSubscription<Uri>? _linkSub;
 
   @override
   void initState() {
@@ -64,6 +69,7 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
         if (t != null && mounted) _openPush(t);
       });
     }
+    _wireLinks();
     // Android: в фоне дольше 30 секунд — закрываем сокет, дальше работают пуши.
     _lifecycle = AppLifecycleListener(
       onHide: () {
@@ -83,6 +89,26 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
         }
       },
     );
+  }
+
+  /// Ссылки burrow://… от системы (запуск по ссылке и пока приложение открыто)
+  /// и ссылки на свои серверы из сообщений открываются в приложении.
+  void _wireLinks() {
+    burrowLinkHandler = _links.open;
+    ref.listenManual(sessionsProvider, (_, next) {
+      final s = next.value;
+      if (s != null) _links.onSessions(s);
+    });
+    try {
+      _linkSub = AppLinks().uriLinkStream.listen(
+        (uri) => WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) unawaited(_links.open(uri));
+        }),
+        onError: (Object e) => debugPrint('links: $e'),
+      );
+    } catch (e) {
+      debugPrint('links: $e'); // платформа без app_links
+    }
   }
 
   /// Плеер голосовых: файл — из кеша аккаунта, следующее — из базы.
@@ -149,6 +175,8 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
   @override
   void dispose() {
     _background?.cancel();
+    unawaited(_linkSub?.cancel());
+    if (burrowLinkHandler == _links.open) burrowLinkHandler = null;
     _lifecycle.dispose();
     super.dispose();
   }

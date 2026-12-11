@@ -200,9 +200,9 @@ void main() {
     test('ссылки на свои серверы Burrow', () {
       final mine = ['burrow.example.org', '127.0.0.1:8080'];
       expect(isBurrowLink(Uri.parse('https://burrow.example.org/u/alice'), mine), isTrue);
-      expect(isBurrowLink(Uri.parse('https://burrow.example.org/join/AbC123'), mine), isTrue);
-      expect(isBurrowLink(Uri.parse('http://127.0.0.1:8080/c/news'), mine), isTrue);
-      expect(isBurrowLink(Uri.parse('burrow://burrow.example.org/c/news'), mine), isTrue);
+      expect(isBurrowLink(Uri.parse('https://burrow.example.org/join/AbC123dEf456gHi789jK0_'), mine), isTrue);
+      expect(isBurrowLink(Uri.parse('http://127.0.0.1:8080/c/news_ru'), mine), isTrue);
+      expect(isBurrowLink(Uri.parse('burrow://burrow.example.org/c/news_ru'), mine), isTrue);
       expect(isBurrowLink(Uri.parse('https://burrow.example.org/privacy'), mine), isFalse);
       expect(isBurrowLink(Uri.parse('https://other.org/u/alice'), mine), isFalse);
     });

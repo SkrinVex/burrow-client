@@ -1,0 +1,155 @@
+# Сборка клиента на своём Forgejo (воркер Linux в Docker): проверки, Android и Linux.
+# Windows собирается только на Windows — здесь её нет.
+#
+# Секреты репозитория (Настройки → Actions → Секреты):
+#   RELEASE_TOKEN              — токен Forgejo с правами write:package и write:repository
+#   ANDROID_KEYSTORE_BASE64    — ключ подписи (base64 от .jks), ANDROID_KEYSTORE_PASSWORD,
+#   ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+#   GOOGLE_SERVICES_JSON       — содержимое google-services.json (без него — без пушей Google)
+#
+# Файлы попадают в пакеты Forgejo (generic/burrow/ВЕРСИЯ) и, если получится, в релиз vВЕРСИЯ.
+name: client
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  FLUTTER_VERSION: 3.50.2
+
+jobs:
+  check:
+    runs-on: docker
+    container:
+      image: ghcr.io/catthehacker/ubuntu:act-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: https://data.forgejo.org/actions/checkout@v4
+      - uses: https://data.forgejo.org/actions/cache@v4
+        with:
+          path: ~/flutter-sdk
+          key: flutter-${{ env.FLUTTER_VERSION }}
+      - name: Flutter
+        run: bash .forgejo/flutter.sh
+      - run: flutter pub get
+      - name: сгенерированный код совпадает с генератором
+        run: |
+          dart run build_runner build --delete-conflicting-outputs
+          git diff --exit-code lib/
+      - run: flutter analyze
+      - run: flutter test
+
+  android:
+    needs: check
+    if: github.event_name != 'pull_request'
+    runs-on: docker
+    container:
+      image: ghcr.io/catthehacker/ubuntu:act-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: https://data.forgejo.org/actions/checkout@v4
+      - uses: https://data.forgejo.org/actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: https://data.forgejo.org/actions/cache@v4
+        with:
+          path: |
+            ~/flutter-sdk
+            ~/android-sdk
+            ~/.gradle/caches
+          key: android-${{ env.FLUTTER_VERSION }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/*') }}
+          restore-keys: android-${{ env.FLUTTER_VERSION }}-
+      - name: Flutter и Android SDK
+        run: |
+          bash .forgejo/flutter.sh
+          bash .forgejo/android-sdk.sh
+      - name: версия
+        run: bash .forgejo/version.sh
+      - name: ключи
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+            echo "FCM включён"
+          else
+            echo "Нет секрета GOOGLE_SERVICES_JSON — сборка без пушей через Google"
+          fi
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d ' \r\n' | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "BURROW_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          else
+            echo "Нет секрета ANDROID_KEYSTORE_BASE64 — APK подписан отладочным ключом, в релиз не пойдёт"
+          fi
+      - name: сборка APK
+        env:
+          BURROW_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          BURROW_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          BURROW_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          flutter pub get
+          flutter build apk --release --split-per-abi \
+            --target-platform android-arm64,android-arm \
+            --build-name="$VERSION" --build-number="$BUILD_NUMBER" \
+            --dart-define=BURROW_VERSION="$VERSION"
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist/Burrow-$VERSION.apk"
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "dist/Burrow-$VERSION-armv7.apk"
+          rm -f "$RUNNER_TEMP/release.jks" android/app/google-services.json
+          ls "$ANDROID_HOME"/build-tools/*/apksigner | tail -1 | xargs -I{} {} verify --print-certs "dist/Burrow-$VERSION.apk" | grep -i "SHA-256" | head -1 || true
+      - name: выложить
+        if: github.ref == 'refs/heads/main'
+        env:
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          SIGNED: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        run: |
+          if [ "$SIGNED" != "true" ]; then echo "APK без ключа подписи — не выкладываю"; exit 0; fi
+          bash .forgejo/publish.sh dist/*
+
+  linux:
+    needs: check
+    if: github.event_name != 'pull_request'
+    runs-on: docker
+    container:
+      image: ghcr.io/catthehacker/ubuntu:act-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: https://data.forgejo.org/actions/checkout@v4
+      - uses: https://data.forgejo.org/actions/cache@v4
+        with:
+          path: ~/flutter-sdk
+          key: flutter-${{ env.FLUTTER_VERSION }}
+      - name: зависимости сборки
+        run: |
+          SUDO=$(command -v sudo || true)
+          $SUDO apt-get update
+          $SUDO apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev \
+            libjsoncpp-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev xz-utils
+      - name: Flutter
+        run: bash .forgejo/flutter.sh
+      - name: версия
+        run: bash .forgejo/version.sh
+      - name: сборка
+        run: |
+          flutter pub get
+          flutter build linux --release \
+            --build-name="$VERSION" --build-number="$BUILD_NUMBER" \
+            --dart-define=BURROW_VERSION="$VERSION"
+          mkdir -p dist
+          tar -C build/linux/x64/release -czf "dist/Burrow-$VERSION-linux-x64.tar.gz" bundle
+      - name: пакет .deb
+        run: |
+          bash packaging/linux/build-deb.sh "$VERSION" build/linux/x64/release/bundle dist
+          dpkg-deb -I "dist/Burrow-$VERSION-linux-amd64.deb"
+          SUDO=$(command -v sudo || true)
+          $SUDO apt-get install -y "./dist/Burrow-$VERSION-linux-amd64.deb"
+          test -x /usr/bin/burrow && command -v ffmpeg && command -v parecord
+      - name: выложить
+        if: github.ref == 'refs/heads/main'
+        env:
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: bash .forgejo/publish.sh dist/*

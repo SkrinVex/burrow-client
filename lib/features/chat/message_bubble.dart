@@ -12,6 +12,7 @@ import '../../widgets/avatar.dart';
 import '../voice/player.dart' show VoiceTrack;
 import '../voice/voice_widgets.dart' show VoiceMessageView;
 import 'attachments.dart';
+import 'link_preview_card.dart';
 import 'message_text.dart';
 
 /// Что показать в цитате над ответом.
@@ -162,6 +163,7 @@ class MessageBubble extends StatelessWidget {
       style: TextStyle(color: fg, fontSize: 15, height: 1.35),
       linkColor: link,
       onMention: onMention,
+      mine: mine,
     );
     final atts = Attachment.listFromJson(jsonDecode(message.attachments));
     if (content.type == 'voice' && atts.isNotEmpty && voiceAccount != null) {
@@ -182,8 +184,19 @@ class MessageBubble extends StatelessWidget {
         mine: mine,
       );
     }
-    if (atts.isEmpty) return text;
     final width = ((MediaQuery.sizeOf(context).width * 0.78).clamp(0.0, 560.0) - 28).clamp(160.0, 320.0);
+    if (atts.isEmpty) {
+      final preview = content.type == 'text' ? content.shownPreview : null;
+      if (preview == null || preview.isEmpty) return text;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          text,
+          LinkPreviewCard(preview: preview, accent: link, fg: fg, maxWidth: width, cache: cache, mine: mine),
+        ],
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,

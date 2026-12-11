@@ -13,7 +13,8 @@ import '../../app/theme.dart';
 import '../../core/push/notifications.dart';
 import '../../core/api/models.dart';
 import '../../core/db/database.dart';
-import '../../core/sync/sync_engine.dart' show AccountInfo;
+import '../../core/links/link_previewer.dart';
+import '../../core/sync/sync_engine.dart' show AccountInfo, ConnState, SyncEngine;
 import '../../core/text/last_seen.dart';
 import '../../core/text/mentions.dart';
 import '../../widgets/avatar.dart';
@@ -316,6 +317,26 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   }
 
   static const quickReactions = ['👍', '❤️', '😂', '🔥', '😮', '😢'];
+
+  /// Тексты уходят строго по очереди: пока грузится картинка превью одного сообщения,
+  /// следующее его не обгонит.
+  Future<void> _sendQueue = Future.value();
+
+  void _sendText(SyncEngine? engine, String text, LinkPreviewDraft? draft, String? replyTo) {
+    if (engine == null) return;
+    // Без связи картинку не грузим: превью уйдёт без неё через очередь отправки.
+    final st = ref.read(connStateProvider).value;
+    final online = st == null || st == ConnState.live || st == ConnState.syncing;
+    final api = online ? ref.read(apiProvider) : null;
+    _sendQueue = _sendQueue.then((_) async {
+      try {
+        final preview = draft == null ? null : await uploadPreview(draft, api);
+        await engine.sendText(widget.chatId, text, replyTo: replyTo, preview: preview);
+      } catch (e) {
+        debugPrint('send: $e');
+      }
+    });
+  }
 
   /// Действие с сообщением на сервере; ошибку показываем внизу.
   Future<void> _run(Future<void> Function() f, {VoidCallback? onError}) async {
@@ -835,12 +856,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                     _replyTo = null;
                     _editing = null;
                   }),
-                  onSend: (text) {
+                  onSend: (text, preview) {
                     final editing = _editing;
                     if (editing != null) {
                       if (engine != null) {
+                        // Превью остаётся, только если его ссылку не стёрли из текста.
+                        final old = Content.fromJson(jsonDecode(editing.content) as Map<String, dynamic>).preview;
+                        final keep = old != null && text.contains(old.url) ? old : null;
                         _run(
-                          () => engine.edit(editing.id!, text),
+                          () => engine.edit(editing.id!, text, preview: keep),
                           onError: () {
                             // Правка не ушла — возвращаем её в поле, текст не теряется.
                             if (mounted && _editing == null) {
@@ -853,7 +877,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                         );
                       }
                     } else {
-                      engine?.sendText(widget.chatId, text, replyTo: _replyTo?.id);
+                      _sendText(engine, text, preview, _replyTo?.id);
                       _toBottom();
                     }
                     setState(() {

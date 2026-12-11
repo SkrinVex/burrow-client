@@ -13,7 +13,7 @@ void main() {
               api: null,
               myUserId: 'me',
               myDomain: 'example.org',
-              onSend: (_) {},
+              onSend: (_, _) {},
               onTyping: () {},
               editing: editing,
               loadDraft: () async => draft,

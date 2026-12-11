@@ -102,7 +102,19 @@ class Outbox extends Table {
   Set<Column> get primaryKey => {accountId, clientMsgId};
 }
 
-@DriftDatabase(tables: [Accounts, Chats, Messages, Outbox])
+/// Черновик: недописанное сообщение в чате. Живёт только на этом устройстве
+/// и переживает перезапуск приложения.
+class Drafts extends Table {
+  TextColumn get accountId => text()();
+  TextColumn get chatId => text()();
+  TextColumn get body => text()();
+  IntColumn get updatedAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => {accountId, chatId};
+}
+
+@DriftDatabase(tables: [Accounts, Chats, Messages, Outbox, Drafts])
 class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor])
     : super(
@@ -116,7 +128,7 @@ class AppDatabase extends _$AppDatabase {
       );
 
   @override
-  int get schemaVersion => 5;
+  int get schemaVersion => 6;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -150,6 +162,7 @@ class AppDatabase extends _$AppDatabase {
         }
         await m.addColumn(messages, messages.error);
       }
+      if (from < 6) await m.createTable(drafts);
     },
   );
 
@@ -159,6 +172,7 @@ class AppDatabase extends _$AppDatabase {
     await (delete(messages)..where((m) => m.accountId.equals(accountId))).go();
     await (delete(outbox)..where((o) => o.accountId.equals(accountId))).go();
     await (delete(chats)..where((c) => c.accountId.equals(accountId))).go();
+    await (delete(drafts)..where((d) => d.accountId.equals(accountId))).go();
     await (delete(accounts)..where((a) => a.id.equals(accountId))).go();
   });
 
@@ -185,4 +199,28 @@ class AppDatabase extends _$AppDatabase {
             ..limit(limit))
           .watch()
           .map((l) => l.reversed.toList());
+
+  /// Черновики аккаунта: чат → текст (для списка чатов).
+  Stream<Map<String, String>> watchDrafts(String accountId) => (select(
+    drafts,
+  )..where((d) => d.accountId.equals(accountId))).watch().map((l) => {for (final d in l) d.chatId: d.body});
+
+  Future<Draft?> draft(String accountId, String chatId) =>
+      (select(drafts)..where((d) => d.accountId.equals(accountId) & d.chatId.equals(chatId))).getSingleOrNull();
+
+  /// Сохранить черновик; пустой — удалить.
+  Future<void> saveDraft(String accountId, String chatId, String body) async {
+    if (body.trim().isEmpty) {
+      await (delete(drafts)..where((d) => d.accountId.equals(accountId) & d.chatId.equals(chatId))).go();
+      return;
+    }
+    await into(drafts).insertOnConflictUpdate(
+      DraftsCompanion.insert(
+        accountId: accountId,
+        chatId: chatId,
+        body: body,
+        updatedAt: DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
+  }
 }

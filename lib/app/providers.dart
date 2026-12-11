@@ -218,6 +218,13 @@ final chatsProvider = StreamProvider<List<ChatRow>>((ref) {
   return ref.watch(databaseProvider).watchChats(s.id);
 });
 
+/// Черновики: чат → недописанный текст.
+final draftsProvider = StreamProvider<Map<String, String>>((ref) {
+  final s = ref.watch(sessionProvider).value;
+  if (s == null) return Stream.value(const {});
+  return ref.watch(databaseProvider).watchDrafts(s.id);
+});
+
 final chatProvider = StreamProvider.family<ChatRow?, String>((ref, chatId) {
   final s = ref.watch(sessionProvider).value;
   if (s == null) return Stream.value(null);

@@ -132,6 +132,7 @@ class _ChatTile extends ConsumerWidget {
     final time = chat.lastAt == 0 ? '' : _time(DateTime.fromMillisecondsSinceEpoch(chat.lastAt));
     final unread = chat.unread > 0;
     final muted = chat.mutedUntil > DateTime.now().millisecondsSinceEpoch;
+    final draft = ref.watch(draftsProvider.select((d) => d.value?[chat.id]))?.replaceAll('\n', ' ').trim();
     final mineLast = chat.lastSenderId != null && chat.lastSenderId == myId && chat.type != 'saved';
     final online = chat.type == 'direct' && chat.peerId != null
         ? ref.watch(presenceProvider(chat.peerId!)).value?.online ?? false
@@ -211,12 +212,20 @@ class _ChatTile extends ConsumerWidget {
                           child: Text.rich(
                             TextSpan(
                               children: [
-                                if (mineLast && chat.lastText.isNotEmpty)
+                                if (draft != null && draft.isNotEmpty) ...[
                                   TextSpan(
-                                    text: 'Вы: ',
-                                    style: TextStyle(color: t.colorScheme.onSurface),
+                                    text: 'Черновик: ',
+                                    style: TextStyle(color: t.colorScheme.error),
                                   ),
-                                TextSpan(text: chat.lastText),
+                                  TextSpan(text: draft),
+                                ] else ...[
+                                  if (mineLast && chat.lastText.isNotEmpty)
+                                    TextSpan(
+                                      text: 'Вы: ',
+                                      style: TextStyle(color: t.colorScheme.onSurface),
+                                    ),
+                                  TextSpan(text: chat.lastText),
+                                ],
                               ],
                             ),
                             maxLines: 1,

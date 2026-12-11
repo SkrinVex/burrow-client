@@ -46,9 +46,16 @@ class _ServerScreenState extends ConsumerState<ServerAdminScreen> {
         });
       }
     } on ApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (mounted) setState(() => _error = _explain(e));
     }
   }
+
+  static String _explain(ApiException e) => switch (e.code) {
+    'admin_network' =>
+      'Управление сервером открыто только из сетей, которые указал владелец сервера — например, через VPN.',
+    'forbidden' => 'Это может только администратор сервера.',
+    _ => e.message,
+  };
 
   Future<void> _apply(String key, Future<List<ServerSetting>> Function() run) async {
     setState(() => _saving.add(key));
@@ -56,7 +63,7 @@ class _ServerScreenState extends ConsumerState<ServerAdminScreen> {
       final items = await run();
       if (mounted) setState(() => _items = items);
     } on ApiException catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_explain(e))));
     } finally {
       if (mounted) setState(() => _saving.remove(key));
     }

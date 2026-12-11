@@ -479,6 +479,7 @@ class SyncEngine {
     await (db.delete(db.messages)..where((m) => m.accountId.equals(_acc) & m.chatId.equals(chatId))).go();
     await (db.delete(db.outbox)..where((o) => o.accountId.equals(_acc) & o.chatId.equals(chatId))).go();
     await (db.delete(db.chats)..where((c) => c.accountId.equals(_acc) & c.id.equals(chatId))).go();
+    await (db.delete(db.drafts)..where((d) => d.accountId.equals(_acc) & d.chatId.equals(chatId))).go();
   }
 
   // ───────────────────────── сообщения ─────────────────────────

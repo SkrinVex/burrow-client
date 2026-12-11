@@ -33,6 +33,8 @@ class Composer extends StatefulWidget {
     this.onCancelReply,
     this.editing,
     this.onSendMedia,
+    this.loadDraft,
+    this.saveDraft,
   });
 
   final String chatId;
@@ -51,6 +53,11 @@ class Composer extends StatefulWidget {
 
   /// Отправить загруженные файлы с подписью. null — прикреплять нельзя.
   final void Function(List<Attachment> files, String caption)? onSendMedia;
+
+  /// Черновик: недописанный текст восстанавливается при входе в чат
+  /// и сохраняется, пока печатаешь, и при выходе.
+  final Future<String?> Function()? loadDraft;
+  final void Function(String text)? saveDraft;
 
   @override
   State<Composer> createState() => _ComposerState();
@@ -89,6 +96,8 @@ class _ComposerState extends State<Composer> {
   void initState() {
     super.initState();
     _text.addListener(_onChanged);
+    _text.addListener(_draftChanged);
+    _restoreDraft();
     if (_desktop) {
       HardwareKeyboard.instance.addHandler(_typeAnywhere);
       // На ПК в открытом чате сразу можно печатать.
@@ -101,6 +110,10 @@ class _ComposerState extends State<Composer> {
   /// На ПК: Enter — отправить, Shift+Enter или Ctrl+Enter — новая строка.
   KeyEventResult _onKey(FocusNode _, KeyEvent e) {
     if (!_desktop || e is KeyUpEvent) return KeyEventResult.ignored;
+    if (e.logicalKey == LogicalKeyboardKey.escape && _suggestions.isNotEmpty) {
+      setState(() => _suggestions = const []); // Esc сначала закрывает подсказки, потом — чат
+      return KeyEventResult.handled;
+    }
     if (e.logicalKey != LogicalKeyboardKey.enter && e.logicalKey != LogicalKeyboardKey.numpadEnter) {
       return KeyEventResult.ignored;
     }
@@ -148,7 +161,13 @@ class _ComposerState extends State<Composer> {
     // Выбрали «Ответить» — сразу можно печатать.
     if (widget.reply != null && widget.reply != old.reply) _focus.requestFocus();
     if (widget.editing != old.editing) {
+      // Правка сообщения временно занимает поле: черновик сохраняем и потом возвращаем.
+      if (old.editing == null && _draftDirty) _flushDraft();
       final t = widget.editing ?? '';
+      if (widget.editing == null) {
+        _lastDraft = '';
+        _restoreDraft();
+      }
       _text.value = TextEditingValue(
         text: t,
         selection: TextSelection.collapsed(offset: t.length),
@@ -223,6 +242,34 @@ class _ComposerState extends State<Composer> {
     _focus.requestFocus();
   }
 
+  Timer? _draftTimer;
+  bool _draftDirty = false;
+  String _lastDraft = '';
+
+  void _draftChanged() {
+    if (widget.saveDraft == null || widget.editing != null || _text.text == _lastDraft) return;
+    _draftDirty = true;
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(milliseconds: 600), _flushDraft);
+  }
+
+  void _restoreDraft() {
+    widget.loadDraft?.call().then((d) {
+      if (!mounted || d == null || d.isEmpty || _text.text.isNotEmpty || widget.editing != null) return;
+      _lastDraft = d;
+      _text.value = TextEditingValue(
+        text: d,
+        selection: TextSelection.collapsed(offset: d.length),
+      );
+    });
+  }
+
+  void _flushDraft() {
+    _draftDirty = false;
+    _lastDraft = _text.text;
+    widget.saveDraft?.call(_text.text);
+  }
+
   bool get _canSend => _uploads.isEmpty ? _text.text.trim().isNotEmpty : !_uploads.busy && _uploads.ready.isNotEmpty;
 
   void _send() {
@@ -245,6 +292,8 @@ class _ComposerState extends State<Composer> {
   void dispose() {
     if (_desktop) HardwareKeyboard.instance.removeHandler(_typeAnywhere);
     _debounce?.cancel();
+    _draftTimer?.cancel();
+    if (_draftDirty) _flushDraft();
     _uploads
       ..removeListener(_rebuild)
       ..clear()

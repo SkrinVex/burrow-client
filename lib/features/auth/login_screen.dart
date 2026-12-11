@@ -6,6 +6,7 @@ import '../../app/providers.dart';
 import '../../core/api/models.dart';
 import '../../widgets/burrow_logo.dart';
 import '../../widgets/panel.dart';
+import '../../widgets/password_field.dart';
 import '../../widgets/pill_switch.dart';
 
 /// Шаг 2: вход или регистрация на найденном сервере.
@@ -136,15 +137,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           ),
                           const SizedBox(height: 12),
                         ],
-                        TextField(
+                        PasswordField(
                           controller: _password,
-                          obscureText: true,
-                          maxLength: 256,
-                          buildCounter: _noCounter,
-                          decoration: InputDecoration(
-                            labelText: 'Пароль',
-                            helperText: _register ? 'Не короче 8 символов' : null,
-                          ),
+                          strength: _register,
+                          helperText: _register ? 'Не короче 8 символов' : null,
                           onSubmitted: (_) => _submit(),
                         ),
                         if (_register && _needsInvite) ...[
@@ -283,15 +279,12 @@ class _ResetDialogState extends ConsumerState<_ResetDialog> {
               decoration: const InputDecoration(labelText: 'Код сброса', hintText: 'XXXX-XXXX-XXXX'),
             ),
             const SizedBox(height: 12),
-            TextField(
+            PasswordField(
               controller: _password,
-              obscureText: true,
-              decoration: InputDecoration(
-                labelText: 'Новый пароль',
-                helperText: 'Не короче 8 символов',
-                errorText: _error,
-                errorMaxLines: 3,
-              ),
+              label: 'Новый пароль',
+              strength: true,
+              helperText: 'Не короче 8 символов',
+              errorText: _error,
               onSubmitted: (_) => _busy ? null : _submit(),
             ),
           ],

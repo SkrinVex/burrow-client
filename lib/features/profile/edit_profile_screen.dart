@@ -5,6 +5,7 @@ import '../../app/providers.dart';
 import '../../core/api/models.dart';
 import '../../widgets/avatar.dart';
 import '../../widgets/panel.dart';
+import '../../widgets/password_field.dart';
 import '../../widgets/pill_switch.dart';
 import 'avatar_picker.dart';
 
@@ -302,23 +303,14 @@ class _ChangePasswordDialogState extends ConsumerState<ChangePasswordDialog> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            TextField(
-              controller: _old,
-              obscureText: true,
-              autofocus: true,
-              decoration: const InputDecoration(labelText: 'Текущий пароль'),
-            ),
+            PasswordField(controller: _old, label: 'Текущий пароль', autofocus: true),
             const SizedBox(height: 12),
-            TextField(
-              controller: _new,
-              obscureText: true,
-              decoration: const InputDecoration(labelText: 'Новый пароль', helperText: 'Не короче 8 символов'),
-            ),
+            PasswordField(controller: _new, label: 'Новый пароль', strength: true, helperText: 'Не короче 8 символов'),
             const SizedBox(height: 12),
-            TextField(
+            PasswordField(
               controller: _repeat,
-              obscureText: true,
-              decoration: InputDecoration(labelText: 'Ещё раз', errorText: _error, errorMaxLines: 3),
+              label: 'Ещё раз',
+              errorText: _error,
               onSubmitted: (_) => _busy ? null : _save(),
             ),
           ],

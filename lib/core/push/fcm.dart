@@ -70,11 +70,14 @@ class Fcm {
 
 /// Куда ведёт нажатое уведомление: чат и (если известно) чей аккаунт.
 class PushTarget {
-  const PushTarget(this.chatId, {this.server = '', this.to = ''});
+  const PushTarget(this.chatId, {this.server = '', this.to = '', this.open = ''});
 
   final String chatId;
   final String server;
   final String to;
+
+  /// Что открыть в чате: '' — сам чат, 'requests' — заявки на вступление.
+  final String open;
 
   static PushTarget? from(Object? v) {
     if (v is String) return PushTarget(v);
@@ -82,7 +85,7 @@ class PushTarget {
       final chat = v['chat'];
       if (chat is! String) return null;
       String str(String k) => v[k] is String ? v[k] as String : '';
-      return PushTarget(chat, server: str('server'), to: str('to'));
+      return PushTarget(chat, server: str('server'), to: str('to'), open: str('open'));
     }
     return null;
   }

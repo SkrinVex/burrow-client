@@ -78,22 +78,120 @@ class _ChatsScreenState extends ConsumerState<ChatsScreen> {
         onPressed: () => context.push('/new'),
         child: const Icon(Icons.edit_rounded),
       ),
-      body: chats.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(
-          child: Text('Не удалось открыть чаты', style: TextStyle(color: t.colorScheme.onSurfaceVariant)),
-        ),
-        data: (list) => list.isEmpty
-            ? const _Empty()
-            : ListView.separated(
-                padding: const EdgeInsets.fromLTRB(10, 12, 10, 96),
-                itemCount: list.length,
-                separatorBuilder: (_, _) => const SizedBox(height: 6),
-                itemBuilder: (_, i) => _ChatTile(chat: list[i], myId: ref.watch(sessionProvider).value?.userId),
-              ),
+      body: Column(
+        children: [
+          const SecurityBanner(),
+          Expanded(child: _list(chats, t)),
+        ],
       ),
     );
   }
+
+  Widget _list(AsyncValue<List<ChatRow>> chats, ThemeData t) => chats.when(
+    loading: () => const Center(child: CircularProgressIndicator()),
+    error: (e, _) => Center(
+      child: Text('Не удалось открыть чаты', style: TextStyle(color: t.colorScheme.onSurfaceVariant)),
+    ),
+    data: (list) => list.isEmpty
+        ? const _Empty()
+        : ListView.separated(
+            padding: const EdgeInsets.fromLTRB(10, 12, 10, 96),
+            itemCount: list.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 6),
+            itemBuilder: (_, i) => _ChatTile(chat: list[i], myId: ref.watch(sessionProvider).value?.userId),
+          ),
+  );
+}
+
+/// Плашка над списком чатов: тревога о безопасности аккаунта (account.security),
+/// пока человек не нажмёт «Понятно».
+class SecurityBanner extends ConsumerWidget {
+  const SecurityBanner({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final alert = ref.watch(activeSecurityAlertProvider);
+    final t = Theme.of(context);
+    final c = t.colorScheme;
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+      alignment: Alignment.topCenter,
+      child: alert == null
+          ? const SizedBox(width: double.infinity)
+          : Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
+              child: Material(
+                color: c.errorContainer,
+                borderRadius: BorderRadius.circular(18),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 8, 6),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(Icons.gpp_maybe_rounded, color: c.onErrorContainer),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  alert.title,
+                                  style: t.textTheme.titleSmall?.copyWith(
+                                    color: c.onErrorContainer,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  '${_alertTime(alert.at)}. ${alert.advice}',
+                                  style: t.textTheme.bodySmall?.copyWith(color: c.onErrorContainer),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      Wrap(
+                        alignment: WrapAlignment.end,
+                        children: [
+                          TextButton(
+                            style: TextButton.styleFrom(foregroundColor: c.onErrorContainer),
+                            onPressed: () {
+                              final id = ref.read(sessionProvider).value?.id;
+                              if (id != null) ref.read(securityAlertsProvider.notifier).dismiss(id);
+                              context.push('/settings');
+                            },
+                            child: const Text('Настройки'),
+                          ),
+                          TextButton(
+                            style: TextButton.styleFrom(foregroundColor: c.onErrorContainer),
+                            onPressed: () {
+                              final id = ref.read(sessionProvider).value?.id;
+                              if (id != null) ref.read(securityAlertsProvider.notifier).dismiss(id);
+                            },
+                            child: const Text('Понятно'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+    );
+  }
+}
+
+/// «Сегодня в 14:05» / «12 дек. в 9:30» — когда случилось.
+String _alertTime(int ms) {
+  final d = DateTime.fromMillisecondsSinceEpoch(ms);
+  final now = DateTime.now();
+  final today = d.year == now.year && d.month == now.month && d.day == now.day;
+  return today ? 'Сегодня в ${DateFormat('HH:mm').format(d)}' : DateFormat("d MMM 'в' HH:mm", 'ru').format(d);
 }
 
 class _Empty extends StatelessWidget {

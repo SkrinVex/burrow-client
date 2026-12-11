@@ -41,6 +41,7 @@ object PushBridge {
     const val EXTRA_CHAT = "burrow_chat"
     private const val EXTRA_SERVER = "burrow_server"
     private const val EXTRA_TO = "burrow_to"
+    private const val EXTRA_OPEN = "burrow_open"
     private const val PREFS = "burrow_push"
     private const val AAD = "burrow-push-key-v1"
 
@@ -148,6 +149,7 @@ object PushBridge {
             "chat" to chat,
             "server" to (intent.getStringExtra(EXTRA_SERVER) ?: ""),
             "to" to (intent.getStringExtra(EXTRA_TO) ?: ""),
+            "open" to (intent.getStringExtra(EXTRA_OPEN) ?: ""),
         )
     }
 
@@ -163,8 +165,11 @@ object PushBridge {
         val senderId: String = "",
         val avatar: String = "",
         val text: String = "",
+        val type: String = "message",
     ) {
         val group get() = chatType == "group" || chatType == "channel"
+        val joinRequest get() = type == "join_request"
+        val security get() = type == "security"
 
         /** Уведомление — своё у каждого аккаунта: один чат может быть у двух аккаунтов сервера. */
         val key get() = if (to.isEmpty()) chatId else "$server/$to/$chatId"
@@ -214,8 +219,10 @@ object PushBridge {
         val known = if (to.isNotEmpty()) "$server|$to" in acc || "$server|*" in acc
         else acc.any { it.startsWith("$server|") }
         if (!known) return null // аккаунт с этого устройства уже вышел
+        val type = json.optString("type").ifEmpty { "message" }
         val chat = json.optString("chat_id")
-        if (chat.isEmpty()) return null
+        // У тревоги о безопасности аккаунта чата нет.
+        if (chat.isEmpty() && type != "security") return null
         fun str(k: String, max: Int) = json.optString(k).replace(Regex("[\\u0000-\\u001F\\u007F\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u2069\\uFEFF]"), " ").trim().take(max)
         return Payload(
             server = server,
@@ -229,6 +236,7 @@ object PushBridge {
             senderId = str("sender_id", 64),
             avatar = str("avatar", 64),
             text = str("text", 200),
+            type = type.take(32),
         )
     }
 
@@ -271,8 +279,94 @@ object PushBridge {
         return h and 0x7fffffff
     }
 
+    /**
+     * Заявка на вступление (админам чата): отдельный канал и своё уведомление на чат,
+     * не в стопке сообщений. Нажатие открывает список заявок (Dart: open=requests).
+     */
+    private fun showJoinRequest(ctx: Context, nm: NotificationManager, p: Payload) {
+        val channelId = "requests"
+        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(channelId) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(channelId, "Заявки на вступление", NotificationManager.IMPORTANCE_HIGH),
+            )
+        }
+        // Тот же ключ, что в Dart (Notifications.requestsKey).
+        val id = notificationId("${p.key}/requests")
+        val open = Intent(ctx, MainActivity::class.java)
+            .putExtra(EXTRA_CHAT, p.chatId)
+            .putExtra(EXTRA_SERVER, p.server)
+            .putExtra(EXTRA_TO, p.to)
+            .putExtra(EXTRA_OPEN, "requests")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val pi = PendingIntent.getActivity(
+            ctx, id, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        // Без превью сервер не присылает ни названия, ни имени.
+        val title = if (p.chatTitle.isNotEmpty()) "Новая заявка в «${p.chatTitle}»" else "Новая заявка на вступление"
+        val text = if (p.sender.isNotEmpty()) "${p.sender} хочет вступить" else "Откройте, чтобы одобрить или отклонить"
+        @Suppress("DEPRECATION")
+        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(ctx, channelId) else Notification.Builder(ctx)
+        b.setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setWhen(System.currentTimeMillis())
+            .setShowWhen(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+        @Suppress("DEPRECATION")
+        if (Build.VERSION.SDK_INT < 26) b.setPriority(Notification.PRIORITY_HIGH)
+        try {
+            nm.notify(id, b.build())
+        } catch (_: SecurityException) {
+            // Уведомления запрещены пользователем.
+        }
+    }
+
+    /**
+     * Тревога о безопасности аккаунта (кто-то ввёл пароль без кода 2FA, администратор
+     * выключил защиту): свой канал, одно уведомление на аккаунт. Нажатие открывает приложение.
+     */
+    private fun showSecurity(ctx: Context, nm: NotificationManager, p: Payload) {
+        val channelId = "security"
+        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(channelId) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(channelId, "Безопасность аккаунта", NotificationManager.IMPORTANCE_HIGH),
+            )
+        }
+        // Тот же ключ, что в Dart (Notifications.securityKey).
+        val id = notificationId("security/${p.server}/${p.to}")
+        val open = Intent(ctx, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val pi = PendingIntent.getActivity(
+            ctx, id, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val text = p.text.ifEmpty { "Проверьте безопасность аккаунта" }
+        @Suppress("DEPRECATION")
+        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(ctx, channelId) else Notification.Builder(ctx)
+        b.setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("Безопасность аккаунта")
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setWhen(System.currentTimeMillis())
+            .setShowWhen(true)
+            .setCategory(Notification.CATEGORY_STATUS)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+        @Suppress("DEPRECATION")
+        if (Build.VERSION.SDK_INT < 26) b.setPriority(Notification.PRIORITY_HIGH)
+        try {
+            nm.notify(id, b.build())
+        } catch (_: SecurityException) {
+            // Уведомления запрещены пользователем.
+        }
+    }
+
     fun show(ctx: Context, p: Payload) {
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (p.security) return showSecurity(ctx, nm, p)
+        if (p.joinRequest) return showJoinRequest(ctx, nm, p)
         val channelId = if (p.mention) "mentions" else "messages"
         if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(channelId) == null) {
             nm.createNotificationChannel(

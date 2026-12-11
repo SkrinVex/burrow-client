@@ -107,6 +107,85 @@ class SyncEngine {
   final _memberChanges = StreamController<String>.broadcast();
   Stream<String> get memberChanges => _memberChanges.stream;
 
+  // ── Заявки на вступление ──
+  // Ждущие решения заявки по чатам (chat_id → user_id), только в памяти: значок в
+  // информации о группе. Пустого чата нет в карте — значит, не знаем, а не «ноль».
+  final _requests = <String, Set<String>>{};
+  final _requestChanges = StreamController<String>.broadcast();
+  final _joinEvents = StreamController<JoinEvent>.broadcast();
+
+  /// Число заявок изменилось (id чата).
+  Stream<String> get requestChanges => _requestChanges.stream;
+
+  /// Новая заявка (мне как админу) или отказ (мне как заявителю) — для уведомлений.
+  Stream<JoinEvent> get joinEvents => _joinEvents.stream;
+
+  /// Сколько заявок ждёт в чате; null — ещё не знаем (список не загружали, событий не было).
+  int? pendingRequests(String chatId) => _requests[chatId]?.length;
+
+  /// Список заявок загрузили с сервера — он и есть правда.
+  /// Сообщает об изменении, только если состав заявок другой: экран заявок перечитывает
+  /// список по этому сигналу, и пустой сигнал гонял бы его по кругу.
+  void setPendingRequests(String chatId, Iterable<String> userIds) {
+    final next = userIds.toSet();
+    final old = _requests[chatId];
+    _requests[chatId] = next;
+    if (old != null && old.length == next.length && old.containsAll(next)) return;
+    if (!_requestChanges.isClosed) _requestChanges.add(chatId);
+  }
+
+  // ── Безопасность аккаунта ──
+  final _securityEvents = StreamController<SecurityEvent>.broadcast();
+
+  /// Кто-то ввёл пароль, но не прошёл проверку кодом; администратор выключил 2FA.
+  Stream<SecurityEvent> get securityEvents => _securityEvents.stream;
+
+  /// Журнал читается с нуля (первый вход на устройстве): старые заявки и тревоги
+  /// уже неактуальны — не уведомляем о них.
+  bool _replaying = false;
+
+  void _securityEvent(SyncEvent e) {
+    final reason = e.data['reason'];
+    if (reason is! String || _replaying || _securityEvents.isClosed) return;
+    // Имя устройства задаёт тот, кто входил, — то есть, возможно, злоумышленник: чистим и обрезаем.
+    String? str(String k, int max) {
+      final v = e.data[k] is String ? cleanName(e.data[k] as String) : '';
+      return v.isEmpty ? null : (v.length > max ? '${v.substring(0, max)}…' : v);
+    }
+
+    _securityEvents.add(
+      SecurityEvent(
+        reason: reason,
+        at: (e.data['at'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch,
+        deviceName: str('device_name', 48),
+        platform: str('platform', 16),
+      ),
+    );
+  }
+
+  void _joinEvent(SyncEvent e) {
+    final chatId = e.data['chat_id'];
+    if (chatId is! String) return;
+    final userId = e.data['user_id'] is String ? e.data['user_id'] as String : null;
+    switch (e.type) {
+      case 'chat.join_request' when userId != null:
+        // Уже известная заявка (повтор события) второй раз не уведомляет.
+        if ((_requests[chatId] ??= {}).add(userId) && !_replaying) {
+          final u = e.data['user'];
+          final user = u is Map<String, dynamic> ? User.fromJson(u) : null;
+          if (!_joinEvents.isClosed) _joinEvents.add(JoinEvent(JoinEventKind.request, chatId, user: user));
+        }
+      case 'chat.join_request_resolved' when userId != null:
+        _requests[chatId]?.remove(userId);
+      case 'chat.join_declined':
+        if (!_joinEvents.isClosed && !_replaying) _joinEvents.add(JoinEvent(JoinEventKind.declined, chatId));
+        return;
+      default:
+        return;
+    }
+    if (!_requestChanges.isClosed) _requestChanges.add(chatId);
+  }
+
   // Прочтения, которые не удалось отправить: досылаются при подключении.
   final _pendingReads = <String, int>{};
   Timer? _outboxTimer;
@@ -277,6 +356,16 @@ class SyncEngine {
 
   /// Догнать журнал через /sync (SYNCING). Сеть — вне замка, запись — под ним.
   Future<void> catchUp() async {
+    final fromScratch = await _lastSeq() == 0;
+    try {
+      _replaying = fromScratch;
+      await _catchUp();
+    } finally {
+      if (fromScratch) _replaying = false;
+    }
+  }
+
+  Future<void> _catchUp() async {
     while (true) {
       final page = await api.sync(await _lastSeq());
       if (page.reset) {
@@ -448,6 +537,12 @@ class SyncEngine {
         );
       case 'session.revoked':
         if (e.data['session_id'] == account.deviceId) onSessionRevoked?.call();
+      case 'chat.join_request':
+      case 'chat.join_request_resolved':
+      case 'chat.join_declined':
+        _joinEvent(e);
+      case 'account.security':
+        _securityEvent(e);
       default:
       // Неизвестное событие от более нового сервера — пропускаем, но seq двигаем.
     }
@@ -1056,5 +1151,48 @@ class SyncEngine {
     await _incoming.close();
     await _presenceChanges.close();
     await _memberChanges.close();
+    await _requestChanges.close();
+    await _joinEvents.close();
+    await _securityEvents.close();
+  }
+}
+
+enum JoinEventKind { request, declined }
+
+/// Событие о заявке для уведомления: новая заявка в мой чат или отказ по моей заявке.
+class JoinEvent {
+  const JoinEvent(this.kind, this.chatId, {this.user});
+
+  final JoinEventKind kind;
+  final String chatId;
+
+  /// Кто просится (только у новой заявки).
+  final User? user;
+}
+
+/// Событие `account.security`: о нём стоит сказать владельцу сразу.
+class SecurityEvent {
+  const SecurityEvent({required this.reason, required this.at, this.deviceName, this.platform});
+
+  /// two_factor_failed — пароль ввели верно, а код нет; two_factor_disabled_by_admin.
+  final String reason;
+  final int at; // мс
+  final String? deviceName;
+  final String? platform;
+
+  String get title => switch (reason) {
+    'two_factor_failed' => 'Кто-то ввёл ваш пароль, но не прошёл проверку кодом',
+    'two_factor_disabled_by_admin' => 'Администратор сервера выключил вам двухфакторную защиту',
+    _ => 'Изменения в безопасности аккаунта',
+  };
+
+  /// Что делать — и с какого устройства была попытка, если сервер это сообщил.
+  String get advice {
+    final device = deviceName ?? platform;
+    return switch (reason) {
+      'two_factor_failed' => '${device == null ? '' : 'Устройство: «$device». '}Если это были не вы, смените пароль.',
+      'two_factor_disabled_by_admin' => 'Если вы об этом не просили, смените пароль и включите защиту снова.',
+      _ => 'Проверьте устройства и пароль в настройках.',
+    };
   }
 }

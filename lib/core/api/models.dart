@@ -43,6 +43,7 @@ class User {
     this.privacy,
     this.deleted = false,
     this.links = const [],
+    this.twoFactor = false,
   });
 
   factory User.fromJson(Map<String, dynamic> j) => User(
@@ -60,6 +61,7 @@ class User {
     privacy: j['privacy'] is Map<String, dynamic> ? Privacy.fromJson(j['privacy'] as Map<String, dynamic>) : null,
     deleted: j['deleted'] as bool? ?? false,
     links: ProfileLink.listFromJson(j['links']),
+    twoFactor: j['two_factor'] as bool? ?? false,
   );
 
   final String id;
@@ -95,7 +97,11 @@ class User {
     if (privacy != null) 'privacy': privacy!.toJson(),
     if (deleted) 'deleted': true,
     if (links.isNotEmpty) 'links': [for (final l in links) l.toJson()],
+    if (twoFactor) 'two_factor': true,
   };
+
+  /// Включена двухфакторная защита (только в своём профиле).
+  final bool twoFactor;
 
   /// Аккаунт удалён администратором: писать ему нельзя, вместо имени — «Удалённый аккаунт».
   final bool deleted;
@@ -567,6 +573,8 @@ class Chat {
     this.memberCount = 0,
     this.mutedUntil = 0,
     this.peer,
+    this.publicName,
+    this.joinMode = 'invite',
   });
 
   factory Chat.fromJson(Map<String, dynamic> j) {
@@ -588,6 +596,8 @@ class Chat {
       memberCount: (j['member_count'] as num?)?.toInt() ?? 0,
       mutedUntil: (me['muted_until'] as num?)?.toInt() ?? 0,
       peer: j['peer'] == null ? null : User.fromJson(j['peer'] as Map<String, dynamic>),
+      publicName: j['public_name'] as String?,
+      joinMode: j['join_mode'] as String? ?? 'invite',
     );
   }
 
@@ -607,6 +617,12 @@ class Chat {
   final int memberCount;
   final int mutedUntil;
   final User? peer;
+
+  /// Имя для ссылки /c/{имя}; null — чат закрытый, по имени не находится.
+  final String? publicName;
+
+  /// Как вступить без приглашения: invite | open | request.
+  final String joinMode;
 }
 
 class SyncEvent {
@@ -642,6 +658,13 @@ class SyncPage {
 class LoginResult {
   LoginResult({required this.token, required this.deviceId, required this.user});
 
+  /// Ответ входа. При включённой 2FA сервер вместо сеанса отдаёт билет —
+  /// тогда бросаем [TwoFactorRequired], и вход продолжается кодом.
+  static LoginResult parse(Map<String, dynamic> j) {
+    if (j['two_factor_required'] == true) throw TwoFactorRequired(j['ticket'] as String? ?? '');
+    return LoginResult.fromJson(j);
+  }
+
   factory LoginResult.fromJson(Map<String, dynamic> j) => LoginResult(
     token: j['session_token'] as String,
     deviceId: j['device_id'] as String,
@@ -651,6 +674,111 @@ class LoginResult {
   final String token;
   final String deviceId;
   final User user;
+}
+
+// ───────────── Двухфакторная защита, ссылки в чаты, заявки ─────────────
+
+/// Пароль верный, но нужен код из приложения-аутентификатора (или код восстановления).
+class TwoFactorRequired implements Exception {
+  const TwoFactorRequired(this.ticket);
+
+  /// Билет на 5 минут и 5 попыток: с ним и кодом вход завершает POST /auth/login/2fa.
+  final String ticket;
+
+  @override
+  String toString() => 'Нужен код подтверждения';
+}
+
+/// Новый секрет для приложения-аутентификатора (2FA ещё не включена).
+class TwoFactorSetup {
+  TwoFactorSetup({required this.secret, required this.uri});
+
+  factory TwoFactorSetup.fromJson(Map<String, dynamic> j) =>
+      TwoFactorSetup(secret: j['secret'] as String, uri: j['otpauth_uri'] as String);
+
+  final String secret;
+  final String uri; // otpauth://totp/…
+}
+
+/// Пригласительная ссылка в группу или канал.
+class ChatLink {
+  ChatLink({
+    required this.code,
+    required this.urlPath,
+    required this.createdAt,
+    this.createdBy,
+    this.expiresAt,
+    this.maxUses = 0,
+    this.uses = 0,
+    this.approval = false,
+    this.title = '',
+    this.revoked = false,
+  });
+
+  factory ChatLink.fromJson(Map<String, dynamic> j) => ChatLink(
+    code: j['code'] as String,
+    urlPath: j['url_path'] as String? ?? '/join/${j['code']}',
+    createdAt: (j['created_at'] as num?)?.toInt() ?? 0,
+    createdBy: j['created_by'] as String?,
+    expiresAt: (j['expires_at'] as num?)?.toInt(),
+    maxUses: (j['max_uses'] as num?)?.toInt() ?? 0,
+    uses: (j['uses'] as num?)?.toInt() ?? 0,
+    approval: j['approval'] as bool? ?? false,
+    title: cleanName(j['title'] as String? ?? ''),
+    revoked: j['revoked'] as bool? ?? false,
+  );
+
+  final String code;
+  final String urlPath;
+  final int createdAt;
+  final String? createdBy;
+  final int? expiresAt; // мс; null — бессрочно
+  final int maxUses; // 0 — без ограничения
+  final int uses;
+  final bool approval;
+  final String title;
+  final bool revoked;
+
+  bool expired([DateTime? now]) => expiresAt != null && expiresAt! <= (now ?? DateTime.now()).millisecondsSinceEpoch;
+
+  bool get exhausted => maxUses > 0 && uses >= maxUses;
+
+  /// Ссылкой ещё можно вступить.
+  bool get active => !revoked && !expired() && !exhausted;
+}
+
+/// Заявка на вступление (видят владелец и админы).
+class JoinRequest {
+  JoinRequest({required this.user, required this.createdAt, required this.via, this.linkCode});
+
+  factory JoinRequest.fromJson(Map<String, dynamic> j) => JoinRequest(
+    user: User.fromJson(j['user'] as Map<String, dynamic>),
+    createdAt: (j['created_at'] as num?)?.toInt() ?? 0,
+    via: j['via'] as String? ?? 'public',
+    linkCode: j['link_code'] as String?,
+  );
+
+  final User user;
+  final int createdAt;
+  final String via; // public | link
+  final String? linkCode;
+}
+
+/// Заблокированный в чате: удалён с запретом вернуться по ссылке, имени или заявке.
+class ChatBan {
+  ChatBan({required this.user, required this.createdAt, this.bannedBy});
+
+  factory ChatBan.fromJson(Map<String, dynamic> j) => ChatBan(
+    user: User.fromJson(j['user'] as Map<String, dynamic>),
+    createdAt: (j['created_at'] as num?)?.toInt() ?? 0,
+    bannedBy: j['banned_by'] as String?,
+  );
+
+  final User user;
+  final int createdAt; // мс
+
+  /// Id того, кто заблокировал.
+  final String? bannedBy;
 }
 
 /// Ошибка API со стабильным кодом (`invite_required`, `rate_limited`…).
@@ -668,7 +796,11 @@ class ApiException implements Exception {
   final Duration? retryAfter;
 
   /// Сеанс этого устройства больше не действует — нужен вход заново.
-  bool get isUnauthorized => status == 401;
+  /// Неверный пароль или код и сгоревший билет входа тоже приходят как 401, но сеанс
+  /// при этом жив: такие ответы разлогином не считаются.
+  bool get isUnauthorized => status == 401 && !_notLogout.contains(code);
+
+  static const _notLogout = {'wrong_password', 'invalid_code', 'ticket_invalid', 'invalid_credentials'};
 
   /// Повторять бессмысленно: сервер ответил осознанным отказом.
   bool get isPermanent => status >= 400 && status < 500 && status != 408 && status != 429;

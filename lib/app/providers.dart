@@ -42,8 +42,15 @@ class SessionNotifier extends AsyncNotifier<Sessions> {
 
   Sessions get _now => state.value ?? Sessions.empty;
 
+  /// При включённой 2FA бросает [TwoFactorRequired] — вход продолжает [loginTwoFactor].
   Future<void> login(ServerInfo server, String username, String password) async {
     final res = await ApiClient(apiBase: server.api).login(username, password, device: _device, platform: _platform);
+    await _activate(server, res);
+  }
+
+  /// Второй шаг входа: код из приложения-аутентификатора или код восстановления.
+  Future<void> loginTwoFactor(ServerInfo server, String ticket, String code) async {
+    final res = await ApiClient(apiBase: server.api).loginTwoFactor(ticket, code);
     await _activate(server, res);
   }
 
@@ -247,6 +254,8 @@ final engineForProvider = Provider.family<SyncEngine?, String>((ref, id) {
   // разрешение на уведомления (Android 13+).
   unawaited(Notifications.requestPermission().then((_) => PushService.enable(s), onError: (_) {}));
   final incoming = engine.incoming.listen((m) => _notify(ref, s, m));
+  final joins = engine.joinEvents.listen((e) => _notifyJoin(ref, s, e));
+  final security = engine.securityEvents.listen((e) => _notifySecurity(ref, s, e));
   // Сеть вернулась — подключаемся сразу, не дожидаясь паузы.
   // На Linux без NetworkManager/DBus источника нет — тогда живём на паузах переподключения.
   final sub = Connectivity().onConnectivityChanged.listen((r) {
@@ -255,6 +264,8 @@ final engineForProvider = Provider.family<SyncEngine?, String>((ref, id) {
   ref.onDispose(() {
     sub.cancel();
     incoming.cancel();
+    joins.cancel();
+    security.cancel();
     if (_engines[s.id] == engine) _engines.remove(s.id);
     engine.dispose();
   });
@@ -310,6 +321,66 @@ Future<void> _notify(Ref ref, AccountInfo s, Message m) async {
     mention: mention,
   );
 }
+
+/// Заявки: админу — «Новая заявка в «…»» (нажатие открывает список заявок),
+/// заявителю — отказ. Показываем и при открытом приложении: значок заявок виден
+/// только в информации о группе, иначе заявку не заметить.
+Future<void> _notifyJoin(Ref ref, AccountInfo s, JoinEvent e) async {
+  final chat = await ref.read(databaseProvider).watchChat(s.id, e.chatId).first;
+  final key = Notifications.requestsKey(e.chatId, s.domain, s.userId);
+  switch (e.kind) {
+    case JoinEventKind.request:
+      final title = cleanName(chat?.title ?? '');
+      await Notifications.showJoin(
+        chatId: e.chatId,
+        account: s.id,
+        key: key,
+        title: title.isEmpty ? 'Новая заявка на вступление' : 'Новая заявка в «$title»',
+        body: e.user == null ? 'Откройте, чтобы одобрить или отклонить' : '${e.user!.title} хочет вступить',
+        requests: true,
+      );
+    case JoinEventKind.declined:
+      // Чата у заявителя нет в базе — названия может не быть.
+      final title = cleanName(chat?.title ?? '');
+      await Notifications.showJoin(
+        chatId: e.chatId,
+        account: s.id,
+        key: key,
+        title: 'Burrow',
+        body: title.isEmpty ? 'Заявку на вступление отклонили' : 'Заявку в «$title» отклонили',
+      );
+  }
+}
+
+/// Тревога о безопасности: системное уведомление (тот же номер, что у пуша `security`,
+/// поэтому пуш и событие не дублируются) и плашка в списке чатов до нажатия «Понятно».
+/// Старое (больше суток) не показываем: о нём уже сообщил пуш.
+Future<void> _notifySecurity(Ref ref, AccountInfo s, SecurityEvent e) async {
+  // Защиту выключили — настройки должны показать это сразу.
+  if (e.reason == 'two_factor_disabled_by_admin') ref.invalidate(meProvider);
+  final age = DateTime.now().millisecondsSinceEpoch - e.at;
+  if (age > const Duration(days: 1).inMilliseconds) return;
+  ref.read(securityAlertsProvider.notifier).add(s.id, e);
+  await Notifications.showSecurity(key: Notifications.securityKey(s.domain, s.userId), body: e.title);
+}
+
+/// Непрочитанные тревоги о безопасности по аккаунтам (только в памяти).
+class SecurityAlerts extends Notifier<Map<String, SecurityEvent>> {
+  @override
+  Map<String, SecurityEvent> build() => const {};
+
+  void add(String accountId, SecurityEvent e) => state = {...state, accountId: e};
+
+  void dismiss(String accountId) => state = {...state}..remove(accountId);
+}
+
+final securityAlertsProvider = NotifierProvider<SecurityAlerts, Map<String, SecurityEvent>>(SecurityAlerts.new);
+
+/// Тревога открытого аккаунта (плашка в списке чатов).
+final activeSecurityAlertProvider = Provider<SecurityEvent?>((ref) {
+  final id = ref.watch(sessionProvider).value?.id;
+  return id == null ? null : ref.watch(securityAlertsProvider)[id];
+});
 
 final connStateProvider = StreamProvider<ConnState>((ref) {
   final e = ref.watch(engineProvider);
@@ -404,6 +475,38 @@ final membersProvider = StreamProvider.autoDispose.family<Map<String, Member>, S
 final memberNamesProvider = Provider.autoDispose.family<Map<String, String>, String>((ref, chatId) {
   final m = ref.watch(membersProvider(chatId)).value ?? const {};
   return {for (final e in m.entries) e.key: e.value.user.title};
+});
+
+// ───────────── Доступ к чатам, заявки на вступление ─────────────
+
+/// Чат с сервера целиком (публичное имя и способ вступления в базе не хранятся).
+final chatInfoProvider = FutureProvider.autoDispose.family<Chat, String>((ref, chatId) async {
+  final api = ref.watch(apiProvider);
+  if (api == null) throw ApiException.network();
+  return api.chat(chatId);
+});
+
+/// Сколько заявок ждёт решения в чате (для значка). Сначала то, что знает движок,
+/// затем список с сервера; дальше — живые события chat.join_request*.
+/// Только для админов: остальным сервер список не отдаст.
+final joinRequestCountProvider = StreamProvider.autoDispose.family<int, String>((ref, chatId) async* {
+  final e = ref.watch(engineProvider);
+  final api = ref.watch(apiProvider);
+  if (e == null || api == null) {
+    yield 0;
+    return;
+  }
+  final known = e.pendingRequests(chatId);
+  if (known != null) yield known;
+  try {
+    e.setPendingRequests(chatId, [for (final r in await api.joinRequests(chatId)) r.user.id]);
+  } catch (_) {
+    // Не админ или нет сети — остаётся то, что пришло событиями.
+  }
+  yield e.pendingRequests(chatId) ?? 0;
+  await for (final id in e.requestChanges) {
+    if (id == chatId) yield e.pendingRequests(chatId) ?? 0;
+  }
 });
 
 /// Тема: тёмная по умолчанию, выбор хранится в файле в папке данных приложения.

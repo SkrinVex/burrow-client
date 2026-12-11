@@ -212,6 +212,25 @@ class PushService {
     final acc = (await SessionStore().loadAll()).byId(instance);
     if (acc == null || acc.domain != p.server || p.to.isNotEmpty && p.to != acc.userId) return;
     await Notifications.init();
+    if (p.security) {
+      await Notifications.showSecurity(
+        key: Notifications.securityKey(acc.domain, acc.userId),
+        body: p.text.isNotEmpty ? p.text : 'Проверьте безопасность аккаунта',
+      );
+      return;
+    }
+    if (p.joinRequest) {
+      // Без превью сервер не присылает ни названия, ни имени.
+      await Notifications.showJoin(
+        chatId: p.chatId,
+        account: acc.id,
+        key: Notifications.requestsKey(p.chatId, acc.domain, acc.userId),
+        title: p.chatTitle.isNotEmpty ? 'Новая заявка в «${p.chatTitle}»' : 'Новая заявка на вступление',
+        body: p.sender.isNotEmpty ? '${p.sender} хочет вступить' : 'Откройте, чтобы одобрить или отклонить',
+        requests: true,
+      );
+      return;
+    }
     final preview = await PushPrefs.preview() && p.text.isNotEmpty;
     final line = preview ? p.text : (p.mention ? 'Вас упомянули' : 'Новое сообщение');
     await Notifications.show(

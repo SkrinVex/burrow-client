@@ -42,6 +42,9 @@ class ServerFeatures {
   /// Соединение «в фоне» (`away`).
   static const presenceAway = 'presence_away';
 
+  /// Баны в группах и каналах: `?ban=1` при исключении, `/chats/{id}/bans`.
+  static const chatBans = 'chat_bans';
+
   /// Ничего нового сервер не умеет (или мы этого пока не знаем).
   static const none = ServerFeatures();
 

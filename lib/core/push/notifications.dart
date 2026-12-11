@@ -67,7 +67,9 @@ class Notifications {
     try {
       final j = jsonDecode(payload) as Map<String, dynamic>;
       final id = j['chat_id'], acc = j['account'];
-      return id is String && isChatId(id) ? OpenChat(id, account: acc is String ? acc : null) : null;
+      return id is String && isChatId(id)
+          ? OpenChat(id, account: acc is String ? acc : null, requests: j['open'] == 'requests')
+          : null;
     } catch (_) {
       return null;
     }
@@ -105,6 +107,75 @@ class Notifications {
 
   /// Открыть чат по нажатию на уведомление (в том числе нативное, FCM).
   static void openChat(String chatId, {String? account}) => _open(jsonEncode({'chat_id': chatId, 'account': ?account}));
+
+  /// Уведомление о заявке на вступление: админу — новая заявка (нажатие открывает
+  /// список заявок), заявителю — отказ. Отдельный канал: их не путать с сообщениями.
+  static Future<void> showJoin({
+    required String chatId,
+    String? account,
+    required String key,
+    required String title,
+    required String body,
+    bool requests = false,
+  }) async {
+    if (!_ready) return;
+    try {
+      await _plugin.show(
+        id: idFor(key),
+        title: title,
+        body: body,
+        // Отказ открывать некуда: в чат заявителя не пустили.
+        payload: requests ? jsonEncode({'chat_id': chatId, 'account': ?account, 'open': 'requests'}) : null,
+        notificationDetails: const NotificationDetails(
+          android: AndroidNotificationDetails(
+            'requests',
+            'Заявки на вступление',
+            importance: Importance.high,
+            priority: Priority.high,
+            visibility: NotificationVisibility.private,
+          ),
+          linux: LinuxNotificationDetails(category: LinuxNotificationCategory.imReceived),
+        ),
+      );
+    } catch (e) {
+      debugPrint('notify join: $e');
+    }
+  }
+
+  /// Ключ уведомления о заявках чата: своё, не заменяет уведомление о сообщениях.
+  /// Так же считает Android-часть (PushBridge, пуш join_request).
+  static String requestsKey(String chatId, String server, String userId) =>
+      '${keyFor(chatId, server, userId)}/requests';
+
+  /// Ключ уведомления о безопасности аккаунта: одно на аккаунт, новое заменяет старое.
+  /// Так же считает Android-часть (PushBridge, пуш security).
+  static String securityKey(String server, String userId) => 'security/$server/$userId';
+
+  /// Тревога о безопасности аккаунта (чужой вход без кода, 2FA выключил администратор).
+  /// Нажатие просто открывает приложение: там висит плашка с подробностями.
+  static Future<void> showSecurity({required String key, required String body}) async {
+    if (!_ready) return;
+    try {
+      await _plugin.show(
+        id: idFor(key),
+        title: 'Безопасность аккаунта',
+        body: body,
+        notificationDetails: const NotificationDetails(
+          android: AndroidNotificationDetails(
+            'security',
+            'Безопасность аккаунта',
+            importance: Importance.high,
+            priority: Priority.high,
+            category: AndroidNotificationCategory.status,
+            visibility: NotificationVisibility.private,
+          ),
+          linux: LinuxNotificationDetails(urgency: LinuxNotificationUrgency.critical),
+        ),
+      );
+    } catch (e) {
+      debugPrint('notify security: $e');
+    }
+  }
 
   static Future<void> show({
     required String chatId,
@@ -170,8 +241,11 @@ class Notifications {
 
 /// Чат из нажатого уведомления и аккаунт, которому оно пришло.
 class OpenChat {
-  const OpenChat(this.chatId, {this.account});
+  const OpenChat(this.chatId, {this.account, this.requests = false});
 
   final String chatId;
   final String? account;
+
+  /// Открыть не сам чат, а заявки на вступление в него.
+  final bool requests;
 }

@@ -158,7 +158,7 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
     final sessions = await ref.read(sessionsProvider.future);
     final acc = t.server.isEmpty ? null : sessions.forPush(t.server, t.to);
     if (t.server.isNotEmpty && acc == null) return; // аккаунт уже вышел
-    await _openChat(OpenChat(t.chatId, account: acc?.id));
+    await _openChat(OpenChat(t.chatId, account: acc?.id, requests: t.open == 'requests'));
   }
 
   Future<void> _openChat(OpenChat c) async {
@@ -169,7 +169,7 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
       if (sessions.byId(c.account!) == null) return;
       await ref.read(sessionsProvider.notifier).switchTo(c.account!);
     }
-    if (mounted) ref.read(routerProvider).go('/chat/${c.chatId}');
+    if (mounted) ref.read(routerProvider).go(c.requests ? '/chat/${c.chatId}/info/requests' : '/chat/${c.chatId}');
   }
 
   @override

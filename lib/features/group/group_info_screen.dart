@@ -176,7 +176,22 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
       case 'role':
         await _run(() => api.setRole(widget.chatId, m.user.id, m.role == 'admin' ? 'member' : 'admin'));
       case 'remove':
-        await _run(() => api.removeMember(widget.chatId, m.user.id));
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text('Исключить ${m.user.title}?'),
+            content: const Text('Человек перестанет видеть новые сообщения. Позвать обратно можно в любой момент.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Отмена')),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.error),
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Исключить'),
+              ),
+            ],
+          ),
+        );
+        if (ok == true) await _run(() => api.removeMember(widget.chatId, m.user.id));
     }
   }
 
@@ -219,9 +234,11 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final chat = ref.watch(chatProvider(widget.chatId)).value;
+    final chatRes = ref.watch(chatProvider(widget.chatId));
+    final chat = chatRes.value;
     final session = ref.watch(sessionProvider).value;
     final t = Theme.of(context);
+    if (chat == null && chatRes.isLoading) return Scaffold(appBar: AppBar());
     if (chat == null) {
       return Scaffold(
         appBar: AppBar(),

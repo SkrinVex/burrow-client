@@ -39,10 +39,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   bool _loadingOlder = false;
   bool _noOlder = false; // на сервере старше ничего нет
   bool? _historyFailed; // первая загрузка не удалась (например, чата больше нет)
+  bool _hadChat = false; // чат был в базе, пока экран открыт
   final _typing = <String, Timer>{};
   int _markedUpTo = 0;
   MessageRow? _replyTo; // на что отвечаем
   MessageRow? _editing; // что правим
+  String? _editText; // текст правки, которая не ушла (нет сети) — чтобы не пропал
   String? _highlight; // clientMsgId оригинала, к которому перешли по цитате
   Timer? _highlightTimer;
   final _scroll = ScrollController();
@@ -275,12 +277,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   static const quickReactions = ['👍', '❤️', '😂', '🔥', '😮', '😢'];
 
   /// Действие с сообщением на сервере; ошибку показываем внизу.
-  Future<void> _run(Future<void> Function() f) async {
+  Future<void> _run(Future<void> Function() f, {VoidCallback? onError}) async {
     try {
       await f();
     } on ApiException catch (e) {
+      onError?.call();
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
     } catch (e) {
+      onError?.call();
       debugPrint('message action: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Нет связи с сервером')));
@@ -409,6 +413,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         setState(() {
           _replyTo = null;
           _editing = m;
+          _editText = null;
         });
       case 'retry':
         await engine?.retry(m.clientMsgId);
@@ -495,7 +500,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     }
 
     // Чата нет в базе, а история не грузится — нас исключили или чат удалён.
-    final gone = chat == null && !chatRes.isLoading && _historyFailed == true;
+    if (chat != null) _hadChat = true;
+    // Пропал, пока экран открыт (исключили, вышли с другого устройства) — тоже «недоступен».
+    final gone = chat == null && !chatRes.isLoading && (_historyFailed == true || _hadChat);
     final title = chat == null ? '' : chatTitle(chat);
     final group = chat?.type == 'group' || chat?.type == 'channel';
     final members = group
@@ -512,7 +519,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       typingLabel = 'печатает…';
     } else {
       final who = [for (final id in _typing.keys) names[id] ?? 'Кто-то'];
-      typingLabel = who.length == 1 ? '${who.first} печатает…' : '${who.length} человека печатают…';
+      typingLabel = who.length == 1
+          ? '${who.first} печатает…'
+          : who.length == 2
+          ? '${who.first} и ${who.last} печатают…'
+          : '${who.length} ${who.length % 10 >= 2 && who.length % 10 <= 4 && (who.length % 100 < 12 || who.length % 100 > 14) ? 'человека' : 'человек'} печатают…';
     }
     final subtitle =
         conn ??
@@ -536,221 +547,249 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final replyTo = _replyTo;
     final firstUnread = _firstUnread(msgs, myId);
 
-    return Focus(
-      focusNode: _keyFocus,
-      autofocus: true,
-      onKeyEvent: _onKey,
-      child: Scaffold(
-        appBar: AppBar(
-          titleSpacing: 0,
-          title: InkWell(
-            borderRadius: BorderRadius.circular(12),
-            onTap: chat == null ? null : () => _openInfo(chat),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Row(
-                children: [
-                  Avatar(
-                    title: title,
-                    seed: chat?.peerId ?? chat?.id,
-                    size: 40,
-                    mediaId: chat?.avatarMedia ?? chat?.peerAvatar,
-                    online: peerOnline,
-                    icon: chat?.type == 'saved' ? Icons.bookmark_outline : null,
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 17),
+    // Системная «назад» на телефоне сначала отменяет ответ или правку, как Esc на компьютере.
+    return PopScope(
+      canPop: _replyTo == null && _editing == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          setState(() {
+            _replyTo = null;
+            _editing = null;
+          });
+        }
+      },
+      child: Focus(
+        focusNode: _keyFocus,
+        autofocus: true,
+        onKeyEvent: _onKey,
+        child: Scaffold(
+          appBar: AppBar(
+            titleSpacing: 0,
+            title: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: chat == null ? null : () => _openInfo(chat),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  children: [
+                    Avatar(
+                      title: title,
+                      seed: chat?.peerId ?? chat?.id,
+                      size: 40,
+                      mediaId: chat?.avatarMedia ?? chat?.peerAvatar,
+                      online: peerOnline,
+                      icon: chat?.type == 'saved' ? Icons.bookmark_outline : null,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 17),
+                                ),
+                              ),
+                              if (muted) ...[
+                                const SizedBox(width: 4),
+                                Icon(Icons.volume_off_rounded, size: 16, color: t.colorScheme.onSurfaceVariant),
+                              ],
+                            ],
+                          ),
+                          if (subtitle != null && subtitle.isNotEmpty)
+                            Text(
+                              subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.textTheme.bodySmall?.copyWith(
+                                color: peerOnline || typingLabel != null
+                                    ? t.colorScheme.primary
+                                    : t.colorScheme.onSurfaceVariant,
                               ),
                             ),
-                            if (muted) ...[
-                              const SizedBox(width: 4),
-                              Icon(Icons.volume_off_rounded, size: 16, color: t.colorScheme.onSurfaceVariant),
-                            ],
-                          ],
-                        ),
-                        if (subtitle != null && subtitle.isNotEmpty)
-                          Text(
-                            subtitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: t.textTheme.bodySmall?.copyWith(
-                              color: peerOnline || typingLabel != null
-                                  ? t.colorScheme.primary
-                                  : t.colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            if (chat != null && chat.type != 'saved')
-              PopupMenuButton<String>(
-                onSelected: (v) => _menu(v, chat, muted),
-                itemBuilder: (_) => [
-                  PopupMenuItem(value: 'mute', child: Text(muted ? 'Включить звук' : 'Без звука')),
-                  PopupMenuItem(value: 'pin', child: Text(chat.pinned ? 'Открепить' : 'Закрепить')),
-                  PopupMenuItem(
-                    value: 'info',
-                    child: Text(chat.type == 'direct' ? 'Профиль' : (chat.type == 'channel' ? 'О канале' : 'О группе')),
-                  ),
-                ],
-              ),
-          ],
-        ),
-        body: Column(
-          children: [
-            if (gone)
-              Expanded(
-                child: Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(32),
-                    child: Text(
-                      'Чат недоступен: его удалили или вас исключили.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: t.colorScheme.onSurfaceVariant),
-                    ),
-                  ),
-                ),
-              )
-            else
-              Expanded(
-                child: Stack(
-                  children: [
-                    ListView.builder(
-                      controller: _scroll,
-                      reverse: true,
-                      padding: const EdgeInsets.fromLTRB(10, 8, 10, 12),
-                      itemCount: msgs.length + (_loadingOlder ? 1 : 0),
-                      itemBuilder: (_, i) {
-                        if (i == msgs.length) {
-                          return const Padding(
-                            padding: EdgeInsets.all(12),
-                            child: Center(
-                              child: SizedBox.square(dimension: 22, child: CircularProgressIndicator(strokeWidth: 2)),
-                            ),
-                          );
-                        }
-                        final m = msgs[msgs.length - 1 - i];
-                        final older = i + 1 < msgs.length ? msgs[msgs.length - 2 - i] : null;
-                        final mine = m.senderId == session?.userId;
-                        final original = m.replyTo == null ? null : byId[m.replyTo];
-                        final bubble = _SwipeToReply(
-                          key: _keys.putIfAbsent(m.clientMsgId, GlobalKey.new),
-                          enabled: canPost && m.id != null && !m.deleted,
-                          onReply: () => setState(() => _replyTo = m),
-                          child: GestureDetector(
-                            onLongPress: () => _actions(m, chat),
-                            onSecondaryTap: () => _actions(m, chat),
-                            child: MessageBubble(
-                              message: m,
-                              cache: ref.watch(mediaCacheProvider),
-                              mine: mine,
-                              highlighted: _highlight == m.clientMsgId,
-                              readByPeer: m.chatSeq != null && m.chatSeq! <= (chat?.peerReadUpTo ?? 0),
-                              senderName: group && !mine
-                                  ? names[m.senderId] ?? displayAddress(m.sender, session?.domain ?? '')
-                                  : null,
-                              reply: m.replyTo == null
-                                  ? null
-                                  : ReplyPreview(
-                                      author: original == null
-                                          ? 'Сообщение'
-                                          : _author(original, names, chat, myId, domain),
-                                      text: ReplyPreview.snippet(original),
-                                    ),
-                              onReplyTap: () => _jumpTo(msgs, m.replyTo!),
-                              myUserId: myId,
-                              people: {
-                                for (final e in members.entries) e.key: (e.value.user.title, e.value.user.avatarMedia),
-                                if (me != null) me.id: (me.title, me.avatarMedia),
-                                if (chat?.type == 'direct' && chat?.peerId != null)
-                                  chat!.peerId!: (chat.peerName ?? '', chat.peerAvatar),
-                              },
-                              onReact: (e, on) => _react(m, e, on),
-                              onMention: _showProfile,
-                              onRetry: () => engine?.retry(m.clientMsgId),
-                            ),
-                          ),
-                        );
-                        final newDay = older == null || !_sameDay(older.createdAt, m.createdAt);
-                        final unreadHere = msgs.length - 1 - i == firstUnread;
-                        if (!newDay && !unreadHere) return bubble;
-                        return Column(
-                          children: [
-                            if (newDay) _DayPill(m.createdAt),
-                            if (unreadHere) _UnreadDivider(key: _unreadKey),
-                            bubble,
-                          ],
-                        );
-                      },
-                    ),
-                    if (_farFromBottom)
-                      Positioned(
-                        right: 12,
-                        bottom: 12,
-                        child: _ToBottomButton(unread: chat?.unread ?? 0, onTap: _toBottom),
+                        ],
                       ),
+                    ),
                   ],
                 ),
               ),
-            if (canPost)
-              Composer(
-                chatId: widget.chatId,
-                api: ref.watch(apiProvider),
-                myUserId: session?.userId ?? '',
-                myDomain: session?.domain ?? '',
-                mentionsEnabled: chat.type != 'saved',
-                onTyping: () => engine?.sendTyping(widget.chatId),
-                loadDraft: session == null ? null : () async => (await db.draft(session.id, widget.chatId))?.body,
-                saveDraft: session == null ? null : (t) => db.saveDraft(session.id, widget.chatId, t),
-                reply: replyTo == null
-                    ? null
-                    : ReplyPreview(
-                        author: _author(replyTo, names, chat, myId, domain),
-                        text: ReplyPreview.snippet(replyTo),
+            ),
+            actions: [
+              if (chat != null && chat.type != 'saved')
+                PopupMenuButton<String>(
+                  onSelected: (v) => _menu(v, chat, muted),
+                  itemBuilder: (_) => [
+                    PopupMenuItem(value: 'mute', child: Text(muted ? 'Включить звук' : 'Без звука')),
+                    PopupMenuItem(value: 'pin', child: Text(chat.pinned ? 'Открепить' : 'Закрепить')),
+                    PopupMenuItem(
+                      value: 'info',
+                      child: Text(
+                        chat.type == 'direct' ? 'Профиль' : (chat.type == 'channel' ? 'О канале' : 'О группе'),
                       ),
-                editing: _editing == null
-                    ? null
-                    : Content.fromJson(jsonDecode(_editing!.content) as Map<String, dynamic>).text,
-                onCancelReply: () => setState(() {
-                  _replyTo = null;
-                  _editing = null;
-                }),
-                onSend: (text) {
-                  final editing = _editing;
-                  if (editing != null) {
-                    if (engine != null) _run(() => engine.edit(editing.id!, text));
-                  } else {
-                    engine?.sendText(widget.chatId, text, replyTo: _replyTo?.id);
-                    _toBottom();
-                  }
-                  setState(() {
+                    ),
+                  ],
+                ),
+            ],
+          ),
+          body: Column(
+            children: [
+              if (gone)
+                Expanded(
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(32),
+                      child: Text(
+                        'Чат недоступен: его удалили или вас исключили.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: t.colorScheme.onSurfaceVariant),
+                      ),
+                    ),
+                  ),
+                )
+              else
+                Expanded(
+                  child: Stack(
+                    children: [
+                      ListView.builder(
+                        controller: _scroll,
+                        reverse: true,
+                        padding: const EdgeInsets.fromLTRB(10, 8, 10, 12),
+                        itemCount: msgs.length + (_loadingOlder ? 1 : 0),
+                        itemBuilder: (_, i) {
+                          if (i == msgs.length) {
+                            return const Padding(
+                              padding: EdgeInsets.all(12),
+                              child: Center(
+                                child: SizedBox.square(dimension: 22, child: CircularProgressIndicator(strokeWidth: 2)),
+                              ),
+                            );
+                          }
+                          final m = msgs[msgs.length - 1 - i];
+                          final older = i + 1 < msgs.length ? msgs[msgs.length - 2 - i] : null;
+                          final mine = m.senderId == session?.userId;
+                          final original = m.replyTo == null ? null : byId[m.replyTo];
+                          final bubble = _SwipeToReply(
+                            key: _keys.putIfAbsent(m.clientMsgId, GlobalKey.new),
+                            enabled: canPost && m.id != null && !m.deleted,
+                            onReply: () => setState(() => _replyTo = m),
+                            child: GestureDetector(
+                              onLongPress: () => _actions(m, chat),
+                              onSecondaryTap: () => _actions(m, chat),
+                              child: MessageBubble(
+                                message: m,
+                                cache: ref.watch(mediaCacheProvider),
+                                mine: mine,
+                                highlighted: _highlight == m.clientMsgId,
+                                readByPeer: m.chatSeq != null && m.chatSeq! <= (chat?.peerReadUpTo ?? 0),
+                                senderName: group && !mine
+                                    ? names[m.senderId] ?? displayAddress(m.sender, session?.domain ?? '')
+                                    : null,
+                                reply: m.replyTo == null
+                                    ? null
+                                    : ReplyPreview(
+                                        author: original == null
+                                            ? 'Сообщение'
+                                            : _author(original, names, chat, myId, domain),
+                                        text: ReplyPreview.snippet(original),
+                                      ),
+                                onReplyTap: () => _jumpTo(msgs, m.replyTo!),
+                                myUserId: myId,
+                                people: {
+                                  for (final e in members.entries)
+                                    e.key: (e.value.user.title, e.value.user.avatarMedia),
+                                  if (me != null) me.id: (me.title, me.avatarMedia),
+                                  if (chat?.type == 'direct' && chat?.peerId != null)
+                                    chat!.peerId!: (chat.peerName ?? '', chat.peerAvatar),
+                                },
+                                onReact: (e, on) => _react(m, e, on),
+                                onMention: _showProfile,
+                                onRetry: () => engine?.retry(m.clientMsgId),
+                              ),
+                            ),
+                          );
+                          final newDay = older == null || !_sameDay(older.createdAt, m.createdAt);
+                          final unreadHere = msgs.length - 1 - i == firstUnread;
+                          if (!newDay && !unreadHere) return bubble;
+                          return Column(
+                            children: [
+                              if (newDay) _DayPill(m.createdAt),
+                              if (unreadHere) _UnreadDivider(key: _unreadKey),
+                              bubble,
+                            ],
+                          );
+                        },
+                      ),
+                      if (_farFromBottom)
+                        Positioned(
+                          right: 12,
+                          bottom: 12,
+                          child: _ToBottomButton(unread: chat?.unread ?? 0, onTap: _toBottom),
+                        ),
+                    ],
+                  ),
+                ),
+              if (canPost)
+                Composer(
+                  chatId: widget.chatId,
+                  api: ref.watch(apiProvider),
+                  myUserId: session?.userId ?? '',
+                  myDomain: session?.domain ?? '',
+                  mentionsEnabled: chat.type != 'saved',
+                  onTyping: () => engine?.sendTyping(widget.chatId),
+                  loadDraft: session == null ? null : () async => (await db.draft(session.id, widget.chatId))?.body,
+                  saveDraft: session == null ? null : (t) => db.saveDraft(session.id, widget.chatId, t),
+                  reply: replyTo == null
+                      ? null
+                      : ReplyPreview(
+                          author: _author(replyTo, names, chat, myId, domain),
+                          text: ReplyPreview.snippet(replyTo),
+                        ),
+                  editing: _editing == null
+                      ? null
+                      : _editText ?? Content.fromJson(jsonDecode(_editing!.content) as Map<String, dynamic>).text,
+                  onCancelReply: () => setState(() {
                     _replyTo = null;
                     _editing = null;
-                  });
-                },
-                onSendMedia: (files, caption) {
-                  engine?.sendMedia(widget.chatId, files, caption: caption, replyTo: _replyTo?.id);
-                  _toBottom();
-                  setState(() => _replyTo = null);
-                },
-              ),
-          ],
+                  }),
+                  onSend: (text) {
+                    final editing = _editing;
+                    if (editing != null) {
+                      if (engine != null) {
+                        _run(
+                          () => engine.edit(editing.id!, text),
+                          onError: () {
+                            // Правка не ушла — возвращаем её в поле, текст не теряется.
+                            if (mounted && _editing == null) {
+                              setState(() {
+                                _editing = editing;
+                                _editText = text;
+                              });
+                            }
+                          },
+                        );
+                      }
+                    } else {
+                      engine?.sendText(widget.chatId, text, replyTo: _replyTo?.id);
+                      _toBottom();
+                    }
+                    setState(() {
+                      _replyTo = null;
+                      _editing = null;
+                    });
+                  },
+                  onSendMedia: (files, caption) {
+                    engine?.sendMedia(widget.chatId, files, caption: caption, replyTo: _replyTo?.id);
+                    _toBottom();
+                    setState(() => _replyTo = null);
+                  },
+                ),
+            ],
+          ),
         ),
       ),
     );

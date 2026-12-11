@@ -89,6 +89,10 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
       darkTheme: burrowDarkTheme,
       themeMode: ref.watch(themeModeProvider),
       routerConfig: ref.watch(routerProvider),
+      // Системные подписи (Копировать, Вставить, Назад, выбор даты) — по-русски.
+      locale: const Locale('ru'),
+      supportedLocales: const [Locale('ru'), Locale('en')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
     );
   }
 }

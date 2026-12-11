@@ -45,9 +45,9 @@ class _PeoplePickerState extends ConsumerState<PeoplePicker> {
       final u = await api.user(raw.startsWith('@') ? raw : '@$raw');
       final me = ref.read(sessionProvider).value?.userId;
       if (u.id == me) {
-        setState(() => _error = 'Вы и так будете в группе');
+        setState(() => _error = 'Себя добавлять не нужно — вы уже здесь');
       } else if (widget.exclude.contains(u.id)) {
-        setState(() => _error = '${u.title} уже в группе');
+        setState(() => _error = '${u.title} уже здесь');
       } else if (!widget.selected.any((s) => s.id == u.id)) {
         widget.onChanged([...widget.selected, u]);
         _input.clear();

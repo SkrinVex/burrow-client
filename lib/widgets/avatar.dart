@@ -44,6 +44,9 @@ class Avatar extends ConsumerStatefulWidget {
   ConsumerState<Avatar> createState() => _AvatarState();
 }
 
+/// Когда аватарку последний раз не удалось скачать.
+final _failedAt = <String, DateTime>{};
+
 class _AvatarState extends ConsumerState<Avatar> {
   File? _file;
   String? _loading;
@@ -68,11 +71,24 @@ class _AvatarState extends ConsumerState<Avatar> {
     final cache = ref.read(mediaCacheProvider);
     if (id == null || cache == null || _loading == id) return;
     _loading = id;
+    final f = await cache.cached(id, avatar: true);
+    if (f != null) {
+      if (mounted && widget.mediaId == id) setState(() => _file = f);
+      return;
+    }
+    // Без сети не стучимся за той же картинкой из каждого списка заново.
+    final failed = _failedAt[id];
+    if (failed != null && DateTime.now().difference(failed) < const Duration(seconds: 30)) {
+      _loading = null;
+      return;
+    }
     try {
-      final f = await cache.cached(id) ?? await cache.get(id);
+      final f = await cache.get(id, avatar: true);
+      _failedAt.remove(id);
       if (mounted && widget.mediaId == id) setState(() => _file = f);
     } catch (_) {
-      // Нет сети — остаётся буква; при следующем показе попробуем снова.
+      // Нет сети — остаётся буква; попробуем снова позже.
+      _failedAt[id] = DateTime.now();
       _loading = null;
     }
   }

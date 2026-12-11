@@ -35,6 +35,9 @@ class Uploads extends ChangeNotifier {
 
   bool get isEmpty => items.isEmpty;
   bool get busy => items.any((u) => u.done == null && u.error == null);
+
+  /// Есть файл, который не загрузился: молча отправлять без него нельзя.
+  bool get hasErrors => items.any((u) => u.error != null);
   List<Attachment> get ready => [
     for (final u in items)
       if (u.done != null) u.done!,

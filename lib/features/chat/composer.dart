@@ -270,7 +270,9 @@ class _ComposerState extends State<Composer> {
     widget.saveDraft?.call(_text.text);
   }
 
-  bool get _canSend => _uploads.isEmpty ? _text.text.trim().isNotEmpty : !_uploads.busy && _uploads.ready.isNotEmpty;
+  bool get _canSend => _uploads.isEmpty
+      ? _text.text.trim().isNotEmpty
+      : !_uploads.busy && !_uploads.hasErrors && _uploads.ready.isNotEmpty;
 
   void _send() {
     final t = _text.text.trim();

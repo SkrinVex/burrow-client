@@ -272,7 +272,7 @@ class _CacheTileState extends ConsumerState<_CacheTile> {
       final dir = await MediaCache.dirFor(s.id);
       if (await dir.exists()) {
         await for (final f in dir.list(recursive: true, followLinks: false)) {
-          if (f is File) total += await f.length();
+          if (f is File && !MediaCache.isAvatar(f.path)) total += await f.length();
         }
       }
     } catch (_) {}
@@ -287,7 +287,8 @@ class _CacheTileState extends ConsumerState<_CacheTile> {
       builder: (context) => AlertDialog(
         title: const Text('Очистить кеш?'),
         content: const Text(
-          'Скачанные фото и файлы удалятся с устройства. В чатах они останутся — их можно скачать снова.',
+          'Скачанные фото, видео и файлы удалятся с устройства. В чатах они останутся — их можно скачать снова. '
+          'Аватарки останутся, чтобы были видны и без сети.',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Отмена')),
@@ -296,7 +297,7 @@ class _CacheTileState extends ConsumerState<_CacheTile> {
       ),
     );
     if (ok != true) return;
-    await MediaCache.wipe(s.id);
+    await MediaCache.clearFiles(s.id);
     await _measure();
   }
 

@@ -18,6 +18,7 @@ import '../../core/text/mentions.dart';
 import '../../widgets/avatar.dart';
 import '../chats/chats_screen.dart';
 import 'attachments.dart' show saveAs;
+import 'chat_menu.dart';
 import 'composer.dart';
 import 'message_bubble.dart';
 
@@ -466,16 +467,54 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     }
   }
 
-  Future<void> _menu(String action, ChatRow chat, bool muted) async {
+  Future<void> _menu(ChatRow chat) async {
+    final domain = ref.read(sessionProvider).value?.domain ?? '';
+    final action = await showChatMenu(
+      context,
+      chat: chat,
+      title: chatTitle(chat),
+      subtitle: chat.type == 'direct'
+          ? displayAddress(chat.peerAddress ?? '', domain)
+          : membersLabel(chat.memberCount, channel: chat.type == 'channel'),
+      address: chat.type == 'direct' ? chat.peerAddress : null,
+    );
     final api = ref.read(apiProvider);
-    if (api == null) return;
+    if (action == null || api == null || !mounted) return;
     switch (action) {
-      case 'mute':
-        await _run(() => api.chatPrefs(widget.chatId, mutedUntil: muted ? 0 : -1));
-      case 'pin':
-        await _run(() => api.chatPrefs(widget.chatId, pinned: !chat.pinned));
-      case 'info':
+      case OpenInfo():
         _openInfo(chat);
+      case Mute(:final until):
+        await _run(() => api.chatPrefs(widget.chatId, mutedUntil: until));
+      case TogglePin():
+        await _run(() => api.chatPrefs(widget.chatId, pinned: !chat.pinned));
+      case Leave():
+        final channel = chat.type == 'channel';
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text(channel ? 'Покинуть канал?' : 'Выйти из группы?'),
+            content: Text(
+              chat.role == 'owner'
+                  ? 'Вы создатель. После выхода управление перейдёт администратору, а если их нет — самому давнему участнику.'
+                  : 'Переписка пропадёт с ваших устройств. Вернуться можно, только если вас снова добавят.',
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Отмена')),
+              TextButton(
+                onPressed: () => Navigator.pop(context, true),
+                style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
+                child: const Text('Выйти'),
+              ),
+            ],
+          ),
+        );
+        if (ok != true) return;
+        var left = false;
+        await _run(() async {
+          await api.removeMember(widget.chatId);
+          left = true;
+        });
+        if (left && mounted) context.go('/');
     }
   }
 
@@ -621,18 +660,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
             ),
             actions: [
               if (chat != null && chat.type != 'saved')
-                PopupMenuButton<String>(
-                  onSelected: (v) => _menu(v, chat, muted),
-                  itemBuilder: (_) => [
-                    PopupMenuItem(value: 'mute', child: Text(muted ? 'Включить звук' : 'Без звука')),
-                    PopupMenuItem(value: 'pin', child: Text(chat.pinned ? 'Открепить' : 'Закрепить')),
-                    PopupMenuItem(
-                      value: 'info',
-                      child: Text(
-                        chat.type == 'direct' ? 'Профиль' : (chat.type == 'channel' ? 'О канале' : 'О группе'),
-                      ),
-                    ),
-                  ],
+                IconButton(
+                  tooltip: 'Меню чата',
+                  icon: const Icon(Icons.more_vert_rounded),
+                  onPressed: () => _menu(chat),
                 ),
             ],
           ),

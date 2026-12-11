@@ -60,3 +60,12 @@ class SectionLabel extends StatelessWidget {
     );
   }
 }
+
+/// Отступы списка, при которых на широком экране (ПК) содержимое не
+/// растягивается во всю ширину, а стоит колонкой посередине, как в настройках
+/// Telegram Desktop. Прокручивать при этом можно где угодно по ширине окна.
+EdgeInsets readablePadding(BuildContext context, {double top = 16, double bottom = 32, double maxWidth = 720}) {
+  final w = MediaQuery.sizeOf(context).width;
+  final side = w > maxWidth + 24 ? (w - maxWidth) / 2 : 12.0;
+  return EdgeInsets.fromLTRB(side, top, side, bottom);
+}

@@ -67,7 +67,7 @@ class UserScreen extends ConsumerWidget {
                 );
           final addr = displayAddress(u.address, session?.domain ?? '');
           return ListView(
-            padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
+            padding: readablePadding(context),
             children: [
               Center(
                 child: GestureDetector(

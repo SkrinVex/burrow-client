@@ -139,6 +139,7 @@ class _ServerScreenState extends ConsumerState<ServerAdminScreen> {
         'limits.reactions_per_minute',
         'limits.uploads_per_hour',
         'limits.max_message_chars',
+        'limits.lookups_per_minute',
         'limits.auth_per_minute',
       ],
     ),
@@ -160,7 +161,7 @@ class _ServerScreenState extends ConsumerState<ServerAdminScreen> {
           await _load();
         },
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 32),
+          padding: readablePadding(context, top: 8),
           children: [
             if (stats != null) _StatsCard(stats),
             if (_error != null)

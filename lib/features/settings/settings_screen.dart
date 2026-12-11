@@ -32,7 +32,7 @@ class SettingsScreen extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('Настройки')),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
+        padding: readablePadding(context),
         children: [
           if (s != null)
             Panel(

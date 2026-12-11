@@ -164,29 +164,39 @@ class _ChatTile extends ConsumerWidget {
                   children: [
                     Row(
                       children: [
-                        if (chat.type == 'group' || chat.type == 'channel')
-                          Padding(
-                            padding: const EdgeInsets.only(right: 4),
-                            child: Icon(
-                              chat.type == 'channel' ? Icons.campaign_rounded : Icons.group_rounded,
-                              size: 16,
-                              color: t.colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                        Flexible(
-                          child: Text(
-                            title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: t.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                        Expanded(
+                          child: Row(
+                            children: [
+                              if (chat.type == 'group' || chat.type == 'channel')
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 4),
+                                  child: Icon(
+                                    chat.type == 'channel' ? Icons.campaign_rounded : Icons.group_rounded,
+                                    size: 16,
+                                    color: t.colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              Flexible(
+                                child: Text(
+                                  title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: t.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                              if (muted)
+                                Padding(
+                                  padding: const EdgeInsets.only(left: 4),
+                                  child: Icon(
+                                    Icons.volume_off_rounded,
+                                    size: 15,
+                                    color: t.colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
-                        if (muted)
-                          Padding(
-                            padding: const EdgeInsets.only(left: 4),
-                            child: Icon(Icons.volume_off_rounded, size: 15, color: t.colorScheme.onSurfaceVariant),
-                          ),
-                        const Spacer(),
+                        const SizedBox(width: 8),
                         if (mineLast && chat.lastChatSeq > 0)
                           Padding(
                             padding: const EdgeInsets.only(right: 4),

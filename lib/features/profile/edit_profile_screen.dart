@@ -137,7 +137,7 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                   : const CircularProgressIndicator(),
             )
           : ListView(
-              padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
+              padding: readablePadding(context),
               children: [
                 Center(
                   child: InkWell(

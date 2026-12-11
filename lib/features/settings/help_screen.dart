@@ -78,7 +78,7 @@ class HelpScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('Помощь')),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
+        padding: readablePadding(context),
         children: [
           Panel(
             padding: const EdgeInsets.symmetric(vertical: 4),

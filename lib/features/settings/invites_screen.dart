@@ -13,6 +13,14 @@ final _invitesProvider = FutureProvider.autoDispose<List<Invite>>((ref) async {
 });
 
 /// Приглашения на сервер: создать, скопировать, отозвать (для администратора сервера).
+/// Режим регистрации: от него зависит, нужны ли вообще приглашения.
+final _registrationProvider = FutureProvider.autoDispose<String?>((ref) async {
+  final api = ref.watch(apiProvider);
+  if (api == null) return null;
+  final all = await api.serverSettings();
+  return all.where((s) => s.key == 'registration').firstOrNull?.value as String?;
+});
+
 class InvitesScreen extends ConsumerWidget {
   const InvitesScreen({super.key});
 
@@ -105,15 +113,21 @@ class InvitesScreen extends ConsumerWidget {
         label: const Text('Пригласить'),
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(12, 16, 12, 96),
+        padding: readablePadding(context, bottom: 96),
         children: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: Text(
-              'Регистрация на сервере — только по приглашению. Создайте код и отправьте его человеку: '
-              'при регистрации он введёт адрес сервера и этот код.',
-              style: t.textTheme.bodyMedium?.copyWith(color: t.colorScheme.onSurfaceVariant),
-            ),
+            child: Text(switch (ref.watch(_registrationProvider).value) {
+              'closed' =>
+                'Регистрация на сервере сейчас закрыта: по этим кодам никто не зарегистрируется, '
+                    'пока вы её не откроете (Настройки → Управление сервером).',
+              'open' =>
+                'Регистрация сейчас открыта всем — код не обязателен. '
+                    'Коды пригодятся, если снова переключите на «по приглашениям».',
+              _ =>
+                'Регистрация на сервере — только по приглашению. Создайте код и отправьте его человеку: '
+                    'при регистрации он введёт адрес сервера и этот код.',
+            }, style: t.textTheme.bodyMedium?.copyWith(color: t.colorScheme.onSurfaceVariant)),
           ),
           const SizedBox(height: 12),
           res.when(

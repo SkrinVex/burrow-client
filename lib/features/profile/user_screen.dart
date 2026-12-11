@@ -11,6 +11,7 @@ import '../../core/text/last_seen.dart';
 import '../../core/text/mentions.dart';
 import '../../widgets/avatar.dart';
 import '../../widgets/panel.dart';
+import '../media/shared_media_screen.dart';
 
 /// Профиль пользователя: как в Telegram — аватарка, имя, «был в сети», адрес, о себе.
 /// Сначала сохранённый профиль (открывается без сети), затем свежий с сервера.
@@ -149,6 +150,9 @@ class UserScreen extends ConsumerWidget {
                   ],
                 ),
               ),
+              if (!me)
+                if (ref.watch(directChatIdProvider(u.id)) case final chatId?)
+                  SharedMediaSection(chatId: chatId, title: u.title),
             ],
           );
         },

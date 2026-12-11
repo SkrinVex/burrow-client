@@ -85,6 +85,8 @@ final routerProvider = Provider<GoRouter>((ref) {
             builder: (_, s) => ChatScreen(
               key: ValueKey('${ref.read(sessionProvider).value?.id}/${s.pathParameters['id']}'),
               chatId: s.pathParameters['id']!,
+              // ?msg=<client_msg_id> — открыть на этом сообщении («Показать в чате»).
+              focusMessage: s.uri.queryParameters['msg'],
             ),
             routes: [
               GoRoute(

@@ -11,6 +11,7 @@ import '../../core/text/last_seen.dart';
 import '../../core/text/mentions.dart';
 import '../../widgets/avatar.dart';
 import '../../widgets/panel.dart';
+import '../media/shared_media_screen.dart';
 import '../profile/avatar_picker.dart';
 import 'people_picker.dart';
 
@@ -326,6 +327,7 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
             ],
           ),
           if (chat.about.isNotEmpty) ...[const SizedBox(height: 12), Panel(child: SelectableText(chat.about))],
+          SharedMediaSection(chatId: widget.chatId, title: chat.title),
           if (!channel || admin) ...[
             SectionLabel(channel ? 'Подписчики и администраторы' : 'Участники'),
             Panel(

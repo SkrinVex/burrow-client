@@ -7,9 +7,12 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/theme.dart';
 import '../../core/api/api_client.dart';
 import '../../core/api/models.dart';
+import '../../core/links/link_previewer.dart';
+import '../../core/text/links.dart';
 import '../../core/text/mentions.dart';
 import '../../widgets/avatar.dart';
 import '../../widgets/panel.dart';
+import 'link_preview_card.dart';
 import 'message_bubble.dart' show ReplyPreview;
 import '../voice/recorder.dart';
 import '../voice/voice_widgets.dart';
@@ -21,6 +24,7 @@ import 'uploads.dart';
 /// * «@» — участники чата; выбор вставляет короткий адрес (@bob).
 /// * «@имя:» — серверы, с которыми есть федерация; сначала те, что уже звучали
 ///   в этом чате. Выбор дописывает домен (@bob:other.host).
+/// * Ссылка в тексте — превью страницы (его собирает отправитель); × — отправить без него.
 class Composer extends StatefulWidget {
   const Composer({
     super.key,
@@ -46,7 +50,9 @@ class Composer extends StatefulWidget {
   final ApiClient? api;
   final String myUserId;
   final String myDomain;
-  final ValueChanged<String> onSend;
+
+  /// Отправить текст; [preview] — превью первой ссылки, если его не закрыли.
+  final void Function(String text, LinkPreviewDraft? preview) onSend;
   final VoidCallback onTyping;
   final bool mentionsEnabled;
   final ReplyPreview? reply; // на что отвечаем; плашка над полем
@@ -113,6 +119,12 @@ class _ComposerState extends State<Composer> {
   Object? _query; // MentionQuery или ServerQuery — то, что сейчас подсказываем
   List<_Suggestion> _suggestions = const [];
   List<String>? _servers; // список серверов чата: грузится один раз, фильтруется локально
+
+  // Превью ссылки: для какой ссылки, готовое (null — грузится) и какие закрыли крестиком.
+  String? _linkUrl;
+  LinkPreviewDraft? _link;
+  final _linkClosed = <String>{};
+  Timer? _linkTimer;
 
   static const maxLength = 4096;
   static const _round = UnderlineInputBorder(
@@ -209,11 +221,13 @@ class _ComposerState extends State<Composer> {
   void _rebuild() {
     if (!mounted) return;
     setState(() {});
+    _watchLink();
     if (_uploads.busy) widget.onUploading?.call();
   }
 
   void _onChanged() {
     setState(() {}); // кнопка «отправить» активна только с текстом
+    _watchLink();
     if (_text.text.isNotEmpty) widget.onTyping();
     if (!widget.mentionsEnabled || widget.api == null) return;
     final sel = _text.selection;
@@ -230,6 +244,44 @@ class _ComposerState extends State<Composer> {
       final list = server != null ? await _serverSuggestions(server) : await _userSuggestions(user!);
       if (!mounted || _query != q) return;
       setState(() => _suggestions = list);
+    });
+  }
+
+  /// Первая ссылка в тексте → через 600 мс после последнего изменения грузим превью.
+  /// Не для правки и не для подписи к файлам: превью бывает только у текстовых сообщений.
+  void _watchLink() {
+    final allowed = widget.api != null && widget.editing == null && _uploads.isEmpty;
+    final url = allowed ? firstLink(_text.text) : null;
+    final target = url != null && !_linkClosed.contains(url) ? url : null;
+    if (target == _linkUrl) return;
+    _linkTimer?.cancel();
+    setState(() {
+      _linkUrl = target;
+      _link = null;
+    });
+    if (target == null) return;
+    _linkTimer = Timer(const Duration(milliseconds: 600), () async {
+      final p = await LinkPreviewer.instance.load(target);
+      if (!mounted || _linkUrl != target) return;
+      // Ничего не нашлось — плашку убираем и для этой ссылки больше не показываем.
+      setState(() {
+        if (p == null) {
+          _linkClosed.add(target);
+          _linkUrl = null;
+        }
+        _link = p;
+      });
+    });
+  }
+
+  void _closeLink() {
+    final u = _linkUrl;
+    if (u == null) return;
+    _linkTimer?.cancel();
+    setState(() {
+      _linkClosed.add(u);
+      _linkUrl = null;
+      _link = null;
     });
   }
 
@@ -316,9 +368,10 @@ class _ComposerState extends State<Composer> {
       widget.onSendMedia!(files, t);
       return;
     }
+    final link = _link != null && _linkUrl == _link!.url && t.contains(_link!.url) ? _link : null;
     // Поле очищается в момент отправки — двойной тап не создаст второе сообщение.
     _text.clear();
-    widget.onSend(t);
+    widget.onSend(t, link);
     if (_desktop) _focus.requestFocus();
   }
 
@@ -498,6 +551,7 @@ class _ComposerState extends State<Composer> {
       ..dispose();
     if (_desktop) HardwareKeyboard.instance.removeHandler(_typeAnywhere);
     _debounce?.cancel();
+    _linkTimer?.cancel();
     _draftTimer?.cancel();
     if (_draftDirty) _flushDraft();
     _uploads
@@ -561,6 +615,14 @@ class _ComposerState extends State<Composer> {
             curve: Curves.easeOutCubic,
             alignment: Alignment.bottomCenter,
             child: _uploads.isEmpty ? const SizedBox(width: double.infinity) : UploadStrip(uploads: _uploads),
+          ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.bottomCenter,
+            child: _linkUrl == null
+                ? const SizedBox(width: double.infinity)
+                : ComposerLinkPreview(url: _linkUrl!, preview: _link, onClose: _closeLink),
           ),
           AnimatedSize(
             duration: const Duration(milliseconds: 180),

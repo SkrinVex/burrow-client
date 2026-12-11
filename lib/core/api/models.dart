@@ -371,9 +371,10 @@ class Content {
     this.media = const [],
     this.duration = 0,
     this.waveform = '',
+    this.preview,
   });
 
-  factory Content.text(String text) => Content(type: 'text', text: text);
+  factory Content.text(String text, {LinkPreview? preview}) => Content(type: 'text', text: text, preview: preview);
 
   factory Content.fromJson(Map<String, dynamic> j) => Content(
     type: j['type'] as String? ?? 'text',
@@ -382,6 +383,7 @@ class Content {
     media: [for (final m in (j['media'] as List? ?? const [])) m as String],
     duration: (j['duration'] as num?)?.toInt() ?? 0,
     waveform: j['waveform'] as String? ?? '',
+    preview: j['preview'] is Map<String, dynamic> ? LinkPreview.fromJson(j['preview'] as Map<String, dynamic>) : null,
   );
 
   final String type;
@@ -392,6 +394,15 @@ class Content {
   /// Голосовое: длительность в миллисекундах и форма волны (base64, уровни 0–255).
   final int duration;
   final String waveform;
+
+  /// Карточка ссылки, которую собрал отправитель (получатели сайт не открывают).
+  final LinkPreview? preview;
+
+  /// Карточку показываем, только если ссылка ещё есть в тексте (после правки могла пропасть).
+  LinkPreview? get shownPreview {
+    final p = preview;
+    return p != null && p.url.isNotEmpty && text.contains(p.url) ? p : null;
+  }
 
   /// Уровни громкости 0..1 для рисования волны голосового.
   List<double> get levels {
@@ -410,6 +421,40 @@ class Content {
     if (media.isNotEmpty) 'media': media,
     if (duration > 0) 'duration': duration,
     if (waveform.isNotEmpty) 'waveform': waveform,
+    if (preview != null) 'preview': preview!.toJson(),
+  };
+}
+
+/// Превью ссылки: заголовок, описание и картинка (media id, загружена отправителем).
+class LinkPreview {
+  const LinkPreview({required this.url, this.title = '', this.description = '', this.siteName = '', this.image});
+
+  factory LinkPreview.fromJson(Map<String, dynamic> j) => LinkPreview(
+    url: j['url'] as String? ?? '',
+    title: cleanName(j['title'] as String? ?? ''),
+    description: cleanName(j['description'] as String? ?? '', multiline: true),
+    siteName: cleanName(j['site_name'] as String? ?? ''),
+    image: j['image'] as String?,
+  );
+
+  /// Как ссылка написана в тексте сообщения.
+  final String url;
+  final String title;
+  final String description;
+  final String siteName;
+  final String? image;
+
+  bool get isEmpty => title.isEmpty && description.isEmpty && image == null;
+
+  LinkPreview withImage(String? image) =>
+      LinkPreview(url: url, title: title, description: description, siteName: siteName, image: image);
+
+  Map<String, dynamic> toJson() => {
+    'url': url,
+    if (title.isNotEmpty) 'title': title,
+    if (description.isNotEmpty) 'description': description,
+    if (siteName.isNotEmpty) 'site_name': siteName,
+    if (image != null) 'image': image,
   };
 }
 

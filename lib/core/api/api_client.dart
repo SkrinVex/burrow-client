@@ -14,7 +14,7 @@ abstract interface class BurrowApi {
   Future<List<Message>> history(String chatId, {int? before, int limit});
   Future<Message> send(String chatId, String clientMsgId, Content content, {String? replyTo});
   Future<void> markRead(String chatId, int upTo);
-  Future<Message> edit(String messageId, String text);
+  Future<Message> edit(String messageId, String text, {LinkPreview? preview});
   Future<void> deleteMessage(String messageId, {required bool forAll});
   Future<Message> react(String messageId, String emoji, {required bool on});
 }
@@ -434,12 +434,13 @@ class ApiClient implements BurrowApi {
   });
 
   @override
-  Future<Message> edit(String messageId, String text) => _call(() async {
+  Future<Message> edit(String messageId, String text, {LinkPreview? preview}) => _call(() async {
     final r = await _dio.patch<Map<String, dynamic>>(
       '/messages/${_seg(messageId)}',
       // Без type: сервер сохранит прежний (у фото правится подпись).
+      // Превью передаём, только пока его ссылка есть в тексте, иначе оно пропадает.
       data: {
-        'content': {'text': text},
+        'content': {'text': text, if (preview != null) 'preview': preview.toJson()},
       },
     );
     return Message.fromJson(r.data!);

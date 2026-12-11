@@ -1,5 +1,6 @@
 // Сценарии из docs/10-message-state.md для клиентской стороны.
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:burrow/core/api/api_client.dart';
 import 'package:burrow/core/api/models.dart';
@@ -68,7 +69,7 @@ class FakeApi implements BurrowApi {
   Future<void> markRead(String chatId, int upTo) async {}
 
   @override
-  Future<Message> edit(String messageId, String text) async {
+  Future<Message> edit(String messageId, String text, {LinkPreview? preview}) async {
     final orig = log.lastWhere((e) => e.data['id'] == messageId).data;
     final json = {
       ...orig,
@@ -217,6 +218,27 @@ void main() {
     expect(r, hasLength(1));
     expect(r.single.clientMsgId, id);
     expect(r.single.status, MsgStatus.sent);
+  });
+
+  test('превью ссылки уходит через очередь и переживает отсутствие сети', () async {
+    api.sendError = ApiException(0, 'network', 'нет сети');
+    const preview = LinkPreview(url: 'https://example.org', title: 'Пример');
+    await engine.sendText(chatId, 'см. https://example.org', preview: preview);
+    await engine.pumpOutbox();
+    final queued = Content.fromJson(
+      jsonDecode((await db.select(db.outbox).get()).single.content) as Map<String, dynamic>,
+    );
+    expect(queued.preview?.title, 'Пример');
+    expect(
+      Content.fromJson(jsonDecode((await rows()).single.content) as Map<String, dynamic>).preview?.url,
+      'https://example.org',
+    );
+
+    api.sendError = null;
+    await (db.update(db.outbox)).write(const OutboxCompanion(nextAttemptAt: Value(0)));
+    await engine.pumpOutbox();
+    expect(api.lastContent?.preview?.title, 'Пример');
+    expect(api.lastContent?.preview?.image, isNull);
   });
 
   test('упоминание меня увеличивает счётчик «@», прочитал — сбросился', () async {

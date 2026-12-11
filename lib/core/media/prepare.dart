@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
 import 'package:mime/mime.dart';
@@ -64,4 +65,27 @@ List<int>? _recode(String path) {
     im = img.compositeImage(bg, im);
   }
   return img.encodeJpg(im, quality: 88);
+}
+
+/// Картинка для превью ссылки: до [maxSide] px по длинной стороне, JPEG, без EXIF.
+/// Разбор идёт в отдельном изоляте — большая картинка не подвесит интерфейс.
+/// null — не картинка или не разобралась.
+Future<Uint8List?> shrinkImage(Uint8List bytes, {int maxSide = 800}) =>
+    Isolate.run(() => _shrink(bytes, maxSide)).catchError((Object _) => null);
+
+Uint8List? _shrink(Uint8List bytes, int maxSide) {
+  final src = img.decodeImage(bytes);
+  if (src == null || src.width < 2 || src.height < 2) return null;
+  var im = img.bakeOrientation(src);
+  im.exif = img.ExifData();
+  if (im.width > maxSide || im.height > maxSide) {
+    im = im.width >= im.height
+        ? img.copyResize(im, width: maxSide, interpolation: img.Interpolation.average)
+        : img.copyResize(im, height: maxSide, interpolation: img.Interpolation.average);
+  }
+  if (im.hasAlpha) {
+    final bg = img.Image(width: im.width, height: im.height)..clear(img.ColorRgb8(255, 255, 255));
+    im = img.compositeImage(bg, im);
+  }
+  return img.encodeJpg(im, quality: 85);
 }

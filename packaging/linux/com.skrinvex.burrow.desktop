@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Burrow
+GenericName=Мессенджер
+GenericName[en]=Messenger
+Comment=Мессенджер для своего сервера
+Comment[en]=Messenger for your own server
+Exec=burrow %U
+Icon=com.skrinvex.burrow
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+Keywords=chat;messenger;burrow;чат;мессенджер;
+StartupWMClass=com.skrinvex.burrow
+StartupNotify=true

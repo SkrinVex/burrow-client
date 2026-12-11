@@ -104,7 +104,7 @@ class VoiceRecorder extends ChangeNotifier {
     } catch (e) {
       debugPrint('record: $e');
       return Platform.isLinux
-          ? 'Не удалось начать запись. На Linux нужны ffmpeg и pulseaudio-utils (parec)'
+          ? 'Не удалось начать запись. Нужны ffmpeg и pulseaudio-utils — они ставятся вместе с пакетом .deb'
           : 'Не удалось начать запись';
     }
     if (_disposed) return null; // уберёт start()

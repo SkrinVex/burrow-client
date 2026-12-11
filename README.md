@@ -127,7 +127,7 @@ flutter run -d linux        # или windows, или Android-устройств�
 libgstreamer-plugins-base1.0-dev`, а для хранения сессии — работающий keyring (gnome-keyring или аналог).
 Голосовые на Linux: слушать — GStreamer с `gstreamer1.0-plugins-good` и `gstreamer1.0-libav` (AAC),
 записывать — `ffmpeg` и `pulseaudio-utils` (или PipeWire с `pipewire-pulse`). В обычных дистрибутивах
-с рабочим столом всё это обычно уже стоит.
+с рабочим столом всё это обычно уже стоит, а пакет `.deb` из релиза ставит недостающее сам.
 
 Сервер для разработки поднимается из репозитория [Burrow](https://github.com/SkrinVex/Burrow):
 
@@ -190,6 +190,16 @@ flutter test test/live_server_test.dart
 
 Каждый пуш в `main` собирает Android, Windows и Linux и публикует релиз `v0.1.N` на вкладке
 **Releases**. APK подписан ключом разработчика и ставится поверх прошлой версии.
+
+В релизе:
+
+- Android — APK (arm64 и отдельно armv7);
+- Windows — установщик `…-windows-x64-setup.exe` (Inno Setup: ярлыки на рабочем столе и в «Пуске»,
+  удаление через «Приложения», обновление поверх) и zip без установки; библиотеки Visual C++ лежат рядом с exe;
+- Linux — пакет `.deb` для Ubuntu/Debian/Mint (ставится в `/opt/burrow`, пункт в меню приложений,
+  зависимости голосовых тянет apt) и `tar.gz` для остальных.
+
+Установщики собираются скриптами `packaging/linux/build-deb.sh` и `packaging/windows/burrow.iss`.
 
 Секреты репозитория (**Settings → Secrets and variables → Actions → New repository secret**):
 

@@ -70,9 +70,14 @@ jobs:
           Сборка из коммита $GITHUB_SHA.
 
           - **Android** — \`Burrow-$VERSION.apk\` (почти все телефоны). Для старых 32-битных — \`Burrow-$VERSION-armv7.apk\`. Ставится поверх прошлой версии.
-          - **Windows** — \`Burrow-$VERSION-windows-x64.zip\`: распаковать и запустить \`burrow.exe\`.
-            Windows может предупредить о неизвестном издателе: «Подробнее → Выполнить в любом случае».
-          - **Linux** — \`Burrow-$VERSION-linux-x64.tar.gz\`: распаковать и запустить \`bundle/burrow\`.
+          - **Windows** — установщик \`Burrow-$VERSION-windows-x64-setup.exe\`: ярлык на рабочем столе и в «Пуске»,
+            обновление ставится поверх. Windows может предупредить о неизвестном издателе: «Подробнее → Выполнить в любом случае».
+            Без установки — \`Burrow-$VERSION-windows-x64.zip\`: распаковать и запустить \`burrow.exe\`.
+          - **Linux (Ubuntu, Debian, Mint)** — \`Burrow-$VERSION-linux-amd64.deb\`: открыть двойным щелчком
+            или \`sudo apt install ./Burrow-$VERSION-linux-amd64.deb\`. Всё нужное для голосовых поставится само,
+            Burrow появится в меню приложений.
+          - **Linux, другие дистрибутивы** — \`Burrow-$VERSION-linux-x64.tar.gz\`: распаковать и запустить \`bundle/burrow\`
+            (для голосовых нужны GStreamer с libav, ffmpeg и pulseaudio-utils).
           NOTES
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft \
             --target "$GITHUB_SHA" --title "Burrow $VERSION" --notes-file notes.md
@@ -154,6 +159,13 @@ jobs:
             --dart-define=BURROW_VERSION="$VERSION"
           mkdir -p dist
           tar -C build/linux/x64/release -czf "dist/Burrow-$VERSION-linux-x64.tar.gz" bundle
+      - name: пакет .deb
+        run: |
+          bash packaging/linux/build-deb.sh "$VERSION" build/linux/x64/release/bundle dist
+          dpkg-deb -I "dist/Burrow-$VERSION-linux-amd64.deb"
+          # Проверка: пакет ставится и тянет зависимости голосовых.
+          sudo apt-get install -y "./dist/Burrow-$VERSION-linux-amd64.deb"
+          test -x /usr/bin/burrow && command -v ffmpeg && command -v parecord
       - name: в релиз
         if: needs.prepare.outputs.publish == 'true'
         env:
@@ -179,8 +191,22 @@ jobs:
           flutter build windows --release `
             --build-name="$env:VERSION" --build-number="$env:BUILD_NUMBER" `
             --dart-define=BURROW_VERSION="$env:VERSION"
+          # Библиотеки Visual C++ рядом с exe: без них на чистой Windows «не найден VCRUNTIME140.dll».
+          foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+            Copy-Item "$env:WINDIR\System32\$dll" build/windows/x64/runner/Release/
+          }
           New-Item -ItemType Directory -Force dist | Out-Null
           Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath "dist/Burrow-$env:VERSION-windows-x64.zip"
+      - name: установщик
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+          }
+          & $iscc /Qp "/DAppVersion=$env:VERSION" "/DSourceDir=$PWD\build\windows\x64\runner\Release" "/DOutDir=$PWD\dist" packaging\windows\burrow.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem dist
       - name: в релиз
         if: needs.prepare.outputs.publish == 'true'
         env:

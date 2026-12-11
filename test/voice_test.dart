@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:burrow/core/api/models.dart';
 import 'package:burrow/core/sync/sync_engine.dart';
 import 'package:burrow/features/voice/recorder.dart';
+import 'package:burrow/features/voice/voice_widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -28,5 +29,24 @@ void main() {
     expect(formatDuration(7000), '0:07');
     expect(formatDuration(85000), '1:25');
     expect(formatDuration(3723000), '1:02:03');
+  });
+
+  test('живая волна: громкость подтягивается плавно, без скачков', () {
+    final rec = VoiceRecorder()..level = 1;
+    final m = VoiceMeter(rec);
+    var t = Duration.zero;
+    m.tick(t);
+    final first = m.level;
+    expect(first, greaterThan(0));
+    expect(first, lessThan(0.5), reason: 'за один кадр не прыгает до конца');
+    for (var i = 0; i < 30; i++) {
+      t += const Duration(microseconds: 16667);
+      m.tick(t);
+    }
+    expect(m.level, greaterThan(0.99), reason: 'за полсекунды догоняет');
+    rec.level = 0;
+    t += const Duration(microseconds: 16667);
+    m.tick(t);
+    expect(m.level, greaterThan(0.8), reason: 'вниз — мягче, чем вверх');
   });
 }

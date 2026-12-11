@@ -98,6 +98,17 @@ class _ComposerState extends State<Composer> {
   String? _voiceError;
   VoiceRecording? _voiceFailed; // не отправилось — можно повторить
   bool _recWasOn = false;
+  Timer? _recTyping; // «записывает голосовое» собеседнику, пока идёт запись
+
+  // Запись «как в Telegram»: держишь — пишет, отпустил — ушло, влево — отмена, вверх — фиксация.
+  bool _holding = false;
+  bool _locked = false;
+  bool _tapLocked = false; // нажали на «отправить» в зафиксированной записи
+  DateTime? _downAt;
+  int? _heldMs; // сколько держали до отпускания
+  final _drag = ValueNotifier<Offset>(Offset.zero);
+  static const _cancelAt = 120.0;
+  static const _lockAt = 90.0;
   Timer? _debounce;
   Object? _query; // MentionQuery или ServerQuery — то, что сейчас подсказываем
   List<_Suggestion> _suggestions = const [];
@@ -312,11 +323,107 @@ class _ComposerState extends State<Composer> {
   }
 
   void _onRecorder() {
-    if (_recorder.recording) widget.onRecording?.call();
     if (_recorder.recording != _recWasOn) {
       _recWasOn = _recorder.recording;
-      setState(() {});
+      _recTyping?.cancel();
+      if (_recorder.recording) {
+        widget.onRecording?.call();
+        _recTyping = Timer.periodic(const Duration(seconds: 3), (_) => widget.onRecording?.call());
+      } else {
+        _locked = false;
+        _holding = false;
+        _drag.value = Offset.zero;
+      }
+      if (mounted) setState(() {});
     }
+  }
+
+  void _micDown() {
+    if (_recorder.recording) {
+      // Зафиксированная запись: кнопка стала «отправить».
+      _tapLocked = _locked;
+      return;
+    }
+    if (_voiceFailed != null || _voiceSending) return;
+    setState(() {
+      _holding = true;
+      _locked = false;
+    });
+    _drag.value = Offset.zero;
+    _downAt = DateTime.now();
+    _heldMs = null;
+    unawaited(HapticFeedback.lightImpact());
+    unawaited(
+      _startVoice().then((_) {
+        // Отпустили, пока включался микрофон (или спрашивали разрешение).
+        if (mounted && _recorder.recording && !_holding && !_locked) _release();
+      }),
+    );
+  }
+
+  void _micMove(Offset d) {
+    if (!_holding || _locked) return;
+    _drag.value = Offset(d.dx.clamp(-double.infinity, 0.0), d.dy.clamp(-double.infinity, 0.0));
+    if (!_recorder.recording) return;
+    if (d.dx < -_cancelAt) {
+      unawaited(HapticFeedback.mediumImpact());
+      setState(() => _holding = false);
+      _drag.value = Offset.zero;
+      unawaited(_recorder.cancel());
+    } else if (d.dy < -_lockAt) {
+      unawaited(HapticFeedback.mediumImpact());
+      setState(() {
+        _holding = false;
+        _locked = true;
+      });
+      _drag.value = Offset.zero;
+    }
+  }
+
+  void _micUp() {
+    if (_tapLocked) {
+      _tapLocked = false;
+      unawaited(_sendVoice());
+      return;
+    }
+    if (!_holding) return;
+    _heldMs = DateTime.now().difference(_downAt ?? DateTime.now()).inMilliseconds;
+    setState(() => _holding = false);
+    _drag.value = Offset.zero;
+    _release();
+  }
+
+  /// Палец отобрала система (звонок, жест): длинную запись не теряем — фиксируем.
+  void _micPointerCancel() {
+    _tapLocked = false;
+    if (!_holding) return;
+    _holding = false;
+    _drag.value = Offset.zero;
+    if (_recorder.recording && _recorder.elapsed.inMilliseconds > 1000) {
+      setState(() => _locked = true);
+    } else {
+      setState(() {});
+      unawaited(_recorder.cancel());
+    }
+  }
+
+  void _release() {
+    if (!_recorder.recording) return; // ещё включается — решим, когда включится
+    final held = _heldMs ?? 0;
+    if (held < 350) {
+      // Просто нажали: подсказываем, как записывать.
+      unawaited(_recorder.cancel());
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('Удерживайте микрофон, чтобы записать. Отпустите — отправится, вверх — без рук'),
+            duration: Duration(seconds: 3),
+          ),
+        );
+      return;
+    }
+    unawaited(_sendVoice());
   }
 
   Future<void> _startVoice() async {
@@ -338,6 +445,7 @@ class _ComposerState extends State<Composer> {
     }
     final err = await _recorder.start();
     if (err != null && mounted) {
+      setState(() => _holding = false);
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
     }
   }
@@ -383,6 +491,8 @@ class _ComposerState extends State<Composer> {
 
   @override
   void dispose() {
+    _recTyping?.cancel();
+    _drag.dispose();
     _recorder
       ..removeListener(_onRecorder)
       ..dispose();
@@ -465,72 +575,85 @@ class _ComposerState extends State<Composer> {
                   )
                 : const SizedBox(width: double.infinity),
           ),
-          if (_recorder.recording)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 10, 10, 10),
-              child: RecordingRow(recorder: _recorder, onCancel: _recorder.cancel, onSend: _sendVoice),
-            )
-          else
-            Padding(
-              padding: EdgeInsets.fromLTRB(canAttach ? 4 : 12, 10, 10, 10),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  if (canAttach)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 2),
-                      child: IconButton(
-                        tooltip: 'Прикрепить',
-                        iconSize: 26,
-                        onPressed: _uploads.items.length >= 10 ? null : _attach,
-                        icon: const Icon(Icons.attach_file_rounded),
+          Padding(
+            padding: EdgeInsets.fromLTRB(_recorder.recording || canAttach ? 4 : 12, 10, 10, 10),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(
+                  child: _recorder.recording
+                      ? RecordingRow(
+                          recorder: _recorder,
+                          locked: _locked,
+                          drag: _drag,
+                          cancelAt: _cancelAt,
+                          onCancel: _recorder.cancel,
+                        )
+                      : Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            if (canAttach)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 2),
+                                child: IconButton(
+                                  tooltip: 'Прикрепить',
+                                  iconSize: 26,
+                                  onPressed: _uploads.items.length >= 10 ? null : _attach,
+                                  icon: const Icon(Icons.attach_file_rounded),
+                                ),
+                              ),
+                            Expanded(
+                              child: TextField(
+                                controller: _text,
+                                focusNode: _focus,
+                                minLines: 1,
+                                maxLines: 6,
+                                maxLength: maxLength,
+                                buildCounter: (_, {required currentLength, required isFocused, required maxLength}) =>
+                                    currentLength > maxLength! - 200 ? Text('${maxLength - currentLength}') : null,
+                                textCapitalization: TextCapitalization.sentences,
+                                decoration: InputDecoration(
+                                  hintText: _uploads.isEmpty ? 'Сообщение' : 'Подпись',
+                                  border: _round,
+                                  enabledBorder: _round,
+                                  focusedBorder: _round,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                ),
+                const SizedBox(width: 8),
+                if (canVoice || _recorder.recording || _holding)
+                  HoldMic(
+                    recorder: _recorder,
+                    holding: _holding,
+                    locked: _locked,
+                    drag: _drag,
+                    lockAt: _lockAt,
+                    onDown: _micDown,
+                    onMove: _micMove,
+                    onUp: _micUp,
+                    onCancelPointer: _micPointerCancel,
+                  )
+                else
+                  AnimatedScale(
+                    scale: canSend ? 1 : 0.88,
+                    duration: const Duration(milliseconds: 160),
+                    child: IconButton.filled(
+                      tooltip: 'Отправить',
+                      iconSize: 24,
+                      style: IconButton.styleFrom(
+                        minimumSize: const Size(52, 52),
+                        disabledBackgroundColor: s.surfaceContainerHigh,
                       ),
-                    ),
-                  Expanded(
-                    child: TextField(
-                      controller: _text,
-                      focusNode: _focus,
-                      minLines: 1,
-                      maxLines: 6,
-                      maxLength: maxLength,
-                      buildCounter: (_, {required currentLength, required isFocused, required maxLength}) =>
-                          currentLength > maxLength! - 200 ? Text('${maxLength - currentLength}') : null,
-                      textCapitalization: TextCapitalization.sentences,
-                      decoration: InputDecoration(
-                        hintText: _uploads.isEmpty ? 'Сообщение' : 'Подпись',
-                        border: _round,
-                        enabledBorder: _round,
-                        focusedBorder: _round,
-                      ),
+                      onPressed: canSend ? _send : null,
+                      icon: Icon(widget.editing != null ? Icons.check_rounded : Icons.arrow_upward_rounded),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  if (canVoice)
-                    IconButton.filledTonal(
-                      tooltip: 'Записать голосовое',
-                      iconSize: 26,
-                      style: IconButton.styleFrom(minimumSize: const Size(52, 52)),
-                      onPressed: _startVoice,
-                      icon: const Icon(Icons.mic_rounded),
-                    )
-                  else
-                    AnimatedScale(
-                      scale: canSend ? 1 : 0.88,
-                      duration: const Duration(milliseconds: 160),
-                      child: IconButton.filled(
-                        tooltip: 'Отправить',
-                        iconSize: 24,
-                        style: IconButton.styleFrom(
-                          minimumSize: const Size(52, 52),
-                          disabledBackgroundColor: s.surfaceContainerHigh,
-                        ),
-                        onPressed: canSend ? _send : null,
-                        icon: Icon(widget.editing != null ? Icons.check_rounded : Icons.arrow_upward_rounded),
-                      ),
-                    ),
-                ],
-              ),
+              ],
             ),
+          ),
         ],
       ),
     );

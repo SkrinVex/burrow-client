@@ -1,4 +1,8 @@
+import 'dart:io' show Platform;
 import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/scheduler.dart' show Ticker;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -289,59 +293,441 @@ class NowPlayingBar extends StatelessWidget {
   }
 }
 
-/// Строка записи вместо поля ввода: удалить, таймер с красной точкой, живая волна, отправить.
-class RecordingRow extends StatelessWidget {
-  const RecordingRow({super.key, required this.recorder, required this.onCancel, required this.onSend});
+/// Живая громкость для записи: каждый кадр плавно подтягивается к последнему
+/// измерению и раз в [slot] откладывает полоску в историю. Волна едет по кадрам,
+/// а не по приходу измерений — поэтому ровно, даже если микрофон отдаёт их рывками.
+class VoiceMeter extends ChangeNotifier {
+  VoiceMeter(this.recorder);
 
   final VoiceRecorder recorder;
+  static const slot = Duration(milliseconds: 90);
+  static const keep = 160;
+
+  /// Сглаженная громкость 0..1.
+  double level = 0;
+
+  /// Отложенные полоски, новые — в конце.
+  final bars = <double>[];
+
+  /// Доля текущего слота 0..1 — на столько волна уже сдвинулась влево.
+  double phase = 0;
+
+  /// Самое громкое в текущем слоте — это будущая полоска.
+  double peak = 0;
+
+  Duration elapsed = Duration.zero;
+  Duration _last = Duration.zero;
+  int _slots = 0;
+
+  void reset() {
+    level = 0;
+    peak = 0;
+    phase = 0;
+    bars.clear();
+    _slots = 0;
+    _last = Duration.zero;
+    elapsed = Duration.zero;
+  }
+
+  void tick(Duration t) {
+    final dt = _last == Duration.zero ? 1 / 60 : (t - _last).inMicroseconds / 1e6;
+    _last = t;
+    final target = recorder.level;
+    // Вверх — быстро, вниз — мягче: как стрелка индикатора.
+    final k = 1 - math.exp(-dt / (target > level ? 0.045 : 0.14));
+    level += (target - level) * k;
+    elapsed = recorder.elapsed;
+    final ms = elapsed.inMilliseconds;
+    final n = ms ~/ slot.inMilliseconds;
+    if (n > _slots + 40) _slots = n; // долго не было кадров — не догоняем рывком
+    while (_slots < n) {
+      bars.add(peak);
+      peak = level;
+      _slots++;
+    }
+    if (bars.length > keep) bars.removeRange(0, bars.length - keep);
+    peak = math.max(peak, level);
+    phase = (ms % slot.inMilliseconds) / slot.inMilliseconds;
+    notifyListeners();
+  }
+}
+
+class _LiveWavePainter extends CustomPainter {
+  _LiveWavePainter(this.meter, this.color) : super(repaint: meter);
+
+  final VoiceMeter meter;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const bar = 3.0, step = 5.5;
+    final p = Paint()
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = bar
+      ..color = color;
+    final mid = size.height / 2;
+    void draw(double x, double v, double alpha) {
+      if (x < -bar || x > size.width) return;
+      final h = math.max(3.0, math.min(size.height, 3 + v * (size.height - 3)));
+      p.color = color.withValues(alpha: alpha);
+      canvas.drawLine(Offset(x, mid - h / 2 + 1.5), Offset(x, mid + h / 2 - 1.5), p);
+    }
+
+    // Новая полоска появляется у правого края и вместе с историей плавно едет влево:
+    // за слот — ровно на один шаг, так что смена слота не видна.
+    final right = size.width - bar / 2;
+    final ph = meter.phase;
+    draw(right - ph * step, meter.peak, 1);
+    final b = meter.bars;
+    for (var i = b.length - 1, k = 1; i >= 0; i--, k++) {
+      final x = right - (k + ph) * step;
+      if (x < -bar) break;
+      draw(x, b[i], ((x + 8) / 40).clamp(0.0, 1.0)); // у левого края — в прозрачность
+    }
+  }
+
+  @override
+  bool shouldRepaint(_LiveWavePainter o) => o.meter != meter || o.color != color;
+}
+
+/// Строка записи вместо поля ввода. Пока палец держит микрофон — таймер, волна и
+/// «влево — отмена»; после фиксации (потянули вверх) — корзина слева.
+class RecordingRow extends StatefulWidget {
+  const RecordingRow({
+    super.key,
+    required this.recorder,
+    required this.locked,
+    required this.drag,
+    required this.onCancel,
+    this.cancelAt = 120,
+  });
+
+  final VoiceRecorder recorder;
+  final bool locked;
+
+  /// Насколько палец ушёл от кнопки (x ≤ 0 — влево).
+  final ValueListenable<Offset> drag;
   final VoidCallback onCancel;
-  final VoidCallback onSend;
+  final double cancelAt;
+
+  @override
+  State<RecordingRow> createState() => _RecordingRowState();
+}
+
+class _RecordingRowState extends State<RecordingRow> with SingleTickerProviderStateMixin {
+  late final _meter = VoiceMeter(widget.recorder);
+  late final Ticker _ticker;
+  final _time = ValueNotifier<int>(0);
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker = createTicker(_meter.tick)..start();
+    _meter.addListener(() => _time.value = _meter.elapsed.inSeconds);
+  }
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    _meter.dispose();
+    _time.dispose();
+    super.dispose();
+  }
+
+  static bool get _touch => Platform.isAndroid || Platform.isIOS;
 
   @override
   Widget build(BuildContext context) {
     final s = Theme.of(context).colorScheme;
-    return ListenableBuilder(
-      listenable: recorder,
-      builder: (context, _) {
-        final left = recorder.maxSeconds - recorder.elapsed.inSeconds;
-        final recent = recorder.levels.length > 48
-            ? recorder.levels.sublist(recorder.levels.length - 48)
-            : recorder.levels;
+    final timer = ValueListenableBuilder<int>(
+      valueListenable: _time,
+      builder: (context, sec, _) {
+        final left = widget.recorder.maxSeconds - sec;
         return Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            IconButton(
-              tooltip: 'Удалить запись',
-              iconSize: 26,
-              onPressed: onCancel,
-              icon: Icon(Icons.delete_outline_rounded, color: s.error),
-            ),
-            const _RecDot(),
-            const SizedBox(width: 8),
             Text(
-              formatDuration(recorder.elapsed.inMilliseconds),
+              formatDuration(sec * 1000),
               style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()], fontWeight: FontWeight.w600),
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: VoiceWave(levels: recent, progress: 1, active: s.primary, idle: s.primary, height: 32),
-            ),
             if (left <= 30) ...[
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               Text('ещё $left с', style: TextStyle(color: s.error, fontSize: 12)),
             ],
-            const SizedBox(width: 8),
-            IconButton.filled(
-              tooltip: 'Отправить голосовое',
-              iconSize: 24,
-              style: IconButton.styleFrom(minimumSize: const Size(52, 52)),
-              onPressed: onSend,
-              icon: const Icon(Icons.arrow_upward_rounded),
-            ),
           ],
         );
       },
     );
+    final wave = SizedBox(
+      height: 32,
+      child: RepaintBoundary(
+        child: CustomPaint(painter: _LiveWavePainter(_meter, s.primary), size: Size.infinite),
+      ),
+    );
+    return SizedBox(
+      height: 52,
+      child: Row(
+        children: [
+          if (widget.locked)
+            IconButton(
+              tooltip: 'Удалить запись',
+              iconSize: 26,
+              onPressed: widget.onCancel,
+              icon: Icon(Icons.delete_outline_rounded, color: s.error),
+            )
+          else
+            const SizedBox(width: 14),
+          const _RecDot(),
+          const SizedBox(width: 8),
+          timer,
+          const SizedBox(width: 12),
+          Expanded(child: wave),
+          if (!widget.locked)
+            ValueListenableBuilder<Offset>(
+              valueListenable: widget.drag,
+              builder: (context, d, _) {
+                final pull = (-d.dx / widget.cancelAt).clamp(0.0, 1.0);
+                return Transform.translate(
+                  offset: Offset(d.dx * 0.6, 0),
+                  child: Opacity(
+                    opacity: 1 - pull * 0.8,
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 10, right: 4),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.chevron_left_rounded, size: 20, color: s.onSurfaceVariant),
+                          Text(
+                            _touch ? 'Отмена' : 'Влево — отмена',
+                            style: TextStyle(color: s.onSurfaceVariant, fontSize: 13),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+        ],
+      ),
+    );
   }
+}
+
+/// Кнопка микрофона «как в Telegram»: зажал — пишет, отпустил — отправил,
+/// увёл влево — отмена, вверх — запись фиксируется и пальцы свободны.
+/// Сами решения принимает владелец по событиям [onDown]/[onMove]/[onUp];
+/// здесь — кнопка и, пока держат, большой круг и замок над ней (в Overlay,
+/// чтобы не обрезались краем панели).
+class HoldMic extends StatefulWidget {
+  const HoldMic({
+    super.key,
+    required this.recorder,
+    required this.holding,
+    required this.locked,
+    required this.drag,
+    required this.onDown,
+    required this.onMove,
+    required this.onUp,
+    required this.onCancelPointer,
+    this.lockAt = 90,
+  });
+
+  final VoiceRecorder recorder;
+  final bool holding;
+  final bool locked;
+  final ValueListenable<Offset> drag;
+  final VoidCallback onDown;
+  final ValueChanged<Offset> onMove;
+  final VoidCallback onUp;
+  final VoidCallback onCancelPointer;
+  final double lockAt;
+
+  @override
+  State<HoldMic> createState() => _HoldMicState();
+}
+
+class _HoldMicState extends State<HoldMic> with SingleTickerProviderStateMixin {
+  final _link = LayerLink();
+  final _portal = OverlayPortalController();
+  late final Ticker _ticker = createTicker(_tick);
+  final _level = ValueNotifier<double>(0);
+  Offset? _start;
+  Duration _last = Duration.zero;
+
+  void _tick(Duration t) {
+    final dt = _last == Duration.zero ? 1 / 60 : (t - _last).inMicroseconds / 1e6;
+    _last = t;
+    final target = widget.recorder.recording ? widget.recorder.level : 0.0;
+    _level.value += (target - _level.value) * (1 - math.exp(-dt / 0.08));
+  }
+
+  @override
+  void didUpdateWidget(HoldMic old) {
+    super.didUpdateWidget(old);
+    // Показывать/прятать Overlay во время сборки кадра нельзя — после кадра.
+    if (old.holding != widget.holding || old.locked != widget.locked) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _sync());
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _sync());
+  }
+
+  void _sync() {
+    if (!mounted) return;
+    final show = widget.holding && !widget.locked;
+    if (show && !_portal.isShowing) {
+      _portal.show();
+      _last = Duration.zero;
+      if (!_ticker.isActive) _ticker.start();
+    } else if (!show && _portal.isShowing) {
+      _portal.hide();
+      _ticker.stop();
+      _level.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    _level.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = Theme.of(context).colorScheme;
+    final button = Container(
+      width: 52,
+      height: 52,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: widget.locked ? s.primary : (widget.holding ? Colors.transparent : s.secondaryContainer),
+      ),
+      child: Icon(
+        widget.locked ? Icons.arrow_upward_rounded : Icons.mic_rounded,
+        size: widget.locked ? 24 : 26,
+        color: widget.locked ? s.onPrimary : (widget.holding ? Colors.transparent : s.onSecondaryContainer),
+        semanticLabel: widget.locked ? 'Отправить голосовое' : 'Записать голосовое: удерживайте',
+      ),
+    );
+    return CompositedTransformTarget(
+      link: _link,
+      child: OverlayPortal(
+        controller: _portal,
+        overlayChildBuilder: (context) => _overlay(context, s),
+        child: Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: (e) {
+            _start = e.position;
+            widget.onDown();
+          },
+          onPointerMove: (e) {
+            final st = _start;
+            if (st != null) widget.onMove(e.position - st);
+          },
+          onPointerUp: (_) {
+            _start = null;
+            widget.onUp();
+          },
+          onPointerCancel: (_) {
+            _start = null;
+            widget.onCancelPointer();
+          },
+          child: MouseRegion(cursor: SystemMouseCursors.click, child: button),
+        ),
+      ),
+    );
+  }
+
+  // Align: в Overlay ребёнок иначе растягивается на весь экран, и смещение уезжает.
+  Widget _overlay(BuildContext context, ColorScheme s) => Align(
+    alignment: Alignment.topLeft,
+    child: CompositedTransformFollower(
+      link: _link,
+      // Коробка 120×260: внизу круг (центр — на кнопке), над ним замок.
+      targetAnchor: Alignment.center,
+      followerAnchor: const Alignment(0, (200 / 260) * 2 - 1),
+      child: IgnorePointer(
+        child: SizedBox(
+          width: 120,
+          height: 260,
+          child: ValueListenableBuilder<Offset>(
+            valueListenable: widget.drag,
+            builder: (context, d, _) {
+              final up = (-d.dy / widget.lockAt).clamp(0.0, 1.0);
+              return Stack(
+                clipBehavior: Clip.none,
+                alignment: Alignment.bottomCenter,
+                children: [
+                  // Замок над кнопкой: тянешь вверх — подъезжает и закрывается.
+                  Positioned(
+                    top: 6 + (1 - up) * 22,
+                    child: Opacity(
+                      opacity: 0.75 + up * 0.25,
+                      child: Container(
+                        width: 40,
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        decoration: BoxDecoration(
+                          color: s.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(20),
+                          boxShadow: const [BoxShadow(blurRadius: 8, color: Color(0x33000000))],
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(up >= 1 ? Icons.lock_rounded : Icons.lock_open_rounded, size: 20, color: s.primary),
+                            const SizedBox(height: 4),
+                            Icon(Icons.keyboard_arrow_up_rounded, size: 18, color: s.onSurfaceVariant),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  // Большой круг под пальцем «дышит» громкостью.
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    top: 140,
+                    height: 120,
+                    child: Transform.translate(
+                      offset: Offset(d.dx.clamp(-140.0, 0.0) * 0.35, d.dy.clamp(-widget.lockAt, 0.0) * 0.5),
+                      child: ValueListenableBuilder<double>(
+                        valueListenable: _level,
+                        builder: (context, v, _) => Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            Container(
+                              width: 84 + v * 36,
+                              height: 84 + v * 36,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: s.primary.withValues(alpha: 0.22),
+                              ),
+                            ),
+                            Container(
+                              width: 84,
+                              height: 84,
+                              decoration: BoxDecoration(shape: BoxShape.circle, color: s.primary),
+                              child: Icon(Icons.mic_rounded, size: 34, color: s.onPrimary),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 class _RecDot extends StatefulWidget {

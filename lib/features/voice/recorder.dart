@@ -38,7 +38,12 @@ class VoiceRecorder extends ChangeNotifier {
   String _mime = 'audio/mp4';
 
   bool recording = false;
-  Duration elapsed = Duration.zero;
+
+  /// Сколько уже пишем — считается от часов, а не от событий: таймер не дёргается.
+  Duration get elapsed => recording && _startedAt != null ? DateTime.now().difference(_startedAt!) : Duration.zero;
+
+  /// Текущая громкость 0..1 (последнее измерение) — для плавной живой волны.
+  double level = 0;
 
   /// Самая длинная запись, секунд (из /media/limits сервера).
   int maxSeconds = 900;
@@ -110,16 +115,16 @@ class VoiceRecorder extends ChangeNotifier {
     if (_disposed) return null; // уберёт start()
     recording = true;
     levels.clear();
-    elapsed = Duration.zero;
+    level = 0;
     _startedAt = DateTime.now();
-    _amp = rec.onAmplitudeChanged(const Duration(milliseconds: 100)).listen((a) {
+    // Экран не перерисовываем на каждое измерение: волну рисует свой тикер
+    // каждый кадр, сглаживая значения, — так она идёт ровно.
+    _amp = rec.onAmplitudeChanged(const Duration(milliseconds: 50)).listen((a) {
       // dBFS: −50 и тише — тишина, 0 — максимум.
-      levels.add(((a.current + 50) / 50).clamp(0.0, 1.0));
-      notifyListeners();
+      level = ((a.current + 50) / 50).clamp(0.0, 1.0);
+      levels.add(level);
     });
-    _tick = Timer.periodic(const Duration(milliseconds: 200), (_) {
-      elapsed = DateTime.now().difference(_startedAt!);
-      notifyListeners();
+    _tick = Timer.periodic(const Duration(milliseconds: 250), (_) {
       if (elapsed.inSeconds >= maxSeconds) onLimit?.call();
     });
     notifyListeners();

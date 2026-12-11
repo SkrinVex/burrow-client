@@ -346,6 +346,9 @@ class ApiClient implements BurrowApi {
       cancelToken: cancel,
       options: Options(receiveTimeout: const Duration(hours: 2)),
     );
+    // На Windows rename не заменяет существующий файл.
+    final dst = File(path);
+    if (await dst.exists()) await dst.delete();
     await File(tmp).rename(path);
   });
 

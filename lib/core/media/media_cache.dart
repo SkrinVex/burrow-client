@@ -16,8 +16,9 @@ class MediaCache {
   final Future<Directory> Function() _root;
   final _inflight = <String, Future<File>>{};
 
+  // Без «:» — в именах файлов Windows он запрещён (а id аккаунта — «имя:сервер»).
   static String _safe(String s) {
-    final t = s.replaceAll(RegExp(r'[^A-Za-z0-9_.:-]'), '_');
+    final t = s.replaceAll(RegExp(r'[^A-Za-z0-9_.-]'), '_');
     // «..» и пустое имя не должны выводить за пределы папки кеша.
     return t.isEmpty || t.startsWith('.') ? '_$t' : t;
   }
@@ -52,5 +53,10 @@ class MediaCache {
   static Future<void> wipe(String accountId) async {
     final d = await dirFor(accountId);
     if (await d.exists()) await d.delete(recursive: true);
+    // Папка из прошлых версий, где «:» в имени ещё оставался (Android, Linux).
+    if (!Platform.isWindows) {
+      final old = Directory('${d.parent.path}/${accountId.replaceAll(RegExp(r'[^A-Za-z0-9_.:-]'), '_')}');
+      if (old.path != d.path && await old.exists()) await old.delete(recursive: true);
+    }
   }
 }

@@ -184,20 +184,28 @@ class _FileTileState extends State<_FileTile> {
     });
   }
 
-  Future<void> _open() async {
+  /// Как в Telegram: первое нажатие скачивает, следующее — открывает.
+  Future<void> _tap() async {
     final c = widget.cache;
     if (c == null || _progress != null) return;
+    if (_have) {
+      try {
+        final f = await c.get(widget.a.id);
+        if (mounted) await openExternally(context, widget.a, f);
+      } catch (_) {
+        if (mounted) setState(() => _have = false);
+      }
+      return;
+    }
     setState(() => _progress = 0);
     try {
-      final f = await c.get(
+      await c.get(
         widget.a.id,
         onProgress: (got, total) {
           if (mounted && total > 0) setState(() => _progress = got / total);
         },
       );
-      if (!mounted) return;
-      setState(() => _have = true);
-      await openExternally(context, widget.a, f);
+      if (mounted) setState(() => _have = true);
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Не удалось скачать файл')));
     } finally {
@@ -211,7 +219,7 @@ class _FileTileState extends State<_FileTile> {
     final p = _progress;
     return InkWell(
       borderRadius: BorderRadius.circular(12),
-      onTap: _open,
+      onTap: _tap,
       onLongPress: () => saveAs(context, widget.a, widget.cache),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
@@ -223,15 +231,23 @@ class _FileTileState extends State<_FileTile> {
               child: Stack(
                 alignment: Alignment.center,
                 children: [
+                  // Сплошной круг: иконка видна и в своём (цветном), и в чужом пузыре.
                   CircleAvatar(
                     radius: 22,
-                    backgroundColor: t.colorScheme.primary.withValues(alpha: 0.16),
-                    child: Icon(
-                      p != null ? Icons.close_rounded : (_have ? iconFor(widget.a.mime) : Icons.download_rounded),
-                      color: t.colorScheme.primary,
-                    ),
+                    backgroundColor: t.colorScheme.primary,
+                    child: p != null
+                        ? null
+                        : Icon(_have ? iconFor(widget.a.mime) : Icons.download_rounded, color: t.colorScheme.onPrimary),
                   ),
-                  if (p != null) CircularProgressIndicator(value: p > 0 ? p : null, strokeWidth: 3),
+                  if (p != null)
+                    SizedBox.square(
+                      dimension: 30,
+                      child: CircularProgressIndicator(
+                        value: p > 0 ? p : null,
+                        strokeWidth: 3,
+                        color: t.colorScheme.onPrimary,
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -247,7 +263,11 @@ class _FileTileState extends State<_FileTile> {
                     style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
                   Text(
-                    p != null ? '${(p * 100).round()}% · ${formatSize(widget.a.size)}' : formatSize(widget.a.size),
+                    p != null
+                        ? '${(p * 100).round()}% · ${formatSize(widget.a.size)}'
+                        : _have
+                        ? '${formatSize(widget.a.size)} · открыть'
+                        : formatSize(widget.a.size),
                     style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
                   ),
                 ],

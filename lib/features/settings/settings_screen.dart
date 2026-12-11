@@ -66,7 +66,7 @@ class SettingsScreen extends ConsumerWidget {
           const SectionLabel('Аккаунт'),
           Panel(
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-            onTap: () => ref.read(sessionProvider.notifier).logout(),
+            onTap: () => _confirmLogout(context, ref),
             child: Row(
               children: [
                 Icon(Icons.logout_rounded, color: t.colorScheme.error),
@@ -88,4 +88,26 @@ class SettingsScreen extends ConsumerWidget {
       ),
     );
   }
+}
+
+Future<void> _confirmLogout(BuildContext context, WidgetRef ref) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Выйти из аккаунта?'),
+      content: const Text(
+        'Переписка и скачанные файлы будут удалены с этого устройства. На сервере всё останется — '
+        'после входа история загрузится снова.',
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Отмена')),
+        TextButton(
+          onPressed: () => Navigator.pop(context, true),
+          style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
+          child: const Text('Выйти'),
+        ),
+      ],
+    ),
+  );
+  if (ok == true) await ref.read(sessionProvider.notifier).logout();
 }

@@ -35,12 +35,19 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/login',
         builder: (_, s) => s.extra is ServerInfo ? LoginScreen(server: s.extra! as ServerInfo) : const ServerScreen(),
       ),
-      GoRoute(path: '/', builder: (_, _) => const ChatsScreen()),
-      GoRoute(path: '/new', builder: (_, _) => const NewChatScreen()),
-      GoRoute(path: '/settings', builder: (_, _) => const SettingsScreen()),
+      // Остальные экраны вложены в список чатов: даже открытый из уведомления чат
+      // лежит поверх списка, и «назад» ведёт туда, как в Telegram.
       GoRoute(
-        path: '/chat/:id',
-        builder: (_, s) => ChatScreen(chatId: s.pathParameters['id']!),
+        path: '/',
+        builder: (_, _) => const ChatsScreen(),
+        routes: [
+          GoRoute(path: 'new', builder: (_, _) => const NewChatScreen()),
+          GoRoute(path: 'settings', builder: (_, _) => const SettingsScreen()),
+          GoRoute(
+            path: 'chat/:id',
+            builder: (_, s) => ChatScreen(chatId: s.pathParameters['id']!),
+          ),
+        ],
       ),
     ],
   );

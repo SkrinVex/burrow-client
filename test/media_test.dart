@@ -66,4 +66,11 @@ void main() {
       expect(d.path.split('/').last.startsWith('.'), isFalse, reason: id);
     }
   });
+
+  test('в пути кеша нет символов, запрещённых в Windows', () async {
+    final d = await MediaCache.dirFor('alice:burrow.nyxora.top', root: () async => Directory.systemTemp);
+    final name = d.path.split('/').last;
+    expect(name, isNot(matches(RegExp(r'[<>:"|?*\\]'))));
+    expect(name, 'alice_burrow.nyxora.top');
+  });
 }

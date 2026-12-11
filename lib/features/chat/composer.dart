@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme.dart';
@@ -68,7 +70,7 @@ class _ServerSuggestion extends _Suggestion {
 
 class _ComposerState extends State<Composer> {
   final _text = TextEditingController();
-  final _focus = FocusNode();
+  late final _focus = FocusNode(onKeyEvent: _onKey);
   late final _uploads = Uploads(widget.api)..addListener(_rebuild);
   Timer? _debounce;
   Object? _query; // MentionQuery или ServerQuery — то, что сейчас подсказываем
@@ -81,10 +83,63 @@ class _ComposerState extends State<Composer> {
     borderSide: BorderSide.none,
   );
 
+  static bool get _desktop => Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+
   @override
   void initState() {
     super.initState();
     _text.addListener(_onChanged);
+    if (_desktop) {
+      HardwareKeyboard.instance.addHandler(_typeAnywhere);
+      // На ПК в открытом чате сразу можно печатать.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focus.requestFocus();
+      });
+    }
+  }
+
+  /// На ПК: Enter — отправить, Shift+Enter или Ctrl+Enter — новая строка.
+  KeyEventResult _onKey(FocusNode _, KeyEvent e) {
+    if (!_desktop || e is KeyUpEvent) return KeyEventResult.ignored;
+    if (e.logicalKey != LogicalKeyboardKey.enter && e.logicalKey != LogicalKeyboardKey.numpadEnter) {
+      return KeyEventResult.ignored;
+    }
+    final k = HardwareKeyboard.instance;
+    if (k.isShiftPressed || k.isControlPressed) {
+      _insert('\n');
+    } else if (_suggestions.isNotEmpty) {
+      _pick(_suggestions.first); // открыты подсказки @имени — Enter выбирает первую
+    } else if (!k.isAltPressed && !k.isMetaPressed) {
+      _send();
+    }
+    return KeyEventResult.handled;
+  }
+
+  void _insert(String s) {
+    final v = _text.value;
+    final sel = v.selection.isValid ? v.selection : TextSelection.collapsed(offset: v.text.length);
+    final text = v.text.replaceRange(sel.start, sel.end, s);
+    if (text.length > maxLength) return;
+    _text.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: sel.start + s.length),
+    );
+  }
+
+  /// Как в Telegram Desktop: печатаешь, где бы ни был фокус в чате, — текст идёт
+  /// в поле ввода. Заодно Windows не пищит на нажатия, которые никто не принял.
+  bool _typeAnywhere(KeyEvent e) {
+    if (!mounted || _focus.hasFocus || e is! KeyDownEvent) return false;
+    final ch = e.character;
+    if (ch == null || ch.isEmpty || ch.codeUnitAt(0) < 0x20 || ch.codeUnitAt(0) == 0x7f) return false;
+    final k = HardwareKeyboard.instance;
+    if (k.isControlPressed || k.isAltPressed || k.isMetaPressed) return false;
+    if (!(ModalRoute.of(context)?.isCurrent ?? false)) return false; // открыт диалог или другой экран
+    final other = FocusManager.instance.primaryFocus?.context?.widget;
+    if (other is EditableText) return false; // фокус в другом поле ввода
+    _focus.requestFocus();
+    _insert(ch);
+    return true;
   }
 
   @override
@@ -183,10 +238,12 @@ class _ComposerState extends State<Composer> {
     // Поле очищается в момент отправки — двойной тап не создаст второе сообщение.
     _text.clear();
     widget.onSend(t);
+    if (_desktop) _focus.requestFocus();
   }
 
   @override
   void dispose() {
+    if (_desktop) HardwareKeyboard.instance.removeHandler(_typeAnywhere);
     _debounce?.cancel();
     _uploads
       ..removeListener(_rebuild)

@@ -69,7 +69,7 @@ jobs:
           cat > notes.md <<NOTES
           Сборка из коммита $GITHUB_SHA.
 
-          - **Android** — \`Burrow-$VERSION.apk\`. Ставится поверх прошлой версии.
+          - **Android** — \`Burrow-$VERSION.apk\` (почти все телефоны). Для старых 32-битных — \`Burrow-$VERSION-armv7.apk\`. Ставится поверх прошлой версии.
           - **Windows** — \`Burrow-$VERSION-windows-x64.zip\`: распаковать и запустить \`burrow.exe\`.
             Windows может предупредить о неизвестном издателе: «Подробнее → Выполнить в любом случае».
           - **Linux** — \`Burrow-$VERSION-linux-x64.tar.gz\`: распаковать и запустить \`bundle/burrow\`.
@@ -117,11 +117,15 @@ jobs:
           BURROW_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           BURROW_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          flutter build apk --release \
+          # Отдельный APK под каждую архитектуру: каждый втрое меньше универсального.
+          # x86_64 (эмуляторы) не собираем.
+          flutter build apk --release --split-per-abi \
+            --target-platform android-arm64,android-arm \
             --build-name="$VERSION" --build-number="$BUILD_NUMBER" \
             --dart-define=BURROW_VERSION="$VERSION"
           mkdir -p dist
-          cp build/app/outputs/flutter-apk/app-release.apk "dist/Burrow-$VERSION.apk"
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist/Burrow-$VERSION.apk"
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "dist/Burrow-$VERSION-armv7.apk"
           rm -f "$RUNNER_TEMP/release.jks"
           # Отпечаток ключа — чтобы было видно, чем подписан файл.
           ls "$ANDROID_HOME"/build-tools/*/apksigner | tail -1 | xargs -I{} {} verify --print-certs "dist/Burrow-$VERSION.apk" | grep -i "SHA-256" | head -1 || true

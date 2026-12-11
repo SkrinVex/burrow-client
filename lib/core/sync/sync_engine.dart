@@ -771,8 +771,9 @@ class SyncEngine {
 
   /// Отправить текст. Сообщение и задача в очереди пишутся одной транзакцией —
   /// после этого его не потерять, даже если приложение убьют.
-  Future<String> sendText(String chatId, String text, {String? replyTo}) =>
-      _sendContent(chatId, Content.text(text), const [], replyTo: replyTo);
+  /// [preview] — превью ссылки (картинка уже на сервере или без неё); уходит через ту же очередь.
+  Future<String> sendText(String chatId, String text, {String? replyTo, LinkPreview? preview}) =>
+      _sendContent(chatId, Content.text(text, preview: preview), const [], replyTo: replyTo);
 
   /// Отправить уже загруженные на сервер файлы (см. ApiClient.upload) с подписью.
   Future<String> sendMedia(String chatId, List<Attachment> files, {String caption = '', String? replyTo}) =>
@@ -993,8 +994,9 @@ class SyncEngine {
 
   /// Правка, удаление и реакции — сразу на сервер; база обновится по событию,
   /// а ответ сервера применяем тут же, чтобы не ждать WebSocket.
-  Future<void> edit(String messageId, String text) async {
-    final m = await api.edit(messageId, text);
+  /// [preview] — прежнее превью, если его ссылка осталась в тексте.
+  Future<void> edit(String messageId, String text, {LinkPreview? preview}) async {
+    final m = await api.edit(messageId, text, preview: preview);
     await _lock.synchronized(() => db.transaction(() => _upsertMessage(m)));
   }
 

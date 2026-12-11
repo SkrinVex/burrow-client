@@ -162,8 +162,10 @@ class SyncEngine {
         unawaited(pumpOutbox());
         unawaited(_flushReads());
         final since = await _lastSeq();
-        final uri = Uri.parse(account.apiBase.replaceFirst(RegExp('^http'), 'ws'))
-            .replace(path: '${Uri.parse(account.apiBase).path}/ws', queryParameters: {'since': '$since'});
+        final uri = Uri.parse(account.apiBase.replaceFirst(RegExp('^http'), 'ws')).replace(
+          path: '${Uri.parse(account.apiBase).path}/ws',
+          queryParameters: {'since': '$since', if (_away) 'away': '1'},
+        );
         final ws = _connect(uri, {'Authorization': 'Bearer ${account.token}'});
         _ws = ws;
         await ws.ready;
@@ -233,6 +235,23 @@ class SyncEngine {
       if (!c.isCompleted) c.complete();
     });
     return c.future.whenComplete(t.cancel);
+  }
+
+  bool _away = false;
+
+  /// Аккаунт сейчас не открыт (на устройстве выбран другой): события идут,
+  /// но собеседники не видят его «в сети». Переключается без переподключения.
+  void setAway(bool away) {
+    if (_away == away) return;
+    _away = away;
+    if (_current == ConnState.live) {
+      _ws?.sink.add(
+        jsonEncode({
+          'type': 'presence',
+          'data': {'away': away},
+        }),
+      );
+    }
   }
 
   /// «Печатает…»: не чаще раза в 3 секунды.

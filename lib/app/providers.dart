@@ -233,7 +233,15 @@ final engineForProvider = Provider.family<SyncEngine?, String>((ref, id) {
     api: api,
     account: s,
     onSessionRevoked: () => ref.read(sessionsProvider.notifier).forget(s.id),
-  )..start();
+  );
+  // «В сети» — только открытый аккаунт; остальные на этом устройстве слушают в фоне.
+  engine
+    ..setAway(ref.read(sessionsProvider).value?.activeId != s.id)
+    ..start();
+  ref.listen(sessionsProvider, (_, next) {
+    final active = next.value?.activeId;
+    if (active != null) engine.setAway(active != s.id);
+  });
   _engines[s.id] = engine;
   // И Google, и UnifiedPush советуют регистрироваться при каждом запуске; заодно спрашиваем
   // разрешение на уведомления (Android 13+).

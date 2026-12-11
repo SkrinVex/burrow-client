@@ -14,7 +14,9 @@ Future<void> switchAccount(BuildContext context, WidgetRef ref, String id) async
 }
 
 /// Войти ещё в один аккаунт — на этом же или другом сервере.
-void addAccount(BuildContext context) => context.push('/server?add=1');
+/// [server] — подставить адрес сервера (открыли ссылку на сервер, где аккаунта нет).
+void addAccount(BuildContext context, {String? server}) =>
+    context.push(server == null ? '/server?add=1' : '/server?add=1&domain=${Uri.encodeQueryComponent(server)}');
 
 /// Строка аккаунта: аватарка, имя, адрес, непрочитанное.
 class AccountTile extends ConsumerWidget {

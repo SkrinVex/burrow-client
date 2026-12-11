@@ -1,11 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
 import '../../core/api/models.dart';
+import '../../core/links/burrow_links.dart';
 import '../../widgets/avatar.dart';
 import '../../widgets/panel.dart';
+import '../links/qr_scanner_screen.dart';
 
 /// Новый личный чат: @имя — на этом сервере, @имя:домен — на другом.
 class NewChatScreen extends ConsumerStatefulWidget {
@@ -21,6 +25,13 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
   bool _busy = false;
 
   Future<void> _open() async {
+    // Вставили ссылку на профиль, группу или приглашение — открываем её, а не ищем такое имя.
+    final link = parseBurrowLinkText(_peer.text);
+    if (link != null) {
+      Navigator.of(context).pop();
+      unawaited(openBurrowLink(Uri.parse(link.toString())));
+      return;
+    }
     final api = ref.read(apiProvider);
     if (api == null) return;
     setState(() {
@@ -65,7 +76,7 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
                   onSubmitted: (_) => _open(),
                   decoration: InputDecoration(
                     labelText: 'Кому',
-                    hintText: '@alice или @bob:other.host',
+                    hintText: '@alice, @bob:other.host или ссылка',
                     prefixIcon: const Icon(Icons.alternate_email_rounded),
                     helperText: 'Без домена — пользователь сервера $domain',
                     errorText: _error,
@@ -93,6 +104,14 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
                   subtitle: const Text('Пишут админы, остальные читают'),
                   onTap: () => context.pushReplacement('/new/channel'),
                 ),
+                if (qrScannerAvailable)
+                  ListTile(
+                    leading: const Avatar(title: 'Q', icon: Icons.qr_code_scanner_rounded, size: 40),
+                    title: const Text('Сканировать QR'),
+                    subtitle: const Text('Профиль, группа или приглашение'),
+                    onTap: () =>
+                        Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const QrScannerScreen())),
+                  ),
               ],
             ),
           ),

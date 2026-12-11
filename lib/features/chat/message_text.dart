@@ -197,12 +197,22 @@ Future<void> openLink(BuildContext context, String raw, {String? shown, bool tru
 List<String> _accountDomains(BuildContext context) {
   try {
     return [
-      for (final a in ProviderScope.containerOf(context, listen: false).read(sessionsProvider).value?.all ?? const [])
+      for (final a
+          in ProviderScope.containerOf(context, listen: false).read(sessionsProvider).value?.all ?? const []) ...[
         a.domain,
+        ?_apiHost(a.apiBase),
+      ],
     ];
   } catch (_) {
     return const [];
   }
+}
+
+/// Хост API (с портом, если он есть): сайт сервера бывает на поддомене домена адресов.
+String? _apiHost(String apiBase) {
+  final u = Uri.tryParse(apiBase);
+  if (u == null || u.host.isEmpty) return null;
+  return u.hasPort ? '${u.host}:${u.port}' : u.host;
 }
 
 enum _LinkAction { open, copy, cancel }

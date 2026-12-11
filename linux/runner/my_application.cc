@@ -20,6 +20,15 @@ static void first_frame_cb(MyApplication* self, FlView* view) {
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
 
+  // Один экземпляр: повторный запуск (в том числе со ссылкой burrow://…) поднимает
+  // уже открытое окно, а саму ссылку плагин app_links получает из командной строки
+  // (сигнал command-line приходит сюда по D-Bus от второго процесса).
+  GList* windows = gtk_application_get_windows(GTK_APPLICATION(application));
+  if (windows) {
+    gtk_window_present(GTK_WINDOW(windows->data));
+    return;
+  }
+
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
   gtk_window_set_default_size(window, 1280, 720);
@@ -78,15 +87,26 @@ static gboolean my_application_local_command_line(GApplication* application,
 
   g_autoptr(GError) error = nullptr;
   if (!g_application_register(application, nullptr, &error)) {
+    // Нет сессионной шины D-Bus (запуск без рабочего стола и т. п.): работаем
+    // отдельным экземпляром, как раньше, — без пересылки ссылок в уже открытый.
     g_warning("Failed to register: %s", error->message);
-    *exit_status = 1;
-    return TRUE;
+    g_clear_error(&error);
+    g_application_set_flags(
+        application, static_cast<GApplicationFlags>(
+                         G_APPLICATION_NON_UNIQUE | G_APPLICATION_HANDLES_COMMAND_LINE));
+    if (!g_application_register(application, nullptr, &error)) {
+      g_warning("Failed to register: %s", error->message);
+      *exit_status = 1;
+      return TRUE;
+    }
   }
 
   g_application_activate(application);
   *exit_status = 0;
 
-  return TRUE;
+  // FALSE: дальше командная строка идёт сигналом command-line — в этом процессе
+  // или, если Burrow уже запущен, в его процесс по D-Bus. Оттуда ссылку берёт app_links.
+  return FALSE;
 }
 
 // Implements GApplication::startup.
@@ -134,5 +154,5 @@ MyApplication* my_application_new() {
 
   return MY_APPLICATION(g_object_new(my_application_get_type(),
                                      "application-id", APPLICATION_ID, "flags",
-                                     G_APPLICATION_NON_UNIQUE, nullptr));
+                                     G_APPLICATION_HANDLES_COMMAND_LINE, nullptr));
 }

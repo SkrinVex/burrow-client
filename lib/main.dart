@@ -101,9 +101,12 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
     });
     try {
       _linkSub = AppLinks().uriLinkStream.listen(
-        (uri) => WidgetsBinding.instance.addPostFrameCallback((_) {
+        // Не ждём кадра: окно, которое ничего не рисует (свёрнуто, в фоне), может
+        // не дождаться его вовсе, и ссылка из уже открытого приложения терялась.
+        // LinkOpener сам дожидается навигатора.
+        (uri) {
           if (mounted) unawaited(_links.open(uri));
-        }),
+        },
         onError: (Object e) => debugPrint('links: $e'),
       );
     } catch (e) {

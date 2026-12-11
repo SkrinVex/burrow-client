@@ -3,6 +3,9 @@
     <!-- Без этого разрешения релизная сборка не выходит в сеть
          (в debug и profile Flutter добавляет его сам). -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Отправка файла не обрывается, когда приложение свёрнуто (служба с уведомлением). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
     <!-- Файлы выбираются системным окном, а открываются из папки приложения:
          доступ ко всей галерее не нужен (его просит плагин открытия файлов). -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" tools:node="remove"/>
@@ -45,6 +48,10 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <service
+            android:name=".TransferService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
         <!-- Пуши FCM (сборки с google-services.json). -->
         <service
             android:name=".BurrowMessagingService"

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart' show CancelToken;
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -19,9 +20,57 @@ class PendingUpload {
   String mime;
   final File? preview; // локальная картинка для миниатюры
   double progress = 0;
+  int size = 0;
   Attachment? done;
   String? error;
   final cancel = CancelToken();
+}
+
+/// Уведомление «Отправка файла» на Android, пока что-то грузится: со службой
+/// система не останавливает свёрнутое приложение посреди загрузки.
+abstract final class Transfers {
+  static const _ch = MethodChannel('burrow/fcm');
+  static final _active = <PendingUpload>{};
+  static var _lastAt = DateTime.fromMillisecondsSinceEpoch(0);
+  static var _lastPct = -2;
+  static var _lastCount = 0;
+
+  static void track(PendingUpload u) {
+    final active = u.done == null && u.error == null && !u.cancel.isCancelled;
+    if (active) {
+      _active.add(u);
+    } else {
+      _active.remove(u);
+    }
+    _push();
+  }
+
+  static void _push() {
+    if (!Platform.isAndroid) return;
+    if (_active.isEmpty) {
+      if (_lastCount > 0) _ch.invokeMethod<void>('transferDone').catchError((_) {});
+      _lastCount = 0;
+      _lastPct = -2;
+      return;
+    }
+    var total = 0, sent = 0.0;
+    for (final u in _active) {
+      final s = u.size > 0 ? u.size : 1;
+      total += s;
+      sent += s * u.progress;
+    }
+    final pct = total > 0 ? (sent * 100 / total).round() : -1;
+    final now = DateTime.now();
+    // Не чаще раза в секунду: уведомление с каждым килобайтом только грузит систему.
+    if (_active.length == _lastCount && (pct - _lastPct).abs() < 5 && now.difference(_lastAt).inMilliseconds < 1000) {
+      return;
+    }
+    _lastAt = now;
+    _lastPct = pct;
+    _lastCount = _active.length;
+    final text = _active.length == 1 ? 'Отправка «${_active.first.name}»' : 'Отправка файлов: ${_active.length}';
+    _ch.invokeMethod<void>('transfer', {'text': text, 'progress': pct}).catchError((_) {});
+  }
 }
 
 /// Загрузки, привязанные к полю ввода: выбор файлов, подготовка (фото без EXIF),
@@ -57,7 +106,60 @@ class Uploads extends ChangeNotifier {
     }
   }
 
+  ({int maxFile, int quota, int used})? _limits;
+  DateTime? _limitsAt;
+
+  /// Лимиты сервера (на минуту запоминаем). Нет сети — null, проверит сам сервер.
+  Future<({int maxFile, int quota, int used})?> _serverLimits() async {
+    if (_limits != null && DateTime.now().difference(_limitsAt!) < const Duration(minutes: 1)) return _limits;
+    try {
+      _limits = await api?.mediaLimits();
+      _limitsAt = DateTime.now();
+    } catch (_) {}
+    return _limits;
+  }
+
+  /// Почему файл размера [size] не загрузить; null — можно.
+  Future<String?> _tooBig(int size) async {
+    final lim = await _serverLimits();
+    final maxFile = lim?.maxFile ?? (maxFileMb << 20);
+    if (maxFile > 0 && size > maxFile) {
+      return 'Файл ${formatSize(size)} — больше лимита сервера (${formatSize(maxFile)} на файл)';
+    }
+    if (lim != null && lim.quota > 0) {
+      // Учитываем и то, что уже грузится в этом сообщении.
+      var pending = 0;
+      for (final u in items) {
+        if (u.error == null) pending += u.size;
+      }
+      final left = lim.quota - lim.used - pending;
+      if (size > left) {
+        return left <= 0
+            ? 'Место на сервере закончилось: занято ${formatSize(lim.used)} из ${formatSize(lim.quota)}. '
+                  'Попросите администратора увеличить квоту'
+            : 'Не хватает места: файл ${formatSize(size)}, а вам доступно ещё ${formatSize(left)} '
+                  'из ${formatSize(lim.quota)}. Попросите администратора увеличить квоту';
+      }
+    }
+    return null;
+  }
+
   Future<void> addFile(PlatformFile pf, {required bool asFile}) async {
+    // Размер проверяем до копирования и загрузки: гигабайты не гоняем зря,
+    // а причину отказа показываем сразу.
+    final declared = await pf.length().catchError((_) => null) ?? 0;
+    if (declared > 0) {
+      final why = await _tooBig(declared);
+      if (why != null) {
+        items.add(
+          PendingUpload(pf.name, 'application/octet-stream')
+            ..size = declared
+            ..error = why,
+        );
+        notifyListeners();
+        return;
+      }
+    }
     var path = pf.path;
     File? copy;
     if (path == null) {
@@ -78,6 +180,7 @@ class Uploads extends ChangeNotifier {
         ..name = name
         ..mime = prepared.mime;
       final size = await prepared.file.length();
+      u.size = size;
       if (maxFileMb > 0 && size > maxFileMb << 20) {
         throw ApiException(413, 'file_too_large', 'Файл больше $maxFileMb МБ — лимит этого сервера');
       }
@@ -87,12 +190,17 @@ class Uploads extends ChangeNotifier {
         if (prepared.temporary) unawaited(prepared.file.delete().then((_) {}, onError: (_) {}));
       }
     } on ApiException catch (e) {
-      if (!u.cancel.isCancelled) u.error = e.message;
+      if (!u.cancel.isCancelled) {
+        u.error = e.status == 0
+            ? 'Связь оборвалась во время отправки. Проверьте интернет и попробуйте ещё раз'
+            : e.message;
+      }
     } catch (e) {
       if (!u.cancel.isCancelled) u.error = 'Не удалось подготовить файл';
       debugPrint('upload: $e');
     } finally {
       if (copy != null) unawaited(copy.delete().then((_) {}, onError: (_) {}));
+      Transfers.track(u);
     }
     notifyListeners();
   }
@@ -131,6 +239,7 @@ class Uploads extends ChangeNotifier {
           cancel: u.cancel,
           onProgress: (sent, total) {
             u.progress = total > 0 ? sent / total : 0;
+            Transfers.track(u);
             notifyListeners();
           },
         );
@@ -149,12 +258,14 @@ class Uploads extends ChangeNotifier {
   void remove(PendingUpload u) {
     u.cancel.cancel();
     items.remove(u);
+    Transfers.track(u);
     notifyListeners();
   }
 
   void clear() {
     for (final u in items) {
       if (u.done == null) u.cancel.cancel();
+      Transfers.track(u);
     }
     items.clear();
     notifyListeners();

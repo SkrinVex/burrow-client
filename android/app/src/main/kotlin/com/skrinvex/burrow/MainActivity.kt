@@ -37,6 +37,14 @@ class MainActivity : FlutterActivity() {
                     PushBridge.setPreview(this, call.argument<Boolean>("on") ?: true)
                     result.success(null)
                 }
+                "transfer" -> {
+                    TransferService.update(this, call.argument<String>("text") ?: "Отправка файла", call.argument<Int>("progress") ?: -1)
+                    result.success(null)
+                }
+                "transferDone" -> {
+                    TransferService.stop(this)
+                    result.success(null)
+                }
                 "clearChat" -> {
                     PushBridge.clearChat(this, call.argument<String>("chat") ?: "")
                     result.success(null)

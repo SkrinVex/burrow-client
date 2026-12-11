@@ -5,6 +5,8 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show kReleaseMode;
 
 import 'models.dart';
+import 'server_features.dart';
+import '../text/links.dart' show containsWholeLink;
 
 /// То, что нужно SyncEngine от сервера. Отдельный интерфейс — чтобы в тестах
 /// подменить сервер и проверить правила против дублей без сети.
@@ -428,7 +430,7 @@ class ApiClient implements BurrowApi {
   Future<Message> send(String chatId, String clientMsgId, Content content, {String? replyTo}) => _call(() async {
     final r = await _dio.post<Map<String, dynamic>>(
       '/chats/${_seg(chatId)}/messages',
-      data: {'client_msg_id': clientMsgId, 'content': content.toJson(), 'reply_to': ?replyTo},
+      data: {'client_msg_id': clientMsgId, 'content': await _gated(content.toJson()), 'reply_to': ?replyTo},
     );
     return Message.fromJson(r.data!);
   });
@@ -440,7 +442,7 @@ class ApiClient implements BurrowApi {
       // Без type: сервер сохранит прежний (у фото правится подпись).
       // Превью передаём, только пока его ссылка есть в тексте, иначе оно пропадает.
       data: {
-        'content': {'text': text, if (preview != null) 'preview': preview.toJson()},
+        'content': await _gated({'text': text, if (preview != null) 'preview': preview.toJson()}),
       },
     );
     return Message.fromJson(r.data!);
@@ -558,6 +560,61 @@ class ApiClient implements BurrowApi {
   @override
   Future<void> markRead(String chatId, int upTo) =>
       _call(() => _dio.post<void>('/chats/${_seg(chatId)}/read', data: {'up_to': upTo}));
+
+  // ───────────── возможности сервера, ссылки на чаты и профили ─────────────
+
+  /// Возможности сервера из /.well-known/burrow (см. [ServerFeatures]). Не узнали — пусто.
+  Future<ServerFeatures> features() => ServerFeatures.of(origin, dio: _dio);
+
+  /// Сервер умеет [feature] ([ServerFeatures.linkPreview], [ServerFeatures.profileLinks], …).
+  Future<bool> supports(String feature) async => (await features()).has(feature);
+
+  /// Превью ссылки уходит, только если сервер его понимает: старый ответил бы 400 на всё сообщение.
+  Future<Map<String, dynamic>> _gated(Map<String, dynamic> content) async {
+    final p = content['preview'];
+    if (p == null) return content;
+    // Ссылка превью должна стоять в тексте целиком — иначе сервер отвергнет всё сообщение.
+    final url = p is Map ? p['url'] : null;
+    final whole = url is String && containsWholeLink(content['text'] as String? ?? '', url);
+    if (!whole || !await supports(ServerFeatures.linkPreview)) return {...content}..remove('preview');
+    return content;
+  }
+
+  /// Публичная группа или канал по имени (/c/{name}).
+  Future<LinkChatPreview> publicChat(String name) => _call(
+    () async => LinkChatPreview.fromJson((await _dio.get<Map<String, dynamic>>('/public/chats/${_seg(name)}')).data!),
+  );
+
+  Future<JoinOutcome> joinPublic(String name) => _call(
+    () async => JoinOutcome.fromJson((await _dio.post<Map<String, dynamic>>('/public/chats/${_seg(name)}/join')).data!),
+  );
+
+  /// Чат по пригласительной ссылке (/join/{code}); недействительная — 404 link_invalid.
+  Future<LinkChatPreview> linkInfo(String code) =>
+      _call(() async => LinkChatPreview.fromJson((await _dio.get<Map<String, dynamic>>('/links/${_seg(code)}')).data!));
+
+  Future<JoinOutcome> joinLink(String code) => _call(
+    () async => JoinOutcome.fromJson((await _dio.post<Map<String, dynamic>>('/links/${_seg(code)}/join')).data!),
+  );
+
+  /// Отозвать свою заявку на вступление.
+  Future<void> cancelMyJoinRequest(String chatId) =>
+      _call(() => _dio.delete<void>('/chats/${_seg(chatId)}/requests/me'));
+
+  /// Соцсети в профиле: весь список целиком ([] — очистить). Сервер без profile_links
+  /// ответил бы 400 на незнакомое поле — такому не отправляем.
+  Future<User> setProfileLinks(List<ProfileLink> links) => _call(() async {
+    if (!await supports(ServerFeatures.profileLinks)) {
+      throw ApiException(0, 'unsupported', 'Сервер пока не умеет соцсети в профиле');
+    }
+    final r = await _dio.patch<Map<String, dynamic>>(
+      '/me',
+      data: {
+        'links': [for (final l in links) l.toJson()],
+      },
+    );
+    return User.fromJson(r.data!);
+  });
 
   @override
   Future<SyncPage> sync(int since) => _call(() async {

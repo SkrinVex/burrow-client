@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/theme.dart';
 import '../../core/api/api_client.dart';
 import '../../core/api/models.dart';
+import '../../core/api/server_features.dart';
 import '../../core/links/link_previewer.dart';
 import '../../core/text/links.dart';
 import '../../core/text/mentions.dart';
@@ -126,6 +127,9 @@ class _ComposerState extends State<Composer> {
   final _linkClosed = <String>{};
   Timer? _linkTimer;
 
+  /// Сервер принимает превью (features: link_preview); старый ответил бы 400.
+  bool _previewSupported = false;
+
   static const maxLength = 4096;
   static const _round = UnderlineInputBorder(
     borderRadius: BorderRadius.all(Radius.circular(Radii.bubble + 6)),
@@ -140,6 +144,11 @@ class _ComposerState extends State<Composer> {
     _text.addListener(_onChanged);
     _text.addListener(_draftChanged);
     _restoreDraft();
+    widget.api?.supports(ServerFeatures.linkPreview).then((ok) {
+      if (!mounted || !ok) return;
+      _previewSupported = true;
+      _watchLink();
+    });
     if (_desktop) {
       HardwareKeyboard.instance.addHandler(_typeAnywhere);
       // На ПК в открытом чате сразу можно печатать.
@@ -250,7 +259,7 @@ class _ComposerState extends State<Composer> {
   /// Первая ссылка в тексте → через 600 мс после последнего изменения грузим превью.
   /// Не для правки и не для подписи к файлам: превью бывает только у текстовых сообщений.
   void _watchLink() {
-    final allowed = widget.api != null && widget.editing == null && _uploads.isEmpty;
+    final allowed = widget.api != null && _previewSupported && widget.editing == null && _uploads.isEmpty;
     final url = allowed ? firstLink(_text.text) : null;
     final target = url != null && !_linkClosed.contains(url) ? url : null;
     if (target == _linkUrl) return;

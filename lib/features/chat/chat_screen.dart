@@ -13,6 +13,7 @@ import '../../app/theme.dart';
 import '../../core/push/notifications.dart';
 import '../../core/api/models.dart';
 import '../../core/db/database.dart';
+import '../../core/db/shared_media.dart';
 import '../../core/sync/sync_engine.dart' show AccountInfo;
 import '../../core/text/last_seen.dart';
 import '../../core/text/mentions.dart';
@@ -25,9 +26,13 @@ import '../voice/recorder.dart' show VoiceRecording;
 import 'message_bubble.dart';
 
 class ChatScreen extends ConsumerStatefulWidget {
-  const ChatScreen({super.key, required this.chatId});
+  const ChatScreen({super.key, required this.chatId, this.focusMessage});
 
   final String chatId;
+
+  /// client_msg_id сообщения, к которому прокрутить и подсветить при открытии
+  /// («Показать в чате» из медиа чата).
+  final String? focusMessage;
 
   @override
   ConsumerState<ChatScreen> createState() => _ChatScreenState();
@@ -61,6 +66,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   int? _unreadAfter;
   bool _jumpedToUnread = false;
   final _unreadKey = GlobalKey();
+  String? _focus; // ждём, пока сообщение для «Показать в чате» попадёт в ленту
   bool _farFromBottom = false; // показать кнопку «вниз»
   final _keyFocus = FocusNode(debugLabel: 'chat');
 
@@ -85,6 +91,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       }),
     );
     _scroll.addListener(_onScroll);
+    _focusOn(widget.focusMessage);
     _typingSub = engine?.ephemeral.listen((e) {
       final user = e.data['user_id'];
       if (e.type != 'typing' || e.data['chat_id'] != widget.chatId || user is! String) return;
@@ -103,6 +110,33 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         if (mounted) setState(() {});
       }
     });
+  }
+
+  @override
+  void didUpdateWidget(ChatScreen old) {
+    super.didUpdateWidget(old);
+    // Тот же чат открыли снова, но уже с переходом к сообщению.
+    if (widget.focusMessage != old.focusMessage) _focusOn(widget.focusMessage);
+  }
+
+  /// Перейти к сообщению: расширить ленту, чтобы оно в неё попало; прокрутит build.
+  void _focusOn(String? key) {
+    final acc = _account;
+    if (key == null || acc == null) return;
+    _focus = key;
+    _jumpedToUnread = true; // к непрочитанным в этот раз не прыгаем
+    unawaited(() async {
+      final db = ref.read(databaseProvider);
+      final m = await db.messageByKey(acc.id, key);
+      if (!mounted || _focus != key) return;
+      if (m == null || m.chatId != widget.chatId) {
+        _focus = null;
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Сообщение не найдено')));
+        return;
+      }
+      final need = await db.newerCount(m) + 30;
+      if (mounted && need > _limit) setState(() => _limit = need);
+    }());
   }
 
   /// Загрузить запись и отправить голосовое. Три попытки при обрыве связи.
@@ -218,8 +252,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Исходное сообщение не загружено')));
       return;
     }
+    await _revealAndHighlight(msgs, idx);
+  }
+
+  /// Прокрутить к сообщению msgs[idx] и коротко подсветить его.
+  /// far — сообщение может быть очень далеко (переход из медиа чата).
+  Future<void> _revealAndHighlight(List<MessageRow> msgs, int idx, {bool far = false}) async {
     final target = msgs[idx];
-    await _reveal(() => _keys[target.clientMsgId], msgs.length - 1 - idx, alignment: 0.5);
+    await _reveal(
+      () => _keys[target.clientMsgId],
+      msgs.length - 1 - idx,
+      alignment: 0.5,
+      total: far ? msgs.length : null,
+    );
     if (!mounted) return;
     setState(() => _highlight = target.clientMsgId);
     _highlightTimer?.cancel();
@@ -236,8 +281,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     int fromBottom, {
     required double alignment,
     bool animate = true,
+    int? total,
   }) async {
-    for (var attempt = 0; attempt < 4; attempt++) {
+    // total — сколько всего сообщений в ленте: тогда высота сообщения берётся не 64 px,
+    // а средняя по оценке самой ленты, и далёкие сообщения находятся за несколько прыжков.
+    for (var attempt = 0; attempt < (total == null ? 4 : 10); attempt++) {
       if (!mounted) return;
       final ctx = key()?.currentContext;
       if (ctx != null && ctx.mounted) {
@@ -251,7 +299,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       }
       if (!_scroll.hasClients) return;
       final p = _scroll.position;
-      _scroll.jumpTo((fromBottom * 64.0).clamp(0.0, p.maxScrollExtent));
+      final perMessage = total == null || total == 0 ? 64.0 : (p.maxScrollExtent + p.viewportDimension) / total;
+      _scroll.jumpTo((fromBottom * perMessage).clamp(0.0, p.maxScrollExtent));
       await WidgetsBinding.instance.endOfFrame;
     }
   }
@@ -576,6 +625,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     }
     if (chat != null && msgs.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _markRead(msgs, chat));
+    }
+    if (_focus != null) {
+      final idx = msgs.indexWhere((m) => m.clientMsgId == _focus);
+      if (idx >= 0) {
+        _focus = null;
+        WidgetsBinding.instance.addPostFrameCallback((_) => _revealAndHighlight(msgs, idx, far: true));
+      }
     }
 
     // Чата нет в базе, а история не грузится — нас исключили или чат удалён.

@@ -100,6 +100,27 @@ extension SharedMediaQueries on AppDatabase {
     ).map((r) => messages.map(r.data)).get();
   }
 
+  /// Сообщение по client_msg_id — для «Показать в чате».
+  Future<MessageRow?> messageByKey(String accountId, String clientMsgId) => (select(
+    messages,
+  )..where((m) => m.accountId.equals(accountId) & m.clientMsgId.equals(clientMsgId))).getSingleOrNull();
+
+  /// Сколько сообщений в ленте чата ниже (новее) [m]: столько ленте нужно прочитать из базы,
+  /// чтобы дотянуться до него. Порядок — как в watchMessages.
+  Future<int> newerCount(MessageRow m) {
+    final seq = m.chatSeq;
+    final where = seq == null ? 'chat_seq IS NULL AND created_at > ?' : '(chat_seq IS NULL OR chat_seq > ?)';
+    return customSelect(
+      'SELECT count(*) AS n FROM messages WHERE account_id = ? AND chat_id = ? AND $where',
+      variables: [
+        Variable.withString(m.accountId),
+        Variable.withString(m.chatId),
+        Variable.withInt(seq ?? m.createdAt),
+      ],
+      readsFrom: {messages},
+    ).map((r) => r.read<int>('n')).getSingle();
+  }
+
   /// Счётчики для профиля и шапки экрана; обновляются с каждым новым сообщением.
   Stream<SharedCounts> watchSharedCounts(String accountId, String chatId) {
     String items(String cond) =>

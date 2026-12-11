@@ -14,18 +14,18 @@ class Fcm {
   static void Function(String token)? onToken;
 
   /// Нажали на уведомление, пока приложение было открыто в фоне.
-  static void Function(String chatId)? onOpenChat;
+  static void Function(PushTarget target)? onOpenChat;
 
   static void init() {
     if (!Platform.isAndroid) return;
     _ch.setMethodCallHandler((call) async {
       final arg = call.arguments;
-      if (arg is! String) return;
       switch (call.method) {
-        case 'token':
+        case 'token' when arg is String:
           onToken?.call(arg);
         case 'openChat':
-          onOpenChat?.call(arg);
+          final t = PushTarget.from(arg);
+          if (t != null) onOpenChat?.call(t);
       }
     });
   }
@@ -49,11 +49,14 @@ class Fcm {
   /// Ключ, которым сервер шифрует пуши для этого устройства.
   static Future<String?> key(String server) => _call<String>('key', {'server': server});
 
-  /// Забыть ключ и токен (выход из аккаунта, переход на UnifiedPush).
+  /// Забыть ключ и токен (выход из последнего аккаунта, переход на UnifiedPush).
   static Future<void> forget() => _call<void>('forget');
 
+  /// Пуши с этого сервера больше не принимать (вышли из всех его аккаунтов).
+  static Future<void> dropServer(String server) => _call<void>('dropServer', {'server': server});
+
   /// Чат, по уведомлению которого запустили приложение.
-  static Future<String?> launchChat() => _call<String>('launchChat');
+  static Future<PushTarget?> launchChat() async => PushTarget.from(await _call<Object>('launchChat'));
 
   static Future<String> manufacturer() async => (await _call<String>('manufacturer') ?? '').toLowerCase();
 
@@ -62,4 +65,24 @@ class Fcm {
 
   /// Чат открыт — стопка строк его уведомления начинается заново.
   static Future<void> clearChat(String chatId) => _call<void>('clearChat', {'chat': chatId});
+}
+
+/// Куда ведёт нажатое уведомление: чат и (если известно) чей аккаунт.
+class PushTarget {
+  const PushTarget(this.chatId, {this.server = '', this.to = ''});
+
+  final String chatId;
+  final String server;
+  final String to;
+
+  static PushTarget? from(Object? v) {
+    if (v is String) return PushTarget(v);
+    if (v is Map) {
+      final chat = v['chat'];
+      if (chat is! String) return null;
+      String str(String k) => v[k] is String ? v[k] as String : '';
+      return PushTarget(chat, server: str('server'), to: str('to'));
+    }
+    return null;
+  }
 }

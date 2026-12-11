@@ -15,6 +15,7 @@ import '../../widgets/burrow_logo.dart';
 import '../../widgets/panel.dart';
 import '../../widgets/pill_switch.dart';
 import 'about.dart';
+import 'accounts.dart';
 import 'push_settings.dart';
 
 /// Версия сборки: CI передаёт её при сборке релиза.
@@ -149,15 +150,22 @@ class SettingsScreen extends ConsumerWidget {
                 child: ContactsList(contacts: about.contacts, canWrite: true),
               ),
             ],
-            const SectionLabel('Аккаунт'),
+            const SectionLabel('Аккаунты'),
+            const AccountsPanel(),
+            const SizedBox(height: 12),
             Panel(
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-              onTap: () => _confirmLogout(context, ref),
+              onTap: () => confirmLogout(context, ref),
               child: Row(
                 children: [
                   Icon(Icons.logout_rounded, color: t.colorScheme.error),
                   const SizedBox(width: 16),
-                  Text('Выйти', style: t.textTheme.titleMedium?.copyWith(color: t.colorScheme.error)),
+                  Text(
+                    (ref.watch(sessionsProvider).value?.all.length ?? 1) > 1 && s != null
+                        ? 'Выйти из @${s.username}'
+                        : 'Выйти',
+                    style: t.textTheme.titleMedium?.copyWith(color: t.colorScheme.error),
+                  ),
                 ],
               ),
             ),
@@ -313,26 +321,4 @@ class _CacheTileState extends ConsumerState<_CacheTile> {
       ),
     );
   }
-}
-
-Future<void> _confirmLogout(BuildContext context, WidgetRef ref) async {
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: const Text('Выйти из аккаунта?'),
-      content: const Text(
-        'Переписка и скачанные файлы будут удалены с этого устройства. На сервере всё останется — '
-        'после входа история загрузится снова.',
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Отмена')),
-        TextButton(
-          onPressed: () => Navigator.pop(context, true),
-          style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
-          child: const Text('Выйти'),
-        ),
-      ],
-    ),
-  );
-  if (ok == true) await ref.read(sessionProvider.notifier).logout();
 }

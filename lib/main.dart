@@ -13,6 +13,7 @@ import 'app/theme.dart';
 import 'core/push/fcm.dart';
 import 'core/push/notifications.dart';
 import 'core/push/push_service.dart';
+import 'core/sync/sync_engine.dart' show AccountInfo;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -45,31 +46,51 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
   @override
   void initState() {
     super.initState();
-    // Нажали на уведомление — открыть этот чат.
-    Notifications.onOpenChat = (id) => ref.read(routerProvider).go('/chat/$id');
-    Fcm.onOpenChat = Notifications.openChat;
+    // Нажали на уведомление — открыть этот чат (переключившись на его аккаунт).
+    Notifications.onOpenChat = _openChat;
+    Fcm.onOpenChat = _openPush;
     final launch = Notifications.takeLaunchChat();
     if (launch != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => ref.read(routerProvider).go('/chat/$launch'));
+      WidgetsBinding.instance.addPostFrameCallback((_) => _openChat(launch));
     } else {
       // Запустили нажатием на уведомление FCM (его показывает Android-часть).
-      Fcm.launchChat().then((id) {
-        if (id != null && Notifications.isChatId(id) && mounted) ref.read(routerProvider).go('/chat/$id');
+      Fcm.launchChat().then((t) {
+        if (t != null && mounted) _openPush(t);
       });
     }
     // Android: в фоне дольше 30 секунд — закрываем сокет, дальше работают пуши.
     _lifecycle = AppLifecycleListener(
       onHide: () {
         if (!Platform.isAndroid) return;
-        _background = Timer(const Duration(seconds: 30), () => ref.read(engineProvider)?.stop());
+        _background = Timer(const Duration(seconds: 30), () {
+          for (final e in allEngines) {
+            e.stop();
+          }
+        });
       },
       onShow: () {
         _background?.cancel();
-        ref.read(engineProvider)
-          ?..start()
-          ..reconnectNow();
+        for (final e in allEngines) {
+          e
+            ..start()
+            ..reconnectNow();
+        }
       },
     );
+  }
+
+  /// Уведомление FCM знает сервер и получателя — по ним находим аккаунт.
+  Future<void> _openPush(PushTarget t) async {
+    final sessions = await ref.read(sessionsProvider.future);
+    final acc = t.server.isEmpty ? null : sessions.forPush(t.server, t.to);
+    await _openChat(OpenChat(t.chatId, account: acc?.id));
+  }
+
+  Future<void> _openChat(OpenChat c) async {
+    if (!Notifications.isChatId(c.chatId) || !mounted) return;
+    await ref.read(sessionsProvider.future);
+    if (c.account != null) await ref.read(sessionsProvider.notifier).switchTo(c.account!);
+    if (mounted) ref.read(routerProvider).go('/chat/${c.chatId}');
   }
 
   @override
@@ -81,7 +102,10 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
 
   @override
   Widget build(BuildContext context) {
-    ref.watch(engineProvider); // движок живёт, пока есть сессия
+    // Движки всех аккаунтов живут, пока аккаунты есть.
+    for (final a in ref.watch(sessionsProvider).value?.all ?? const <AccountInfo>[]) {
+      ref.watch(engineForProvider(a.id));
+    }
     return MaterialApp.router(
       title: 'Burrow',
       debugShowCheckedModeBanner: false,

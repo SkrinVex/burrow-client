@@ -34,8 +34,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       if (session.isLoading) return null;
       final loggedIn = session.value != null;
       final onAuth = state.matchedLocation == '/server' || state.matchedLocation == '/login';
+      // ?add=1 — вход в ещё один аккаунт, когда уже есть открытый.
+      final adding = state.uri.queryParameters['add'] == '1';
       if (!loggedIn && !onAuth) return '/server';
-      if (loggedIn && onAuth) return '/';
+      if (loggedIn && onAuth && !adding) return '/';
       return null;
     },
     routes: [

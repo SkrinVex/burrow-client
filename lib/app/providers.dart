@@ -36,9 +36,11 @@ String get _device => switch (Platform.operatingSystem) {
   final os => 'Burrow · $os',
 };
 
-class SessionNotifier extends AsyncNotifier<AccountInfo?> {
+class SessionNotifier extends AsyncNotifier<Sessions> {
   @override
-  Future<AccountInfo?> build() => ref.read(sessionStoreProvider).load();
+  Future<Sessions> build() => ref.read(sessionStoreProvider).loadAll();
+
+  Sessions get _now => state.value ?? Sessions.empty;
 
   Future<void> login(ServerInfo server, String username, String password) async {
     final res = await ApiClient(apiBase: server.api).login(username, password, device: _device, platform: _platform);
@@ -75,6 +77,7 @@ class SessionNotifier extends AsyncNotifier<AccountInfo?> {
     await _activate(server, res);
   }
 
+  /// Вход в ещё один аккаунт (или повторный в тот же): он добавляется и сразу открывается.
   Future<void> _activate(ServerInfo server, LoginResult res) async {
     final acc = AccountInfo(
       id: '${res.user.username}:${server.server}',
@@ -85,9 +88,9 @@ class SessionNotifier extends AsyncNotifier<AccountInfo?> {
       token: res.token,
       deviceId: res.deviceId,
     );
-    await ref
-        .read(databaseProvider)
-        .into(ref.read(databaseProvider).accounts)
+    final db = ref.read(databaseProvider);
+    await db
+        .into(db.accounts)
         .insertOnConflictUpdate(
           AccountsCompanion.insert(
             id: acc.id,
@@ -98,79 +101,138 @@ class SessionNotifier extends AsyncNotifier<AccountInfo?> {
             lastSeq: const Value(0),
           ),
         );
-    await ref.read(sessionStoreProvider).save(acc);
-    state = AsyncData(acc);
+    final old = _now.byId(acc.id);
+    // Тот же аккаунт заново: старый движок со старым токеном больше не нужен.
+    if (old != null) await _engines[acc.id]?.stop();
+    final next = Sessions([
+      for (final a in _now.all)
+        if (a.id != acc.id) a,
+      acc,
+    ], acc.id);
+    await ref.read(sessionStoreProvider).saveAll(next);
+    state = AsyncData(next);
+  }
+
+  /// Открыть другой аккаунт. Его движок уже работает — переключение мгновенное.
+  Future<void> switchTo(String id) async {
+    final now = _now;
+    if (now.byId(id) == null || now.active?.id == id) return;
+    final next = Sessions(now.all, id);
+    state = AsyncData(next);
+    await ref.read(sessionStoreProvider).saveAll(next);
   }
 
   /// Выход: сообщаем серверу (если получится) и забываем токен.
-  Future<void> logout() async {
-    // Не через apiProvider: он сам зависит от этого провайдера.
-    final s = state.value;
-    if (s != null) {
-      try {
-        await ApiClient(apiBase: s.apiBase, token: s.token).logout();
-      } catch (e) {
-        // Сервер недоступен — сессия всё равно забывается локально, на сервере она истечёт.
-        debugPrint('logout: $e');
-      }
+  /// Без [id] — из открытого аккаунта.
+  Future<void> logout([String? id]) async {
+    final s = id == null ? _now.active : _now.byId(id);
+    if (s == null) return;
+    try {
+      await ApiClient(apiBase: s.apiBase, token: s.token).logout();
+    } catch (e) {
+      // Сервер недоступен — сессия всё равно забывается локально, на сервере она истечёт.
+      debugPrint('logout: $e');
     }
-    await forget();
+    await forget(s.id);
   }
 
   /// Сеанс завершён на сервере (код 4001) или выход: забываем токен и стираем
-  /// с устройства переписку этого аккаунта.
-  Future<void> forget() async {
-    final s = state.value;
+  /// с устройства переписку этого аккаунта. Открытым становится следующий аккаунт.
+  Future<void> forget([String? id]) async {
+    final now = _now;
+    final s = id == null ? now.active : now.byId(id);
+    if (s == null) return;
     // Движок остановить до очистки базы, иначе он допишет туда свежие события.
-    if (s != null) await _engines[s.id]?.stop();
-    await PushService.disable();
-    await ref.read(sessionStoreProvider).clear();
-    state = const AsyncData(null);
-    if (s != null) {
-      try {
-        await ref.read(databaseProvider).wipeAccount(s.id);
-        await MediaCache.wipe(s.id);
-      } catch (e) {
-        debugPrint('wipe: $e');
-      }
+    await _engines[s.id]?.stop();
+    final rest = [
+      for (final a in now.all)
+        if (a.id != s.id) a,
+    ];
+    await PushService.disable(s, rest);
+    final next = Sessions(rest, now.activeId == s.id ? (rest.isEmpty ? null : rest.last.id) : now.activeId);
+    await ref.read(sessionStoreProvider).saveAll(next);
+    state = AsyncData(next);
+    try {
+      await ref.read(databaseProvider).wipeAccount(s.id);
+      await MediaCache.wipe(s.id);
+    } catch (e) {
+      debugPrint('wipe: $e');
     }
   }
 }
 
-final sessionProvider = AsyncNotifierProvider<SessionNotifier, AccountInfo?>(SessionNotifier.new);
+/// Все аккаунты на устройстве.
+final sessionsProvider = AsyncNotifierProvider<SessionNotifier, Sessions>(SessionNotifier.new);
 
-final apiProvider = Provider<ApiClient?>((ref) {
-  final s = ref.watch(sessionProvider).value;
+/// Открытый аккаунт. Добавление или выход из другого аккаунта его не меняет,
+/// и зависящие от него экраны не перестраиваются.
+final sessionProvider = Provider<AsyncValue<AccountInfo?>>(
+  (ref) => ref.watch(sessionsProvider).whenData((s) => s.active),
+);
+
+/// Аккаунт по id: тот же объект, пока он не изменился (повторный вход даёт новый).
+final accountProvider = Provider.family<AccountInfo?, String>(
+  (ref, id) => ref.watch(sessionsProvider.select((s) => s.value?.byId(id))),
+);
+
+final apiForProvider = Provider.family<ApiClient?, String>((ref, id) {
+  final s = ref.watch(accountProvider(id));
   if (s == null) return null;
   return ApiClient(apiBase: s.apiBase, token: s.token);
 });
 
-/// Скачанные вложения текущего аккаунта.
+final apiProvider = Provider<ApiClient?>((ref) {
+  final id = ref.watch(sessionProvider).value?.id;
+  return id == null ? null : ref.watch(apiForProvider(id));
+});
+
+/// Скачанные вложения аккаунта.
+final mediaCacheForProvider = Provider.family<MediaCache?, String>((ref, id) {
+  final api = ref.watch(apiForProvider(id));
+  return api == null ? null : MediaCache(api, id);
+});
+
+/// Скачанные вложения открытого аккаунта.
 final mediaCacheProvider = Provider<MediaCache?>((ref) {
-  final s = ref.watch(sessionProvider).value;
-  final api = ref.watch(apiProvider);
-  if (s == null || api == null) return null;
-  return MediaCache(api, s.id);
+  final id = ref.watch(sessionProvider).value?.id;
+  return id == null ? null : ref.watch(mediaCacheForProvider(id));
+});
+
+/// Свой профиль в аккаунте [id] из базы — для списка аккаунтов (без сети тоже).
+final accountUserProvider = FutureProvider.autoDispose.family<User?, String>((ref, id) async {
+  final s = ref.watch(accountProvider(id));
+  if (s == null) return null;
+  // Открытый аккаунт — живой профиль (после правки имени или аватарки).
+  if (ref.watch(sessionProvider).value?.id == id) {
+    final me = ref.watch(meProvider).value;
+    if (me != null) return me;
+  }
+  return ref.watch(databaseProvider).knownUser(id, s.userId);
 });
 
 /// Запущенные движки по id аккаунта. SessionNotifier останавливает движок через
 /// этот реестр: обратиться к engineProvider он не может — тот сам зависит от сессии.
 final _engines = <String, SyncEngine>{};
 
-final engineProvider = Provider<SyncEngine?>((ref) {
-  final s = ref.watch(sessionProvider).value;
-  final api = ref.watch(apiProvider);
+/// Все движки — свернуть и развернуть приложение на Android.
+Iterable<SyncEngine> get allEngines => _engines.values;
+
+/// Движок аккаунта. Работают движки всех аккаунтов сразу, как в Telegram:
+/// уведомления и счётчики непрочитанного есть у каждого, переключение мгновенное.
+final engineForProvider = Provider.family<SyncEngine?, String>((ref, id) {
+  final s = ref.watch(accountProvider(id));
+  final api = ref.watch(apiForProvider(id));
   if (s == null || api == null) return null;
   final engine = SyncEngine(
     db: ref.watch(databaseProvider),
     api: api,
     account: s,
-    onSessionRevoked: () => ref.read(sessionProvider.notifier).forget(),
+    onSessionRevoked: () => ref.read(sessionsProvider.notifier).forget(s.id),
   )..start();
   _engines[s.id] = engine;
   // И Google, и UnifiedPush советуют регистрироваться при каждом запуске; заодно спрашиваем
   // разрешение на уведомления (Android 13+).
-  unawaited(Notifications.requestPermission().then((_) => PushService.enable(api), onError: (_) {}));
+  unawaited(Notifications.requestPermission().then((_) => PushService.enable(s), onError: (_) {}));
   final incoming = engine.incoming.listen((m) => _notify(ref, s, m));
   // Сеть вернулась — подключаемся сразу, не дожидаясь паузы.
   // На Linux без NetworkManager/DBus источника нет — тогда живём на паузах переподключения.
@@ -186,6 +248,20 @@ final engineProvider = Provider<SyncEngine?>((ref) {
   return engine;
 });
 
+/// Движок открытого аккаунта.
+final engineProvider = Provider<SyncEngine?>((ref) {
+  final id = ref.watch(sessionProvider).value?.id;
+  return id == null ? null : ref.watch(engineForProvider(id));
+});
+
+/// Непрочитанное в аккаунте — для переключателя аккаунтов.
+final unreadForProvider = StreamProvider.family<int, String>(
+  (ref, id) => ref
+      .watch(databaseProvider)
+      .watchChats(id)
+      .map((l) => l.fold(0, (n, c) => c.mutedUntil > DateTime.now().millisecondsSinceEpoch ? n : n + c.unread)),
+);
+
 /// Приложение на переднем плане (окно в фокусе).
 bool appInForeground() =>
     WidgetsBinding.instance.lifecycleState == null ||
@@ -194,7 +270,9 @@ bool appInForeground() =>
 /// Уведомление о новом сообщении, пока приложение свёрнуто или окно не в фокусе.
 /// Когда приложение перед глазами, хватает счётчиков в списке чатов.
 Future<void> _notify(Ref ref, AccountInfo s, Message m) async {
-  if (appInForeground()) return;
+  // Сообщение в другой аккаунт показываем и при открытом приложении: иначе его не заметить.
+  final other = ref.read(sessionProvider).value?.id != s.id;
+  if (appInForeground() && !other) return;
   final db = ref.read(databaseProvider);
   final chat = await db.watchChat(s.id, m.chatId).first;
   final mention = m.content.entities.any((e) => e.type == 'mention' && e.userId == s.userId);
@@ -206,12 +284,13 @@ Future<void> _notify(Ref ref, AccountInfo s, Message m) async {
   final group = chat != null && (chat.type == 'group' || chat.type == 'channel');
   var who = m.sender.split(':').first.replaceFirst('@', '');
   if (group) {
-    try {
-      who = (await ref.read(membersProvider(m.chatId).future))[m.senderId]?.user.title ?? who;
-    } catch (_) {}
+    for (final member in await db.knownMembers(s.id, m.chatId)) {
+      if (member.user.id == m.senderId) who = member.user.title;
+    }
   }
   await Notifications.show(
     chatId: m.chatId,
+    account: s.id,
     title: title.isEmpty ? 'Burrow' : title,
     body: group && preview ? '$who: $text' : text,
     mention: mention,

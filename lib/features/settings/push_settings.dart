@@ -53,7 +53,7 @@ class _PushSettingsState extends State<PushSettings> {
     });
     await PushPrefs.setMode(m);
     await PushPrefs.setAsked();
-    await PushService.enable();
+    await PushService.enableAll();
     if (mounted) setState(() => _busy = false);
   }
 
@@ -240,5 +240,5 @@ Future<void> askPushChoiceOnce(BuildContext context) async {
   await PushPrefs.setAsked();
   if (choice == null) return;
   await PushPrefs.setMode(choice);
-  await PushService.enable();
+  await PushService.enableAll();
 }

@@ -13,12 +13,13 @@ class Notifications {
   static final _plugin = FlutterLocalNotificationsPlugin();
   static bool _ready = false;
 
-  /// Нажали на уведомление — открыть чат (задаётся приложением).
-  static void Function(String chatId)? onOpenChat;
-  static String? _pendingChat;
+  /// Нажали на уведомление — открыть чат (задаётся приложением). [account] — id
+  /// аккаунта, в который пришло сообщение (null — старое уведомление, открытый аккаунт).
+  static void Function(OpenChat target)? onOpenChat;
+  static OpenChat? _pendingChat;
 
   /// Чат, по уведомлению которого приложение было запущено.
-  static String? takeLaunchChat() {
+  static OpenChat? takeLaunchChat() {
     final c = _pendingChat;
     _pendingChat = null;
     return c;
@@ -61,11 +62,12 @@ class Notifications {
         ?.requestNotificationsPermission();
   }
 
-  static String? _chatOf(String? payload) {
+  static OpenChat? _chatOf(String? payload) {
     if (payload == null) return null;
     try {
-      final id = (jsonDecode(payload) as Map<String, dynamic>)['chat_id'];
-      return id is String && isChatId(id) ? id : null;
+      final j = jsonDecode(payload) as Map<String, dynamic>;
+      final id = j['chat_id'], acc = j['account'];
+      return id is String && isChatId(id) ? OpenChat(id, account: acc is String ? acc : null) : null;
     } catch (_) {
       return null;
     }
@@ -98,10 +100,11 @@ class Notifications {
   static bool isChatId(String id) => RegExp(r'^[0-9a-fA-F-]{8,64}$').hasMatch(id);
 
   /// Открыть чат по нажатию на уведомление (в том числе нативное, FCM).
-  static void openChat(String chatId) => _open(jsonEncode({'chat_id': chatId}));
+  static void openChat(String chatId, {String? account}) => _open(jsonEncode({'chat_id': chatId, 'account': ?account}));
 
   static Future<void> show({
     required String chatId,
+    String? account,
     required String title,
     required String body,
     bool mention = false,
@@ -112,7 +115,7 @@ class Notifications {
         id: idFor(chatId),
         title: title,
         body: body,
-        payload: jsonEncode({'chat_id': chatId}),
+        payload: jsonEncode({'chat_id': chatId, 'account': ?account}),
         notificationDetails: NotificationDetails(
           android: AndroidNotificationDetails(
             mention ? 'mentions' : 'messages',
@@ -154,4 +157,12 @@ class Notifications {
       await _plugin.cancel(id: idFor(chatId));
     } catch (_) {}
   }
+}
+
+/// Чат из нажатого уведомления и аккаунт, которому оно пришло.
+class OpenChat {
+  const OpenChat(this.chatId, {this.account});
+
+  final String chatId;
+  final String? account;
 }

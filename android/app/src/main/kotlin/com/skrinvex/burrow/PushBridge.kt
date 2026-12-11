@@ -39,6 +39,8 @@ import org.json.JSONObject
 object PushBridge {
     const val CHANNEL = "burrow/fcm"
     const val EXTRA_CHAT = "burrow_chat"
+    private const val EXTRA_SERVER = "burrow_server"
+    private const val EXTRA_TO = "burrow_to"
     private const val PREFS = "burrow_push"
     private const val AAD = "burrow-push-key-v1"
 
@@ -63,7 +65,18 @@ object PushBridge {
         }
     }
 
-    /** Ключ шифрования пушей: создаётся один раз и живёт до выхода из аккаунта. */
+    /**
+     * Серверы, чьи пуши принимаем: на устройстве может быть несколько аккаунтов
+     * на разных серверах. Раньше сервер был один — он в старом поле "server".
+     */
+    private fun servers(ctx: Context): Set<String> {
+        val p = prefs(ctx)
+        val set = p.getStringSet("servers", null)
+        if (set != null) return set.toSet()
+        return p.getString("server", null)?.let { setOf(it) } ?: emptySet()
+    }
+
+    /** Ключ шифрования пушей: один на устройство, отдаётся каждому серверу с нашим аккаунтом. */
     fun key(ctx: Context, server: String): String {
         val p = prefs(ctx)
         var k = p.getString("key", null)
@@ -71,8 +84,14 @@ object PushBridge {
             val raw = ByteArray(32).also { SecureRandom().nextBytes(it) }
             k = Base64.encodeToString(raw, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
         }
-        p.edit().putString("key", k).putString("server", server).apply()
+        p.edit().putString("key", k).putStringSet("servers", servers(ctx) + server).remove("server").apply()
         return k!!
+    }
+
+    /** Вышли из всех аккаунтов сервера — его пуши больше не показываем. */
+    fun dropServer(ctx: Context, server: String) {
+        val p = prefs(ctx)
+        p.edit().putStringSet("servers", servers(ctx) - server).remove("server").apply()
     }
 
     fun forget(ctx: Context) {
@@ -88,11 +107,23 @@ object PushBridge {
         Handler(Looper.getMainLooper()).post { channel?.invokeMethod("token", token) }
     }
 
-    fun openChat(chatId: String) {
-        channel?.invokeMethod("openChat", chatId)
+    fun openChat(target: Map<String, String>) {
+        channel?.invokeMethod("openChat", target)
+    }
+
+    /** Чат из нажатого уведомления: id, сервер и получатель (по ним выбирается аккаунт). */
+    fun target(intent: Intent): Map<String, String>? {
+        val chat = intent.getStringExtra(EXTRA_CHAT) ?: return null
+        return mapOf(
+            "chat" to chat,
+            "server" to (intent.getStringExtra(EXTRA_SERVER) ?: ""),
+            "to" to (intent.getStringExtra(EXTRA_TO) ?: ""),
+        )
     }
 
     data class Payload(
+        val server: String,
+        val to: String,
         val chatId: String,
         val mention: Boolean,
         val messageId: String = "",
@@ -128,11 +159,14 @@ object PushBridge {
         } catch (e: Exception) {
             return null
         }
-        if (json.optString("server") != p.getString("server", null)) return null
+        val server = json.optString("server")
+        if (server !in servers(ctx)) return null
         val chat = json.optString("chat_id")
         if (chat.isEmpty()) return null
         fun str(k: String, max: Int) = json.optString(k).replace(Regex("[\\u0000-\\u001F\\u007F\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u2069\\uFEFF]"), " ").trim().take(max)
         return Payload(
+            server = server,
+            to = str("to", 64),
             chatId = chat,
             mention = json.optBoolean("mention"),
             messageId = str("message_id", 64),
@@ -199,6 +233,8 @@ object PushBridge {
         val id = notificationId(p.chatId)
         val open = Intent(ctx, MainActivity::class.java)
             .putExtra(EXTRA_CHAT, p.chatId)
+            .putExtra(EXTRA_SERVER, p.server)
+            .putExtra(EXTRA_TO, p.to)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val pi = PendingIntent.getActivity(
             ctx, id, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,

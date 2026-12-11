@@ -8,11 +8,11 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
-    private var launchChat: String? = null
+    private var launchChat: Map<String, String>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        launchChat = intent?.getStringExtra(PushBridge.EXTRA_CHAT)
+        launchChat = intent?.let(PushBridge::target)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -24,6 +24,10 @@ class MainActivity : FlutterActivity() {
                 "available" -> result.success(PushBridge.available(this))
                 "token" -> PushBridge.token(this, result)
                 "key" -> result.success(PushBridge.key(this, call.argument<String>("server") ?: ""))
+                "dropServer" -> {
+                    PushBridge.dropServer(this, call.argument<String>("server") ?: "")
+                    result.success(null)
+                }
                 "forget" -> {
                     PushBridge.forget(this)
                     result.success(null)
@@ -62,7 +66,7 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        intent.getStringExtra(PushBridge.EXTRA_CHAT)?.let { PushBridge.openChat(it) }
+        PushBridge.target(intent)?.let { PushBridge.openChat(it) }
     }
 
     override fun onResume() {

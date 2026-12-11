@@ -7,6 +7,7 @@ import 'package:unifiedpush_platform_interface/unifiedpush_platform_interface.da
 
 import '../api/api_client.dart';
 import '../auth/session_store.dart';
+import '../sync/sync_engine.dart' show AccountInfo;
 import 'fcm.dart';
 import 'notifications.dart';
 import 'push_payload.dart';
@@ -35,7 +36,11 @@ class PushService {
   // зависимостями. На Linux и Windows уведомления показывает само приложение.
   static UnifiedPushPlatform get _up => UnifiedPushPlatform.instance;
 
-  static const instance = 'burrow';
+  /// Так называлась единственная подписка UnifiedPush до мультиаккаунта.
+  static const _legacyInstance = 'burrow';
+
+  /// У каждого аккаунта своя подписка UnifiedPush: имя — id аккаунта.
+  static String _instanceOf(AccountInfo a) => a.id;
 
   /// Адрес пуш-шлюза FCM. Пусто — FCM в этой сборке выключен.
   static const gateway = String.fromEnvironment('BURROW_PUSH_GATEWAY', defaultValue: 'https://push.nyxora.top/notify');
@@ -51,13 +56,17 @@ class PushService {
     _initialized = true;
     Fcm.init();
     // Google сменил токен — сообщаем серверу новый (enable сам решит, нужен ли он).
-    Fcm.onToken = (_) => enable();
+    Fcm.onToken = (_) async {
+      for (final a in (await SessionStore().loadAll()).all) {
+        await enable(a);
+      }
+    };
     try {
       await _up.initializeCallback(
-        onNewEndpoint: (e, _) => _onEndpoint(e),
+        onNewEndpoint: _onEndpoint,
         onUnregistered: (_) => debugPrint('push: unregistered by distributor'),
         onRegistrationFailed: (r, _) => debugPrint('push: registration failed $r'),
-        onMessage: (m, _) => _onMessage(m),
+        onMessage: _onMessage,
       );
     } catch (e) {
       debugPrint('push init: $e');
@@ -85,29 +94,35 @@ class PushService {
     return pkg.split('.').last;
   }
 
-  /// Подписаться на пуши выбранным способом. Вызывается после входа, при каждом
+  /// Подписать аккаунт на пуши выбранным способом. Вызывается после входа, при каждом
   /// запуске (так советуют и Google, и UnifiedPush) и после смены способа.
-  static Future<void> enable([ApiClient? client]) {
+  static Future<void> enable(AccountInfo acc) {
     if (!Platform.isAndroid) return Future.value();
     // Строго по очереди: запуск, смена токена и смена способа в настройках могут
     // совпасть, и тогда один вызов отписал бы то, что только что подписал другой.
-    final next = _queue.then((_) => _enable(client));
+    final next = _queue.then((_) => _enable(acc));
     _queue = next.catchError((Object _) {});
     return next;
   }
 
   static Future<void> _queue = Future.value();
 
-  static Future<void> _enable(ApiClient? client) async {
-    final acc = await SessionStore().load();
-    if (acc == null) return;
-    final api = client ?? ApiClient(apiBase: acc.apiBase, token: acc.token);
+  /// Все аккаунты заново — после смены способа в настройках.
+  static Future<void> enableAll() async {
+    for (final a in (await SessionStore().loadAll()).all) {
+      await enable(a);
+    }
+  }
+
+  static Future<void> _enable(AccountInfo acc) async {
+    final api = ApiClient(apiBase: acc.apiBase, token: acc.token);
+    await _stopUnifiedPush(_legacyInstance);
     final mode = await PushPrefs.mode();
     await Fcm.setPreview(await PushPrefs.preview());
     try {
       if (mode == PushMode.off) {
-        await _stopUnifiedPush();
-        await Fcm.forget();
+        await _stopUnifiedPush(_instanceOf(acc));
+        await Fcm.dropServer(acc.domain);
         await api.deletePush(acc.deviceId);
         via.value = PushVia.none;
         return;
@@ -117,7 +132,7 @@ class PushService {
         if (token != null) {
           final key = await Fcm.key(acc.domain);
           if (key != null) {
-            await _stopUnifiedPush();
+            await _stopUnifiedPush(_instanceOf(acc));
             await api.setGateway(acc.deviceId, gateway: gateway, token: token, appId: appId, pushKey: key);
             via.value = PushVia.fcm;
             return;
@@ -128,14 +143,14 @@ class PushService {
           return;
         }
       }
-      await Fcm.forget();
-      via.value = await _startUnifiedPush(api) ? PushVia.unifiedPush : PushVia.none;
+      await Fcm.dropServer(acc.domain);
+      via.value = await _startUnifiedPush(api, _instanceOf(acc)) ? PushVia.unifiedPush : PushVia.none;
     } catch (e) {
       debugPrint('push enable: $e');
     }
   }
 
-  static Future<bool> _startUnifiedPush(ApiClient api) async {
+  static Future<bool> _startUnifiedPush(ApiClient api, String instance) async {
     final vapid = await api.vapidKey();
     if (vapid.isEmpty) return false; // на сервере пуши выключены
     if (!await _up.tryUseCurrentOrDefaultDistributor()) {
@@ -147,31 +162,36 @@ class PushService {
     return true;
   }
 
-  static Future<void> _stopUnifiedPush() async {
+  static Future<void> _stopUnifiedPush(String instance) async {
     try {
       await _up.unregister(instance);
     } catch (_) {}
   }
 
-  /// При выходе: отписаться везде (на сервере подписка исчезает вместе с сессией).
-  static Future<void> disable() {
+  /// Выход из аккаунта [acc]: отписать его (на сервере подписка исчезает вместе
+  /// с сессией). [rest] — оставшиеся аккаунты: их пуши не трогаем.
+  static Future<void> disable(AccountInfo acc, List<AccountInfo> rest) {
     if (!Platform.isAndroid) return Future.value();
     final next = _queue.then((_) async {
-      await _stopUnifiedPush();
-      await Fcm.forget();
-      via.value = PushVia.none;
+      await _stopUnifiedPush(_instanceOf(acc));
+      if (rest.isEmpty) {
+        await Fcm.forget();
+        via.value = PushVia.none;
+      } else if (!rest.any((a) => a.domain == acc.domain)) {
+        await Fcm.dropServer(acc.domain);
+      }
     });
     _queue = next.catchError((Object _) {});
     return next;
   }
 
-  static Future<void> _onEndpoint(PushEndpoint e) async {
+  static Future<void> _onEndpoint(PushEndpoint e, String instance) async {
     final keys = e.pubKeySet;
     if (keys == null) return; // посредник без Web Push: шифровать нечем — не регистрируем
     // Посредник может прислать адрес позже, когда уже выбран Google, — не перебиваем.
     final mode = await PushPrefs.mode();
     if (mode == PushMode.off || mode == PushMode.fcm || via.value == PushVia.fcm) return;
-    final acc = await SessionStore().load();
+    final acc = (await SessionStore().loadAll()).byId(instance);
     if (acc == null) return;
     try {
       await ApiClient(
@@ -183,17 +203,18 @@ class PushService {
     }
   }
 
-  static Future<void> _onMessage(PushMessage m) async {
+  static Future<void> _onMessage(PushMessage m, String instance) async {
     if (!m.decrypted) return; // незашифрованное мог прислать кто угодно, знающий адрес
     final p = PushPayload.parse(m.content);
     if (p == null) return;
-    final acc = await SessionStore().load();
-    if (acc == null || acc.domain != p.server) return;
+    final acc = (await SessionStore().loadAll()).byId(instance);
+    if (acc == null || acc.domain != p.server || p.to.isNotEmpty && p.to != acc.userId) return;
     await Notifications.init();
     final preview = await PushPrefs.preview() && p.text.isNotEmpty;
     final line = preview ? p.text : (p.mention ? 'Вас упомянули' : 'Новое сообщение');
     await Notifications.show(
       chatId: p.chatId,
+      account: acc.id,
       title: p.group && p.chatTitle.isNotEmpty ? p.chatTitle : (p.sender.isNotEmpty ? p.sender : 'Burrow'),
       body: p.group && p.sender.isNotEmpty && preview ? '${p.sender}: $line' : line,
       mention: p.mention,

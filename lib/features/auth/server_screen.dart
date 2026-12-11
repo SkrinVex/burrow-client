@@ -35,7 +35,7 @@ class _ServerScreenState extends State<ServerScreen> {
     });
     try {
       final info = await ApiClient.discover(_domain.text);
-      if (mounted) context.push('/login', extra: info);
+      if (mounted) context.push(_adding ? '/login?add=1' : '/login', extra: info);
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } catch (e) {
@@ -45,6 +45,9 @@ class _ServerScreenState extends State<ServerScreen> {
       if (mounted) setState(() => _busy = false);
     }
   }
+
+  /// Добавляем ещё один аккаунт (открыто из настроек).
+  bool get _adding => GoRouterState.of(context).uri.queryParameters['add'] == '1';
 
   @override
   void dispose() {
@@ -56,6 +59,7 @@ class _ServerScreenState extends State<ServerScreen> {
   Widget build(BuildContext context) {
     final t = Theme.of(context);
     return Scaffold(
+      appBar: _adding ? AppBar(title: const Text('Новый аккаунт')) : null,
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(

@@ -16,7 +16,11 @@ class Avatar extends ConsumerStatefulWidget {
     this.seed,
     this.mediaId,
     this.online = false,
+    this.account,
   });
+
+  /// Чей сервер хранит картинку; по умолчанию — открытый аккаунт.
+  final String? account;
 
   final String title;
   final double size;
@@ -68,7 +72,8 @@ class _AvatarState extends ConsumerState<Avatar> {
 
   Future<void> _load() async {
     final id = widget.mediaId;
-    final cache = ref.read(mediaCacheProvider);
+    final acc = widget.account;
+    final cache = acc == null ? ref.read(mediaCacheProvider) : ref.read(mediaCacheForProvider(acc));
     if (id == null || cache == null || _loading == id) return;
     _loading = id;
     final f = await cache.cached(id, avatar: true);

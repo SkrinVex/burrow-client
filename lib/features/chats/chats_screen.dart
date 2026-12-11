@@ -10,6 +10,7 @@ import '../../core/db/database.dart';
 import '../../core/sync/sync_engine.dart';
 import '../../widgets/avatar.dart';
 import '../../widgets/burrow_logo.dart';
+import '../settings/accounts.dart';
 import '../settings/push_settings.dart';
 
 String chatTitle(ChatRow c) => switch (c.type) {
@@ -59,10 +60,15 @@ class _ChatsScreenState extends ConsumerState<ChatsScreen> {
           ],
         ),
         actions: [
-          IconButton(
-            tooltip: 'Настройки',
-            icon: const Icon(Icons.tune_rounded),
-            onPressed: () => context.push('/settings'),
+          const _AccountButton(),
+          // Долгое нажатие — переключатель аккаунтов, как в Telegram.
+          GestureDetector(
+            onLongPress: () => showAccountSwitcher(context),
+            child: IconButton(
+              tooltip: 'Настройки',
+              icon: const Icon(Icons.tune_rounded),
+              onPressed: () => context.push('/settings'),
+            ),
           ),
           const SizedBox(width: 8),
         ],
@@ -342,6 +348,40 @@ class _Badge extends StatelessWidget {
         text,
         textAlign: TextAlign.center,
         style: TextStyle(color: muted ? s.surface : s.onPrimary, fontSize: 12, fontWeight: FontWeight.w800),
+      ),
+    );
+  }
+}
+
+/// Аватарка открытого аккаунта — видна, когда аккаунтов несколько. Точка —
+/// непрочитанное в других аккаунтах. Нажатие открывает переключатель.
+class _AccountButton extends ConsumerWidget {
+  const _AccountButton();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final sessions = ref.watch(sessionsProvider).value;
+    final active = sessions?.active;
+    if (sessions == null || active == null || sessions.all.length < 2) return const SizedBox.shrink();
+    final me = ref.watch(accountUserProvider(active.id)).value;
+    final othersUnread = sessions.all.any(
+      (a) => a.id != active.id && (ref.watch(unreadForProvider(a.id)).value ?? 0) > 0,
+    );
+    final s = Theme.of(context).colorScheme;
+    return IconButton(
+      tooltip: 'Аккаунты',
+      onPressed: () => showAccountSwitcher(context),
+      icon: Badge(
+        isLabelVisible: othersUnread,
+        backgroundColor: s.primary,
+        smallSize: 10,
+        child: Avatar(
+          title: me?.title ?? active.username,
+          seed: active.userId,
+          mediaId: me?.avatarMedia,
+          account: active.id,
+          size: 30,
+        ),
       ),
     );
   }

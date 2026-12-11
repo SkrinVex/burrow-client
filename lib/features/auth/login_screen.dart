@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
@@ -37,7 +38,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       _busy = true;
       _error = null;
     });
-    final session = ref.read(sessionProvider.notifier);
+    final session = ref.read(sessionsProvider.notifier);
     try {
       if (_register) {
         await session.register(
@@ -50,7 +51,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       } else {
         await session.login(widget.server, _username.text.trim(), _password.text);
       }
-      // Дальше роутер сам переведёт на список чатов.
+      // Первый вход роутер сам переведёт на список чатов; добавленный аккаунт — сюда.
+      if (mounted) context.go('/');
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } catch (e, st) {
@@ -67,7 +69,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       builder: (_) => _ResetDialog(server: widget.server, username: _username.text.trim()),
     );
     // После успешного сброса устройство уже вошло — роутер уведёт на список чатов.
-    if (done == true && mounted) setState(() => _error = null);
+    if (done == true && mounted) context.go('/');
   }
 
   @override
@@ -240,7 +242,7 @@ class _ResetDialogState extends ConsumerState<_ResetDialog> {
     });
     try {
       await ref
-          .read(sessionProvider.notifier)
+          .read(sessionsProvider.notifier)
           .resetPassword(
             widget.server,
             username: _username.text.trim(),

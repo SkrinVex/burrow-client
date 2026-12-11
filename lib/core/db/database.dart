@@ -310,6 +310,21 @@ class AppDatabase extends _$AppDatabase {
   }
 
   /// Личный чат с человеком, если он уже есть.
+  /// Следующее голосовое в чате после момента [afterCreatedAt] — для очереди воспроизведения.
+  Future<MessageRow?> nextVoice(String accountId, String chatId, int afterCreatedAt) =>
+      (select(messages)
+            ..where(
+              (m) =>
+                  m.accountId.equals(accountId) &
+                  m.chatId.equals(chatId) &
+                  m.createdAt.isBiggerThanValue(afterCreatedAt) &
+                  m.deleted.equals(false) &
+                  m.content.like('%"type":"voice"%'),
+            )
+            ..orderBy([(m) => OrderingTerm.asc(m.createdAt)])
+            ..limit(1))
+          .getSingleOrNull();
+
   Future<ChatRow?> directChatWith(String accountId, String userId) =>
       (select(chats)
             ..where((c) => c.accountId.equals(accountId) & c.type.equals('direct') & c.peerId.equals(userId))

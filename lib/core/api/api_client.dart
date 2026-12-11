@@ -495,10 +495,16 @@ class ApiClient implements BurrowApi {
   /// Загрузить файл. Тело — сам файл, тип — в Content-Type, имя — в ?name=.
   /// Ошибки лимитов приходят кодами file_too_large, quota_exceeded, server_storage_full.
   /// Лимиты загрузки для меня: размер файла, квота и сколько уже занято (байты; 0 — без лимита).
-  Future<({int maxFile, int quota, int used})> mediaLimits() => _call(() async {
+  /// Лимиты загрузки; voiceSeconds — самое длинное голосовое (0 — старый сервер).
+  Future<({int maxFile, int quota, int used, int voiceSeconds})> mediaLimits() => _call(() async {
     final j = (await _dio.get<Map<String, dynamic>>('/media/limits')).data!;
     int n(String k) => (j[k] as num?)?.toInt() ?? 0;
-    return (maxFile: n('max_file_bytes'), quota: n('quota_bytes'), used: n('used_bytes'));
+    return (
+      maxFile: n('max_file_bytes'),
+      quota: n('quota_bytes'),
+      used: n('used_bytes'),
+      voiceSeconds: n('max_voice_seconds'),
+    );
   });
 
   Future<Attachment> upload(

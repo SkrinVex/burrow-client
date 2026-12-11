@@ -21,6 +21,7 @@ import '../chats/chats_screen.dart';
 import 'attachments.dart' show saveAs;
 import 'chat_menu.dart';
 import 'composer.dart';
+import '../voice/recorder.dart' show VoiceRecording;
 import 'message_bubble.dart';
 
 class ChatScreen extends ConsumerStatefulWidget {
@@ -43,6 +44,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   bool? _historyFailed; // первая загрузка не удалась (например, чата больше нет)
   bool _hadChat = false; // чат был в базе, пока экран открыт
   final _typing = <String, Timer>{};
+
+  /// Что делает: null — печатает, voice — записывает голосовое, upload — отправляет файл.
+  final _typingKind = <String, String?>{};
   int _markedUpTo = 0;
   MessageRow? _replyTo; // на что отвечаем
   MessageRow? _editing; // что правим
@@ -85,6 +89,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       final user = e.data['user_id'];
       if (e.type != 'typing' || e.data['chat_id'] != widget.chatId || user is! String) return;
       _typing[user]?.cancel();
+      final kind = e.data['kind'];
+      _typingKind[user] = kind is String ? kind : null;
       _typing[user] = Timer(const Duration(seconds: 5), () {
         if (mounted) setState(() => _typing.remove(user));
       });
@@ -97,6 +103,31 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         if (mounted) setState(() {});
       }
     });
+  }
+
+  /// Загрузить запись и отправить голосовое. Три попытки при обрыве связи.
+  Future<String?> _sendVoice(VoiceRecording r) async {
+    final api = ref.read(apiProvider);
+    final engine = ref.read(engineProvider);
+    if (api == null || engine == null) return 'нет связи с сервером';
+    final replyTo = _replyTo?.id;
+    for (var attempt = 1; ; attempt++) {
+      try {
+        final att = await api.upload(r.file, name: r.name, mime: r.mime);
+        await engine.sendVoice(widget.chatId, att, durationMs: r.durationMs, waveform: r.waveform, replyTo: replyTo);
+        if (mounted) {
+          setState(() {
+            if (_replyTo?.id == replyTo) _replyTo = null;
+          });
+          _toBottom();
+        }
+        return null;
+      } on ApiException catch (e) {
+        final transient = e.status == 0 || e.status == 429 || e.status >= 500;
+        if (!transient || attempt >= 3) return e.status == 0 ? 'нет связи' : e.message;
+        await Future<void>.delayed(Duration(seconds: 2 * attempt));
+      }
+    }
   }
 
   @override
@@ -564,11 +595,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     if (_typing.isEmpty) {
       typingLabel = null;
     } else if (!group) {
-      typingLabel = 'печатает…';
+      typingLabel = _doing(_typingKind[_typing.keys.first]);
     } else {
       final who = [for (final id in _typing.keys) names[id] ?? 'Кто-то'];
       typingLabel = who.length == 1
-          ? '${who.first} печатает…'
+          ? '${who.first} ${_doing(_typingKind[_typing.keys.first])}'
           : who.length == 2
           ? '${who.first} и ${who.last} печатают…'
           : '${who.length} ${who.length % 10 >= 2 && who.length % 10 <= 4 && (who.length % 100 < 12 || who.length % 100 > 14) ? 'человека' : 'человек'} печатают…';
@@ -722,6 +753,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                               onSecondaryTap: () => _actions(m, chat),
                               child: MessageBubble(
                                 message: m,
+                                voiceAccount: session?.id,
+                                voiceTitle: mine
+                                    ? 'Вы'
+                                    : names[m.senderId] ??
+                                          (chat?.type == 'direct'
+                                              ? chatTitle(chat!)
+                                              : displayAddress(m.sender, domain)),
+                                voiceChat: chat == null ? '' : chatTitle(chat),
                                 cache: ref.watch(mediaCacheProvider),
                                 mine: mine,
                                 highlighted: _highlight == m.clientMsgId,
@@ -827,6 +866,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                     _toBottom();
                     setState(() => _replyTo = null);
                   },
+                  onRecording: () => engine?.sendTyping(widget.chatId, kind: 'voice'),
+                  onSendVoice: (r) => _sendVoice(r),
                 ),
             ],
           ),
@@ -995,3 +1036,9 @@ class _ToBottomButton extends StatelessWidget {
     );
   }
 }
+
+String _doing(String? kind) => switch (kind) {
+  'voice' => 'записывает голосовое…',
+  'upload' => 'отправляет файл…',
+  _ => 'печатает…',
+};

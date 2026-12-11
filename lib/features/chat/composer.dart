@@ -11,6 +11,8 @@ import '../../core/text/mentions.dart';
 import '../../widgets/avatar.dart';
 import '../../widgets/panel.dart';
 import 'message_bubble.dart' show ReplyPreview;
+import '../voice/recorder.dart';
+import '../voice/voice_widgets.dart';
 import 'uploads.dart';
 
 /// Поле ввода — нижняя плашка, скруглена только сверху.
@@ -35,6 +37,8 @@ class Composer extends StatefulWidget {
     this.onSendMedia,
     this.loadDraft,
     this.saveDraft,
+    this.onSendVoice,
+    this.onRecording,
   });
 
   final String chatId;
@@ -59,6 +63,12 @@ class Composer extends StatefulWidget {
   final Future<String?> Function()? loadDraft;
   final void Function(String text)? saveDraft;
 
+  /// Загрузить и отправить голосовое; вернуть текст ошибки или null. null — записывать нельзя.
+  final Future<String?> Function(VoiceRecording r)? onSendVoice;
+
+  /// Идёт запись — собеседник видит «записывает голосовое».
+  final VoidCallback? onRecording;
+
   @override
   State<Composer> createState() => _ComposerState();
 }
@@ -79,6 +89,11 @@ class _ComposerState extends State<Composer> {
   final _text = TextEditingController();
   late final _focus = FocusNode(onKeyEvent: _onKey);
   late final _uploads = Uploads(widget.api)..addListener(_rebuild);
+  late final _recorder = VoiceRecorder(onLimit: _sendVoice)..addListener(_onRecorder);
+  bool _voiceSending = false;
+  String? _voiceError;
+  VoiceRecording? _voiceFailed; // не отправилось — можно повторить
+  bool _recWasOn = false;
   Timer? _debounce;
   Object? _query; // MentionQuery или ServerQuery — то, что сейчас подсказываем
   List<_Suggestion> _suggestions = const [];
@@ -290,8 +305,68 @@ class _ComposerState extends State<Composer> {
     if (_desktop) _focus.requestFocus();
   }
 
+  void _onRecorder() {
+    if (_recorder.recording) widget.onRecording?.call();
+    if (_recorder.recording != _recWasOn) {
+      _recWasOn = _recorder.recording;
+      setState(() {});
+    }
+  }
+
+  Future<void> _startVoice() async {
+    if (_voiceFailed != null) return;
+    // Лимит длины — с сервера; не узнали — 15 минут, как по умолчанию.
+    try {
+      final lim = await widget.api?.mediaLimits();
+      if (lim != null && lim.voiceSeconds > 0) _recorder.maxSeconds = lim.voiceSeconds;
+    } catch (_) {}
+    final err = await _recorder.start();
+    if (err != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+    }
+  }
+
+  Future<void> _sendVoice() async {
+    final r = await _recorder.finish();
+    if (r == null) return;
+    await _deliverVoice(r);
+  }
+
+  Future<void> _deliverVoice(VoiceRecording r) async {
+    final send = widget.onSendVoice;
+    if (send == null) return;
+    setState(() {
+      _voiceSending = true;
+      _voiceError = null;
+      _voiceFailed = null;
+    });
+    final err = await send(r);
+    if (!mounted) {
+      if (err == null) unawaited(r.file.delete().then((_) {}, onError: (_) {}));
+      return;
+    }
+    setState(() {
+      _voiceSending = false;
+      _voiceError = err;
+      _voiceFailed = err == null ? null : r;
+    });
+    if (err == null) unawaited(r.file.delete().then((_) {}, onError: (_) {}));
+  }
+
+  void _dropFailedVoice() {
+    final f = _voiceFailed;
+    setState(() {
+      _voiceFailed = null;
+      _voiceError = null;
+    });
+    if (f != null) unawaited(f.file.delete().then((_) {}, onError: (_) {}));
+  }
+
   @override
   void dispose() {
+    _recorder
+      ..removeListener(_onRecorder)
+      ..dispose();
     if (_desktop) HardwareKeyboard.instance.removeHandler(_typeAnywhere);
     _debounce?.cancel();
     _draftTimer?.cancel();
@@ -310,6 +385,15 @@ class _ComposerState extends State<Composer> {
     final s = Theme.of(context).colorScheme;
     final canSend = _canSend;
     final canAttach = widget.onSendMedia != null && widget.editing == null && widget.api != null;
+    // Пустое поле — вместо «отправить» микрофон, как в Telegram.
+    final canVoice =
+        widget.onSendVoice != null &&
+        widget.editing == null &&
+        widget.api != null &&
+        _uploads.isEmpty &&
+        _text.text.trim().isEmpty &&
+        !_voiceSending &&
+        _voiceFailed == null;
     return BottomBar(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -349,57 +433,85 @@ class _ComposerState extends State<Composer> {
             alignment: Alignment.bottomCenter,
             child: _uploads.isEmpty ? const SizedBox(width: double.infinity) : UploadStrip(uploads: _uploads),
           ),
-          Padding(
-            padding: EdgeInsets.fromLTRB(canAttach ? 4 : 12, 10, 10, 10),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                if (canAttach)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 2),
-                    child: IconButton(
-                      tooltip: 'Прикрепить',
-                      iconSize: 26,
-                      onPressed: _uploads.items.length >= 10 ? null : _attach,
-                      icon: const Icon(Icons.attach_file_rounded),
-                    ),
-                  ),
-                Expanded(
-                  child: TextField(
-                    controller: _text,
-                    focusNode: _focus,
-                    minLines: 1,
-                    maxLines: 6,
-                    maxLength: maxLength,
-                    buildCounter: (_, {required currentLength, required isFocused, required maxLength}) =>
-                        currentLength > maxLength! - 200 ? Text('${maxLength - currentLength}') : null,
-                    textCapitalization: TextCapitalization.sentences,
-                    decoration: InputDecoration(
-                      hintText: _uploads.isEmpty ? 'Сообщение' : 'Подпись',
-                      border: _round,
-                      enabledBorder: _round,
-                      focusedBorder: _round,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                AnimatedScale(
-                  scale: canSend ? 1 : 0.88,
-                  duration: const Duration(milliseconds: 160),
-                  child: IconButton.filled(
-                    tooltip: 'Отправить',
-                    iconSize: 24,
-                    style: IconButton.styleFrom(
-                      minimumSize: const Size(52, 52),
-                      disabledBackgroundColor: s.surfaceContainerHigh,
-                    ),
-                    onPressed: canSend ? _send : null,
-                    icon: Icon(widget.editing != null ? Icons.check_rounded : Icons.arrow_upward_rounded),
-                  ),
-                ),
-              ],
-            ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.bottomCenter,
+            child: _voiceSending || _voiceFailed != null
+                ? _VoiceStatus(
+                    sending: _voiceSending,
+                    error: _voiceError,
+                    onRetry: _voiceFailed == null ? null : () => _deliverVoice(_voiceFailed!),
+                    onDrop: _voiceFailed == null ? null : _dropFailedVoice,
+                  )
+                : const SizedBox(width: double.infinity),
           ),
+          if (_recorder.recording)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 10, 10, 10),
+              child: RecordingRow(recorder: _recorder, onCancel: _recorder.cancel, onSend: _sendVoice),
+            )
+          else
+            Padding(
+              padding: EdgeInsets.fromLTRB(canAttach ? 4 : 12, 10, 10, 10),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  if (canAttach)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 2),
+                      child: IconButton(
+                        tooltip: 'Прикрепить',
+                        iconSize: 26,
+                        onPressed: _uploads.items.length >= 10 ? null : _attach,
+                        icon: const Icon(Icons.attach_file_rounded),
+                      ),
+                    ),
+                  Expanded(
+                    child: TextField(
+                      controller: _text,
+                      focusNode: _focus,
+                      minLines: 1,
+                      maxLines: 6,
+                      maxLength: maxLength,
+                      buildCounter: (_, {required currentLength, required isFocused, required maxLength}) =>
+                          currentLength > maxLength! - 200 ? Text('${maxLength - currentLength}') : null,
+                      textCapitalization: TextCapitalization.sentences,
+                      decoration: InputDecoration(
+                        hintText: _uploads.isEmpty ? 'Сообщение' : 'Подпись',
+                        border: _round,
+                        enabledBorder: _round,
+                        focusedBorder: _round,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  if (canVoice)
+                    IconButton.filledTonal(
+                      tooltip: 'Записать голосовое',
+                      iconSize: 26,
+                      style: IconButton.styleFrom(minimumSize: const Size(52, 52)),
+                      onPressed: _startVoice,
+                      icon: const Icon(Icons.mic_rounded),
+                    )
+                  else
+                    AnimatedScale(
+                      scale: canSend ? 1 : 0.88,
+                      duration: const Duration(milliseconds: 160),
+                      child: IconButton.filled(
+                        tooltip: 'Отправить',
+                        iconSize: 24,
+                        style: IconButton.styleFrom(
+                          minimumSize: const Size(52, 52),
+                          disabledBackgroundColor: s.surfaceContainerHigh,
+                        ),
+                        onPressed: canSend ? _send : null,
+                        icon: Icon(widget.editing != null ? Icons.check_rounded : Icons.arrow_upward_rounded),
+                      ),
+                    ),
+                ],
+              ),
+            ),
         ],
       ),
     );
@@ -504,6 +616,44 @@ class _ReplyBar extends StatelessWidget {
             ),
           ),
           IconButton(tooltip: 'Отменить', onPressed: onCancel, icon: const Icon(Icons.close_rounded)),
+        ],
+      ),
+    );
+  }
+}
+
+/// Голосовое отправляется или не отправилось: «Повторить» / «Удалить».
+class _VoiceStatus extends StatelessWidget {
+  const _VoiceStatus({required this.sending, this.error, this.onRetry, this.onDrop});
+
+  final bool sending;
+  final String? error;
+  final VoidCallback? onRetry;
+  final VoidCallback? onDrop;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 8, 0),
+      child: Row(
+        children: [
+          if (sending)
+            const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+          else
+            Icon(Icons.error_outline_rounded, color: s.error, size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              sending ? 'Отправка голосового…' : 'Голосовое не отправилось: ${error ?? ''}',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: sending ? s.onSurfaceVariant : s.error, fontSize: 13),
+            ),
+          ),
+          if (onRetry != null) TextButton(onPressed: onRetry, child: const Text('Повторить')),
+          if (onDrop != null)
+            IconButton(tooltip: 'Удалить', onPressed: onDrop, icon: const Icon(Icons.delete_outline_rounded)),
         ],
       ),
     );

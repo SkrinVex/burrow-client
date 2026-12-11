@@ -9,6 +9,8 @@ import '../../core/db/database.dart';
 import '../../core/media/media_cache.dart';
 import '../../core/sync/sync_engine.dart';
 import '../../widgets/avatar.dart';
+import '../voice/player.dart' show VoiceTrack;
+import '../voice/voice_widgets.dart' show VoiceMessageView;
 import 'attachments.dart';
 import 'message_text.dart';
 
@@ -44,7 +46,15 @@ class MessageBubble extends StatelessWidget {
     this.onReact,
     this.cache,
     this.people = const {},
+    this.voiceAccount,
+    this.voiceTitle = '',
+    this.voiceChat = '',
   });
+
+  /// Для голосового: чей аккаунт, кто записал и в каком чате (для плеера и уведомления).
+  final String? voiceAccount;
+  final String voiceTitle;
+  final String voiceChat;
 
   final MessageRow message;
   final MediaCache? cache; // откуда брать вложения
@@ -154,6 +164,24 @@ class MessageBubble extends StatelessWidget {
       onMention: onMention,
     );
     final atts = Attachment.listFromJson(jsonDecode(message.attachments));
+    if (content.type == 'voice' && atts.isNotEmpty && voiceAccount != null) {
+      return VoiceMessageView(
+        track: VoiceTrack(
+          accountId: voiceAccount!,
+          chatId: message.chatId,
+          messageKey: message.clientMsgId,
+          mediaId: atts.first.id,
+          createdAt: message.createdAt,
+          durationMs: content.duration,
+          title: voiceTitle,
+          subtitle: voiceChat,
+        ),
+        levels: content.levels,
+        color: fg,
+        background: mine ? context.burrow.bubbleOut : context.burrow.bubbleIn,
+        mine: mine,
+      );
+    }
     if (atts.isEmpty) return text;
     final width = ((MediaQuery.sizeOf(context).width * 0.78).clamp(0.0, 560.0) - 28).clamp(160.0, 320.0);
     return Column(

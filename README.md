@@ -123,8 +123,11 @@ flutter pub get
 flutter run -d linux        # или windows, или Android-устройство
 ```
 
-Для сборки под Linux нужны `libgtk-3-dev libsecret-1-dev libjsoncpp-dev`, а для хранения сессии — работающий keyring
-(gnome-keyring или аналог).
+Для сборки под Linux нужны `libgtk-3-dev libsecret-1-dev libjsoncpp-dev libgstreamer1.0-dev
+libgstreamer-plugins-base1.0-dev`, а для хранения сессии — работающий keyring (gnome-keyring или аналог).
+Голосовые на Linux: слушать — GStreamer с `gstreamer1.0-plugins-good` и `gstreamer1.0-libav` (AAC),
+записывать — `ffmpeg` и `pulseaudio-utils` (или PipeWire с `pipewire-pulse`). В обычных дистрибутивах
+с рабочим столом всё это обычно уже стоит.
 
 Сервер для разработки поднимается из репозитория [Burrow](https://github.com/SkrinVex/Burrow):
 

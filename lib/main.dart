@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,6 +14,8 @@ import 'app/theme.dart';
 import 'core/push/fcm.dart';
 import 'core/push/notifications.dart';
 import 'core/push/push_service.dart';
+import 'features/voice/player.dart';
+import 'features/voice/voice_widgets.dart';
 import 'core/sync/sync_engine.dart' show AccountInfo;
 
 Future<void> main() async {
@@ -21,6 +24,7 @@ Future<void> main() async {
   await initializeDateFormatting('ru');
   await Notifications.init();
   await PushService.init();
+  await VoicePlayer.init();
   runApp(ProviderScope(retry: _retry, child: const BurrowApp()));
 }
 
@@ -46,6 +50,7 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
   @override
   void initState() {
     super.initState();
+    _wireVoice();
     // Нажали на уведомление — открыть этот чат (переключившись на его аккаунт).
     Notifications.onOpenChat = _openChat;
     Fcm.onOpenChat = _openPush;
@@ -77,6 +82,37 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
         }
       },
     );
+  }
+
+  /// Плеер голосовых: файл — из кеша аккаунта, следующее — из базы.
+  void _wireVoice() {
+    final player = VoicePlayer.instance;
+    player.resolveFile = (t) async => ref.read(mediaCacheForProvider(t.accountId))?.get(t.mediaId);
+    player.nextTrack = (t) async {
+      final row = await ref.read(databaseProvider).nextVoice(t.accountId, t.chatId, t.createdAt);
+      if (row == null) return null;
+      final c = Content.fromJson(jsonDecode(row.content) as Map<String, dynamic>);
+      final atts = Attachment.listFromJson(jsonDecode(row.attachments));
+      if (atts.isEmpty) return null;
+      final acc = ref.read(sessionsProvider).value?.byId(t.accountId);
+      var title = row.sender.split(':').first.replaceFirst('@', '');
+      if (acc != null && row.senderId == acc.userId) {
+        title = 'Вы';
+      } else {
+        final u = await ref.read(databaseProvider).knownUser(t.accountId, row.senderId);
+        if (u != null) title = u.title;
+      }
+      return VoiceTrack(
+        accountId: t.accountId,
+        chatId: t.chatId,
+        messageKey: row.clientMsgId,
+        mediaId: atts.first.id,
+        createdAt: row.createdAt,
+        durationMs: c.duration,
+        title: title,
+        subtitle: t.subtitle,
+      );
+    };
   }
 
   /// Уведомление FCM знает сервер и получателя — по ним находим аккаунт.
@@ -118,10 +154,39 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
       darkTheme: burrowDarkTheme,
       themeMode: ref.watch(themeModeProvider),
       routerConfig: ref.watch(routerProvider),
+      // Плашка голосового сверху, над любым экраном, как в Telegram.
+      builder: (context, child) => _WithPlayerBar(
+        onOpen: (t) => _openChat(OpenChat(t.chatId, account: t.accountId)),
+        child: child ?? const SizedBox.shrink(),
+      ),
       // Системные подписи (Копировать, Вставить, Назад, выбор даты) — по-русски.
       locale: const Locale('ru'),
       supportedLocales: const [Locale('ru'), Locale('en')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
     );
   }
+}
+
+class _WithPlayerBar extends StatelessWidget {
+  const _WithPlayerBar({required this.child, required this.onOpen});
+
+  final Widget child;
+  final void Function(VoiceTrack t) onOpen;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: VoicePlayer.instance,
+    builder: (context, _) {
+      final on = VoicePlayer.instance.current != null;
+      return Column(
+        children: [
+          NowPlayingBar(onOpen: onOpen),
+          // Плашка уже заняла строку состояния — экрану под ней верхний отступ не нужен.
+          Expanded(
+            child: on ? MediaQuery.removePadding(context: context, removeTop: true, child: child) : child,
+          ),
+        ],
+      );
+    },
+  );
 }

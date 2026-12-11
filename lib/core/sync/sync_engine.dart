@@ -236,14 +236,15 @@ class SyncEngine {
   }
 
   /// «Печатает…»: не чаще раза в 3 секунды.
-  void sendTyping(String chatId) {
+  /// «Печатает» ([kind] пусто), «записывает голосовое» (voice), «отправляет файл» (upload).
+  void sendTyping(String chatId, {String? kind}) {
     final now = DateTime.now();
     if (_current != ConnState.live || now.difference(_lastTyping).inSeconds < 3) return;
     _lastTyping = now;
     _ws?.sink.add(
       jsonEncode({
         'type': 'typing',
-        'data': {'chat_id': chatId},
+        'data': {'chat_id': chatId, 'kind': ?kind},
       }),
     );
   }
@@ -586,7 +587,7 @@ class SyncEngine {
   static String previewOf(Content c, List<Attachment> atts) {
     final text = c.text.replaceAll('\n', ' ').trim();
     if (c.type == 'text') return text;
-    if (c.type == 'voice') return 'Голосовое сообщение';
+    if (c.type == 'voice') return 'Голосовое сообщение${c.duration > 0 ? ' · ${formatDuration(c.duration)}' : ''}';
     if (c.type == 'sticker') return 'Стикер';
     final kind = atts.isEmpty
         ? 'Файл'
@@ -762,6 +763,25 @@ class SyncEngine {
         files,
         replyTo: replyTo,
       );
+
+  /// Отправить голосовое (файл уже загружен): длительность в мс и уровни громкости 0..255.
+  Future<String> sendVoice(
+    String chatId,
+    Attachment file, {
+    required int durationMs,
+    required List<int> waveform,
+    String? replyTo,
+  }) => _sendContent(
+    chatId,
+    Content(
+      type: 'voice',
+      media: [file.id],
+      duration: durationMs,
+      waveform: waveform.isEmpty ? '' : base64Encode(waveform),
+    ),
+    [file],
+    replyTo: replyTo,
+  );
 
   Future<String> _sendContent(String chatId, Content c, List<Attachment> files, {String? replyTo}) async {
     final clientMsgId = _uuid.v7();

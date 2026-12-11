@@ -107,11 +107,11 @@ class Uploads extends ChangeNotifier {
     }
   }
 
-  ({int maxFile, int quota, int used})? _limits;
+  ({int maxFile, int quota, int used, int voiceSeconds})? _limits;
   DateTime? _limitsAt;
 
   /// Лимиты сервера (на минуту запоминаем). Нет сети — null, проверит сам сервер.
-  Future<({int maxFile, int quota, int used})?> _serverLimits() async {
+  Future<({int maxFile, int quota, int used, int voiceSeconds})?> _serverLimits() async {
     if (_limits != null && DateTime.now().difference(_limitsAt!) < const Duration(minutes: 1)) return _limits;
     try {
       _limits = await api?.mediaLimits();

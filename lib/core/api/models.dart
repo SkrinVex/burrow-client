@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 // Модели протокола Burrow v1 (docs/openapi.yaml в репозитории сервера).
 // Написаны руками: их немного. Если разрастутся — генерировать из openapi.yaml.
 
@@ -362,7 +364,14 @@ class Entity {
 }
 
 class Content {
-  Content({required this.type, this.text = '', this.entities = const [], this.media = const []});
+  Content({
+    required this.type,
+    this.text = '',
+    this.entities = const [],
+    this.media = const [],
+    this.duration = 0,
+    this.waveform = '',
+  });
 
   factory Content.text(String text) => Content(type: 'text', text: text);
 
@@ -371,6 +380,8 @@ class Content {
     text: j['text'] as String? ?? '',
     entities: [for (final e in (j['entities'] as List? ?? const [])) Entity.fromJson(e as Map<String, dynamic>)],
     media: [for (final m in (j['media'] as List? ?? const [])) m as String],
+    duration: (j['duration'] as num?)?.toInt() ?? 0,
+    waveform: j['waveform'] as String? ?? '',
   );
 
   final String type;
@@ -378,11 +389,27 @@ class Content {
   final List<Entity> entities;
   final List<String> media;
 
+  /// Голосовое: длительность в миллисекундах и форма волны (base64, уровни 0–255).
+  final int duration;
+  final String waveform;
+
+  /// Уровни громкости 0..1 для рисования волны голосового.
+  List<double> get levels {
+    if (waveform.isEmpty) return const [];
+    try {
+      return [for (final b in base64Decode(waveform)) b / 255];
+    } catch (_) {
+      return const [];
+    }
+  }
+
   Map<String, dynamic> toJson() => {
     'type': type,
     if (text.isNotEmpty) 'text': text,
     if (entities.isNotEmpty) 'entities': [for (final e in entities) e.toJson()],
     if (media.isNotEmpty) 'media': media,
+    if (duration > 0) 'duration': duration,
+    if (waveform.isNotEmpty) 'waveform': waveform,
   };
 }
 
@@ -616,3 +643,11 @@ Map<String, List<String>> parseReactedBy(Object? j) => {
       if (e.key is String && e.value is List)
         e.key as String: [for (final u in e.value as List) ?(u is String ? u : null)],
 };
+
+/// 0:07, 1:25, 1:02:03 — длительность голосового или видео (из миллисекунд).
+String formatDuration(int ms) {
+  final t = (ms / 1000).round();
+  final h = t ~/ 3600, m = (t % 3600) ~/ 60, sec = t % 60;
+  String two(int v) => v.toString().padLeft(2, '0');
+  return h > 0 ? '$h:${two(m)}:${two(sec)}' : '$m:${two(sec)}';
+}

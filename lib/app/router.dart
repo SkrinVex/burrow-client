@@ -8,6 +8,12 @@ import '../features/auth/server_screen.dart';
 import '../features/chat/chat_screen.dart';
 import '../features/chats/chats_screen.dart';
 import '../features/chats/new_chat_screen.dart';
+import '../features/group/group_info_screen.dart';
+import '../features/group/new_group_screen.dart';
+import '../features/profile/edit_profile_screen.dart';
+import '../features/profile/user_screen.dart';
+import '../features/settings/help_screen.dart';
+import '../features/settings/invites_screen.dart';
 import '../features/settings/settings_screen.dart';
 import 'providers.dart';
 
@@ -42,10 +48,30 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (_, _) => const ChatsScreen(),
         routes: [
           GoRoute(path: 'new', builder: (_, _) => const NewChatScreen()),
-          GoRoute(path: 'settings', builder: (_, _) => const SettingsScreen()),
+          GoRoute(path: 'new/group', builder: (_, _) => const NewGroupScreen()),
+          GoRoute(path: 'new/channel', builder: (_, _) => const NewGroupScreen(channel: true)),
+          GoRoute(path: 'profile', builder: (_, _) => const EditProfileScreen()),
+          GoRoute(
+            path: 'user/:address',
+            builder: (_, s) => UserScreen(address: s.pathParameters['address']!),
+          ),
+          GoRoute(
+            path: 'settings',
+            builder: (_, _) => const SettingsScreen(),
+            routes: [
+              GoRoute(path: 'invites', builder: (_, _) => const InvitesScreen()),
+              GoRoute(path: 'help', builder: (_, _) => const HelpScreen()),
+            ],
+          ),
           GoRoute(
             path: 'chat/:id',
             builder: (_, s) => ChatScreen(chatId: s.pathParameters['id']!),
+            routes: [
+              GoRoute(
+                path: 'info',
+                builder: (_, s) => GroupInfoScreen(chatId: s.pathParameters['id']!),
+              ),
+            ],
           ),
         ],
       ),

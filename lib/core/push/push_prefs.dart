@@ -48,4 +48,20 @@ class PushPrefs {
       await (await _file('push_asked')).writeAsString('1');
     } catch (_) {}
   }
+
+  /// Показывать текст сообщения в уведомлениях (иначе — «Новое сообщение»).
+  static Future<bool> preview() async {
+    try {
+      return !await (await _file('notify_no_preview')).exists();
+    } catch (_) {
+      return true;
+    }
+  }
+
+  static Future<void> setPreview(bool on) async {
+    try {
+      final f = await _file('notify_no_preview');
+      on ? (await f.exists() ? await f.delete() : null) : await f.writeAsString('1');
+    } catch (_) {}
+  }
 }

@@ -13,6 +13,7 @@ import '../core/auth/session_store.dart';
 import '../core/db/database.dart';
 import '../core/media/media_cache.dart';
 import '../core/push/notifications.dart';
+import '../core/push/push_prefs.dart';
 import '../core/push/push_service.dart';
 import '../core/sync/sync_engine.dart';
 
@@ -184,14 +185,23 @@ Future<void> _notify(Ref ref, AccountInfo s, Message m) async {
   if (appInForeground()) return;
   final db = ref.read(databaseProvider);
   final chat = await db.watchChat(s.id, m.chatId).first;
-  final title = cleanName(chat?.peerName?.isNotEmpty == true ? chat!.peerName! : (chat?.title ?? ''));
   final mention = m.content.entities.any((e) => e.type == 'mention' && e.userId == s.userId);
-  final text = SyncEngine.previewOf(m.content, m.attachments);
+  // Чат без звука — молчим, кроме упоминаний (как сервер с пушами).
+  if (chat != null && chat.mutedUntil > DateTime.now().millisecondsSinceEpoch && !mention) return;
+  final title = cleanName(chat?.peerName?.isNotEmpty == true ? chat!.peerName! : (chat?.title ?? ''));
+  final preview = await PushPrefs.preview();
+  final text = preview ? SyncEngine.previewOf(m.content, m.attachments) : 'Новое сообщение';
   final group = chat != null && (chat.type == 'group' || chat.type == 'channel');
+  var who = m.sender.split(':').first.replaceFirst('@', '');
+  if (group) {
+    try {
+      who = (await ref.read(membersProvider(m.chatId).future))[m.senderId]?.user.title ?? who;
+    } catch (_) {}
+  }
   await Notifications.show(
     chatId: m.chatId,
     title: title.isEmpty ? 'Burrow' : title,
-    body: group ? '${m.sender.split(':').first.replaceFirst('@', '')}: $text' : text,
+    body: group && preview ? '$who: $text' : text,
     mention: mention,
   );
 }
@@ -214,25 +224,46 @@ final chatProvider = StreamProvider.family<ChatRow?, String>((ref, chatId) {
   return ref.watch(databaseProvider).watchChat(s.id, chatId);
 });
 
-final messagesProvider = StreamProvider.family<List<MessageRow>, String>((ref, chatId) {
+/// Последние [limit] сообщений чата: лента не читается целиком, а растёт при прокрутке вверх.
+final messagesProvider = StreamProvider.autoDispose.family<List<MessageRow>, (String, int)>((ref, key) {
   final s = ref.watch(sessionProvider).value;
   if (s == null) return Stream.value(const []);
-  return ref.watch(databaseProvider).watchMessages(s.id, chatId);
+  return ref.watch(databaseProvider).watchMessages(s.id, key.$1, limit: key.$2);
 });
 
-/// Свой профиль (имя, «о себе»). Для экрана настроек.
+/// «В сети» пользователя: из событий presence (и снимка при подключении).
+final presenceProvider = StreamProvider.autoDispose.family<PresenceInfo?, String>((ref, userId) async* {
+  final e = ref.watch(engineProvider);
+  if (e == null) {
+    yield null;
+    return;
+  }
+  yield e.presence[userId];
+  await for (final id in e.presenceChanges) {
+    if (id == userId) yield e.presence[userId];
+  }
+});
+
+/// Свой профиль (имя, «о себе», аватарка, приватность). Для экрана настроек.
 final meProvider = FutureProvider<User?>((ref) async {
   final api = ref.watch(apiProvider);
   return api?.me();
 });
 
-/// Имена участников группы (user_id → имя) для подписи над чужими сообщениями.
-/// Не в локальной базе: при ошибке сети подпись откатывается к адресу.
-final memberNamesProvider = FutureProvider.family<Map<String, String>, String>((ref, chatId) async {
+/// Участники чата (user_id → участник): имена и аватарки в ленте, реакции, экран группы.
+/// Не в локальной базе: при ошибке сети подписи откатываются к адресу. Ошибка не
+/// кешируется навсегда — провайдер живёт, пока открыт экран.
+final membersProvider = FutureProvider.autoDispose.family<Map<String, Member>, String>((ref, chatId) async {
   final api = ref.watch(apiProvider);
   if (api == null) return const {};
-  final users = await api.members(chatId, limit: 200);
-  return {for (final u in users) u.id: u.title};
+  final list = await api.memberList(chatId);
+  return {for (final m in list) m.user.id: m};
+});
+
+/// Имена участников группы (user_id → имя) для подписи над чужими сообщениями.
+final memberNamesProvider = Provider.autoDispose.family<Map<String, String>, String>((ref, chatId) {
+  final m = ref.watch(membersProvider(chatId)).value ?? const {};
+  return {for (final e in m.entries) e.key: e.value.user.title};
 });
 
 /// Тема: тёмная по умолчанию, выбор хранится в файле в папке данных приложения.

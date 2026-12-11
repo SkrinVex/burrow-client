@@ -211,13 +211,14 @@ class ApiClient implements BurrowApi {
     return Chat.fromJson(r.data!);
   });
 
-  Future<Chat> createGroup(String title, List<String> members, {bool channel = false}) => _call(() async {
-    final r = await _dio.post<Map<String, dynamic>>(
-      '/chats',
-      data: {'type': channel ? 'channel' : 'group', 'title': title, 'members': members},
-    );
-    return Chat.fromJson(r.data!);
-  });
+  Future<Chat> createGroup(String title, List<String> members, {bool channel = false, String about = ''}) =>
+      _call(() async {
+        final r = await _dio.post<Map<String, dynamic>>(
+          '/chats',
+          data: {'type': channel ? 'channel' : 'group', 'title': title, 'about': about, 'members': members},
+        );
+        return Chat.fromJson(r.data!);
+      });
 
   Future<Chat> chat(String chatId) =>
       _call(() async => Chat.fromJson((await _dio.get<Map<String, dynamic>>('/chats/${_seg(chatId)}')).data!));

@@ -55,6 +55,8 @@ dependencies:
   flutter_local_notifications: ^23.0.4
   unifiedpush_android: ^3.5.1
   unifiedpush_platform_interface: ^4.1.0
+  url_launcher: ^6.3.3
+  video_player: ^2.14.1
 
 dev_dependencies:
   flutter_test:

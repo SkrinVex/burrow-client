@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
 import '../../app/theme.dart';
+import '../../core/api/models.dart';
 import '../../core/db/database.dart';
 import '../../core/sync/sync_engine.dart';
 import '../../widgets/avatar.dart';
@@ -82,7 +83,7 @@ class _ChatsScreenState extends ConsumerState<ChatsScreen> {
                 padding: const EdgeInsets.fromLTRB(10, 12, 10, 96),
                 itemCount: list.length,
                 separatorBuilder: (_, _) => const SizedBox(height: 6),
-                itemBuilder: (_, i) => _ChatTile(chat: list[i]),
+                itemBuilder: (_, i) => _ChatTile(chat: list[i], myId: ref.watch(sessionProvider).value?.userId),
               ),
       ),
     );
@@ -118,23 +119,31 @@ class _Empty extends StatelessWidget {
 }
 
 /// Строка чата — плавающая карточка: не касается краёв экрана, скруглена целиком.
-class _ChatTile extends StatelessWidget {
-  const _ChatTile({required this.chat});
+class _ChatTile extends ConsumerWidget {
+  const _ChatTile({required this.chat, required this.myId});
 
   final ChatRow chat;
+  final String? myId;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final t = Theme.of(context);
     final title = chatTitle(chat);
     final time = chat.lastAt == 0 ? '' : _time(DateTime.fromMillisecondsSinceEpoch(chat.lastAt));
     final unread = chat.unread > 0;
+    final muted = chat.mutedUntil > DateTime.now().millisecondsSinceEpoch;
+    final mineLast = chat.lastSenderId != null && chat.lastSenderId == myId && chat.type != 'saved';
+    final online = chat.type == 'direct' && chat.peerId != null
+        ? ref.watch(presenceProvider(chat.peerId!)).value?.online ?? false
+        : false;
     return Material(
       color: t.colorScheme.surfaceContainer,
       borderRadius: BorderRadius.circular(Radii.tile),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: () => context.push('/chat/${chat.id}'),
+        onLongPress: () => _menu(context, ref),
+        onSecondaryTap: () => _menu(context, ref),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 12, 14, 12),
           child: Row(
@@ -143,6 +152,8 @@ class _ChatTile extends StatelessWidget {
                 title: title,
                 seed: chat.peerId ?? chat.id,
                 size: 52,
+                mediaId: chat.avatarMedia ?? chat.peerAvatar,
+                online: online,
                 icon: chat.type == 'saved' ? Icons.bookmark_rounded : null,
               ),
               const SizedBox(width: 14),
@@ -161,7 +172,7 @@ class _ChatTile extends StatelessWidget {
                               color: t.colorScheme.onSurfaceVariant,
                             ),
                           ),
-                        Expanded(
+                        Flexible(
                           child: Text(
                             title,
                             maxLines: 1,
@@ -169,6 +180,21 @@ class _ChatTile extends StatelessWidget {
                             style: t.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
                           ),
                         ),
+                        if (muted)
+                          Padding(
+                            padding: const EdgeInsets.only(left: 4),
+                            child: Icon(Icons.volume_off_rounded, size: 15, color: t.colorScheme.onSurfaceVariant),
+                          ),
+                        const Spacer(),
+                        if (mineLast && chat.lastChatSeq > 0)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 4),
+                            child: Icon(
+                              chat.peerReadUpTo >= chat.lastChatSeq ? Icons.done_all_rounded : Icons.done_rounded,
+                              size: 16,
+                              color: t.colorScheme.primary,
+                            ),
+                          ),
                         Text(
                           time,
                           style: t.textTheme.bodySmall?.copyWith(
@@ -182,15 +208,29 @@ class _ChatTile extends StatelessWidget {
                     Row(
                       children: [
                         Expanded(
-                          child: Text(
-                            chat.lastText,
+                          child: Text.rich(
+                            TextSpan(
+                              children: [
+                                if (mineLast && chat.lastText.isNotEmpty)
+                                  TextSpan(
+                                    text: 'Вы: ',
+                                    style: TextStyle(color: t.colorScheme.onSurface),
+                                  ),
+                                TextSpan(text: chat.lastText),
+                              ],
+                            ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(color: t.colorScheme.onSurfaceVariant),
                           ),
                         ),
                         if (chat.unreadMentions > 0) const _Badge(text: '@'),
-                        if (unread) _Badge(text: chat.unread > 999 ? '999+' : '${chat.unread}'),
+                        if (unread) _Badge(text: chat.unread > 999 ? '999+' : '${chat.unread}', muted: muted),
+                        if (!unread && chat.pinned)
+                          Padding(
+                            padding: const EdgeInsets.only(left: 6),
+                            child: Icon(Icons.push_pin_rounded, size: 16, color: t.colorScheme.onSurfaceVariant),
+                          ),
                       ],
                     ),
                   ],
@@ -203,17 +243,73 @@ class _ChatTile extends StatelessWidget {
     );
   }
 
+  /// Сегодня — время, на этой неделе — день недели, раньше — дата.
   static String _time(DateTime d) {
     final now = DateTime.now();
-    if (d.year == now.year && d.month == now.month && d.day == now.day) return DateFormat.Hm().format(d);
-    return DateFormat('dd.MM').format(d);
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(d.year, d.month, d.day);
+    if (day == today) return DateFormat.Hm().format(d);
+    if (today.difference(day).inDays < 7) return DateFormat.E().format(d);
+    if (d.year == now.year) return DateFormat('d MMM').format(d);
+    return DateFormat('dd.MM.yy').format(d);
+  }
+
+  Future<void> _menu(BuildContext context, WidgetRef ref) async {
+    final api = ref.read(apiProvider);
+    if (api == null) return;
+    final muted = chat.mutedUntil > DateTime.now().millisecondsSinceEpoch;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: Icon(chat.pinned ? Icons.push_pin_outlined : Icons.push_pin_rounded),
+              title: Text(chat.pinned ? 'Открепить' : 'Закрепить'),
+              onTap: () => Navigator.pop(context, 'pin'),
+            ),
+            if (chat.type != 'saved')
+              ListTile(
+                leading: Icon(muted ? Icons.volume_up_rounded : Icons.volume_off_rounded),
+                title: Text(muted ? 'Включить звук' : 'Без звука'),
+                onTap: () => Navigator.pop(context, 'mute'),
+              ),
+            if (chat.unread > 0)
+              ListTile(
+                leading: const Icon(Icons.mark_chat_read_outlined),
+                title: const Text('Прочитать'),
+                onTap: () => Navigator.pop(context, 'read'),
+              ),
+          ],
+        ),
+      ),
+    );
+    try {
+      switch (action) {
+        case 'pin':
+          await api.chatPrefs(chat.id, pinned: !chat.pinned);
+        case 'mute':
+          await api.chatPrefs(chat.id, mutedUntil: muted ? 0 : -1);
+        case 'read':
+          await ref.read(engineProvider)?.markRead(chat.id, chat.lastChatSeq);
+      }
+    } on ApiException catch (e) {
+      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Нет связи с сервером')));
+      }
+    }
   }
 }
 
 class _Badge extends StatelessWidget {
-  const _Badge({required this.text});
+  const _Badge({required this.text, this.muted = false});
 
   final String text;
+  final bool muted; // чат без звука — счётчик серый, как в Telegram
 
   @override
   Widget build(BuildContext context) {
@@ -222,11 +318,11 @@ class _Badge extends StatelessWidget {
       margin: const EdgeInsets.only(left: 6),
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       constraints: const BoxConstraints(minWidth: 22),
-      decoration: BoxDecoration(color: s.primary, borderRadius: BorderRadius.circular(Radii.pill)),
+      decoration: BoxDecoration(color: muted ? s.outline : s.primary, borderRadius: BorderRadius.circular(Radii.pill)),
       child: Text(
         text,
         textAlign: TextAlign.center,
-        style: TextStyle(color: s.onPrimary, fontSize: 12, fontWeight: FontWeight.w800),
+        style: TextStyle(color: muted ? s.surface : s.onPrimary, fontSize: 12, fontWeight: FontWeight.w800),
       ),
     );
   }

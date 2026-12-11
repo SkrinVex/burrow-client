@@ -8,6 +8,7 @@ import '../../core/api/models.dart';
 import '../../core/db/database.dart';
 import '../../core/media/media_cache.dart';
 import '../../core/sync/sync_engine.dart';
+import '../../widgets/avatar.dart';
 import 'attachments.dart';
 import 'message_text.dart';
 
@@ -42,6 +43,7 @@ class MessageBubble extends StatelessWidget {
     this.myUserId,
     this.onReact,
     this.cache,
+    this.people = const {},
   });
 
   final MessageRow message;
@@ -57,6 +59,12 @@ class MessageBubble extends StatelessWidget {
   final String? myUserId;
   final void Function(String emoji, bool on)? onReact;
 
+  /// Кто есть кто в чате: user_id → (имя, аватарка). Для реакций с лицами.
+  final Map<String, (String, String?)> people;
+
+  /// Сколько реакций на сообщении, пока вместо чисел показываем лица (как в Telegram).
+  static const facesUpTo = 3;
+
   @override
   Widget build(BuildContext context) {
     final c = context.burrow;
@@ -64,6 +72,9 @@ class MessageBubble extends StatelessWidget {
     final fg = mine ? c.onBubbleOut : c.onBubbleIn;
     final metaColor = fg.withValues(alpha: 0.65);
     final content = Content.fromJson(jsonDecode(message.content) as Map<String, dynamic>);
+    final failed = message.status == MsgStatus.failed;
+    // Широкое окно ПК: пузырь не растягивается на всю ширину.
+    final maxBubble = (MediaQuery.sizeOf(context).width * 0.78).clamp(0.0, 560.0);
     final time = DateFormat.Hm().format(DateTime.fromMillisecondsSinceEpoch(message.createdAt));
 
     final Widget body = message.deleted
@@ -76,9 +87,9 @@ class MessageBubble extends StatelessWidget {
     return Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
       child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.78),
+        constraints: BoxConstraints(maxWidth: maxBubble),
         child: GestureDetector(
-          onTap: message.status == MsgStatus.failed ? onRetry : null,
+          onTap: failed ? onRetry : null,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 250),
             margin: const EdgeInsets.symmetric(vertical: 2),
@@ -110,6 +121,14 @@ class MessageBubble extends StatelessWidget {
                   _Quote(reply: reply!, accent: mine ? c.linkOnBubbleOut : c.link, fg: fg, onTap: onReplyTap),
                 body,
                 if (!message.deleted) ..._reactions(context, fg),
+                if (failed)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      '${message.error ?? 'Не отправлено'} · нажмите, чтобы повторить',
+                      style: TextStyle(color: fg, fontSize: 12, fontWeight: FontWeight.w600),
+                    ),
+                  ),
                 const SizedBox(height: 2),
                 Row(
                   mainAxisSize: MainAxisSize.min,
@@ -136,7 +155,7 @@ class MessageBubble extends StatelessWidget {
     );
     final atts = Attachment.listFromJson(jsonDecode(message.attachments));
     if (atts.isEmpty) return text;
-    final width = (MediaQuery.sizeOf(context).width * 0.78 - 28).clamp(160.0, 320.0);
+    final width = ((MediaQuery.sizeOf(context).width * 0.78).clamp(0.0, 560.0) - 28).clamp(160.0, 320.0);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -155,6 +174,9 @@ class MessageBubble extends StatelessWidget {
     if (counts.isEmpty) return const [];
     final by = parseReactedBy(jsonDecode(message.reactedBy));
     final accent = mine ? context.burrow.linkOnBubbleOut : context.burrow.link;
+    // Пока реакций мало и известно, чьи они, — показываем лица; дальше — числа.
+    final total = counts.values.fold(0, (a, b) => a + b);
+    final faces = total <= facesUpTo && counts.entries.every((e) => (by[e.key]?.length ?? 0) == e.value);
     return [
       const SizedBox(height: 6),
       Wrap(
@@ -172,11 +194,20 @@ class MessageBubble extends StatelessWidget {
                     customBorder: const StadiumBorder(),
                     onTap: onReact == null ? null : () => onReact!(e.key, !own),
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                      child: Text(
-                        '${e.key} ${e.value}',
-                        style: TextStyle(color: fg, fontSize: 13, fontWeight: own ? FontWeight.w600 : null),
-                      ),
+                      padding: EdgeInsets.fromLTRB(9, 3, faces ? 4 : 9, 3),
+                      child: faces
+                          ? Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(e.key, style: const TextStyle(fontSize: 14)),
+                                const SizedBox(width: 4),
+                                _Faces(ids: by[e.key]!, people: people, myId: myUserId),
+                              ],
+                            )
+                          : Text(
+                              '${e.key} ${e.value}',
+                              style: TextStyle(color: fg, fontSize: 13, fontWeight: own ? FontWeight.w600 : null),
+                            ),
                     ),
                   ),
                 );
@@ -195,8 +226,11 @@ class MessageBubble extends StatelessWidget {
       _ when readByPeer => (Icons.done_all, 'Прочитано'),
       _ => (Icons.done, 'Отправлено'),
     };
-    final c = message.status == MsgStatus.failed ? Theme.of(context).colorScheme.error : color;
-    return Icon(icon, size: 14, color: c, semanticLabel: semantics);
+    // Ошибка — залитый значок цвета текста: красный на оранжевом пузыре не читается.
+    if (message.status == MsgStatus.failed) {
+      return Icon(Icons.error_rounded, size: 15, color: color.withValues(alpha: 1), semanticLabel: semantics);
+    }
+    return Icon(icon, size: 14, color: color, semanticLabel: semantics);
   }
 }
 
@@ -252,6 +286,45 @@ class _Quote extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Аватарки поставивших реакцию, внахлёст.
+class _Faces extends StatelessWidget {
+  const _Faces({required this.ids, required this.people, required this.myId});
+
+  final List<String> ids;
+  final Map<String, (String, String?)> people;
+  final String? myId;
+
+  @override
+  Widget build(BuildContext context) {
+    const size = 20.0, step = 13.0;
+    final shown = ids.take(3).toList();
+    return SizedBox(
+      width: size + step * (shown.length - 1),
+      height: size,
+      child: Stack(
+        children: [
+          for (var i = 0; i < shown.length; i++)
+            Positioned(
+              left: step * i,
+              child: Container(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Theme.of(context).colorScheme.surface, width: 1.2),
+                ),
+                child: Avatar(
+                  title: people[shown[i]]?.$1 ?? (shown[i] == myId ? 'Я' : '?'),
+                  seed: shown[i],
+                  mediaId: people[shown[i]]?.$2,
+                  size: size - 2.4,
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

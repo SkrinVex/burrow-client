@@ -8,6 +8,7 @@ import 'package:open_filex/open_filex.dart';
 
 import '../../core/api/models.dart';
 import '../../core/media/media_cache.dart';
+import 'video_screen.dart';
 
 String formatSize(int b) {
   if (b < 1024) return '$b Б';
@@ -220,7 +221,6 @@ class _FileTileState extends State<_FileTile> {
     return InkWell(
       borderRadius: BorderRadius.circular(12),
       onTap: _tap,
-      onLongPress: () => saveAs(context, widget.a, widget.cache),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Row(
@@ -282,6 +282,14 @@ class _FileTileState extends State<_FileTile> {
 
 /// Открыть файл программой системы (видео — плеером, PDF — просмотрщиком).
 Future<void> openExternally(BuildContext context, Attachment a, File f) async {
+  if (a.mime.startsWith('video/') && hasVideoPlayer) {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => VideoScreen(file: f, title: a.name),
+      ),
+    );
+    return;
+  }
   final r = await OpenFilex.open(f.path, type: a.mime);
   if (r.type != ResultType.done && context.mounted) {
     ScaffoldMessenger.of(context).showSnackBar(

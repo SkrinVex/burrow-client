@@ -33,6 +33,14 @@ class MainActivity : FlutterActivity() {
                     launchChat = null
                 }
                 "manufacturer" -> result.success(Build.MANUFACTURER ?: "")
+                "setPreview" -> {
+                    PushBridge.setPreview(this, call.argument<Boolean>("on") ?: true)
+                    result.success(null)
+                }
+                "clearChat" -> {
+                    PushBridge.clearChat(this, call.argument<String>("chat") ?: "")
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }

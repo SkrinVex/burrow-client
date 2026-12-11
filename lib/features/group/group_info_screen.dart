@@ -1,0 +1,415 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../app/providers.dart';
+import '../../core/api/models.dart';
+import '../../core/db/database.dart';
+import '../../core/text/last_seen.dart';
+import '../../core/text/mentions.dart';
+import '../../widgets/avatar.dart';
+import '../../widgets/panel.dart';
+import '../profile/avatar_picker.dart';
+import 'people_picker.dart';
+
+/// Информация о группе или канале: участники, приглашение, выход.
+class GroupInfoScreen extends ConsumerStatefulWidget {
+  const GroupInfoScreen({super.key, required this.chatId});
+
+  final String chatId;
+
+  @override
+  ConsumerState<GroupInfoScreen> createState() => _GroupInfoScreenState();
+}
+
+class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
+  bool _avatarBusy = false;
+
+  void _snack(String text) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  /// Действие на сервере: ошибку — внизу, успех — обновить список участников.
+  Future<bool> _run(Future<void> Function() f) async {
+    try {
+      await f();
+      ref.invalidate(membersProvider(widget.chatId));
+      return true;
+    } on ApiException catch (e) {
+      _snack(e.message);
+    } catch (_) {
+      _snack('Нет связи с сервером');
+    }
+    return false;
+  }
+
+  Future<void> _edit(ChatRow chat) async {
+    final api = ref.read(apiProvider);
+    if (api == null) return;
+    final title = TextEditingController(text: chat.title);
+    final about = TextEditingController(text: chat.about);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Изменить'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: title,
+              maxLength: 128,
+              decoration: const InputDecoration(labelText: 'Название'),
+            ),
+            TextField(
+              controller: about,
+              maxLength: 1024,
+              minLines: 1,
+              maxLines: 5,
+              decoration: const InputDecoration(labelText: 'Описание'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Отмена')),
+          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Сохранить')),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await _run(() => api.updateChat(widget.chatId, title: title.text.trim(), about: about.text.trim()));
+    }
+    title.dispose();
+    about.dispose();
+  }
+
+  Future<void> _avatar(ChatRow chat) async {
+    final api = ref.read(apiProvider);
+    if (api == null) return;
+    setState(() => _avatarBusy = true);
+    try {
+      final id = await pickAvatar(context, api);
+      if (id != null) await api.updateChat(widget.chatId, avatarMedia: id);
+    } catch (e) {
+      _snack(avatarError(e));
+    } finally {
+      if (mounted) setState(() => _avatarBusy = false);
+    }
+  }
+
+  Future<void> _add(Set<String> already) async {
+    final api = ref.read(apiProvider);
+    if (api == null) return;
+    var people = <User>[];
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => StatefulBuilder(
+        builder: (context, set) => Padding(
+          padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + MediaQuery.viewInsetsOf(context).bottom),
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('Добавить участников', style: Theme.of(context).textTheme.titleLarge),
+                const SizedBox(height: 12),
+                PeoplePicker(selected: people, exclude: already, onChanged: (v) => set(() => people = v)),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: people.isEmpty ? null : () => Navigator.pop(context, true),
+                  child: Text(people.isEmpty ? 'Добавить' : 'Добавить (${people.length})'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (ok == true && people.isNotEmpty) {
+      await _run(() => api.addMembers(widget.chatId, [for (final u in people) u.address]));
+    }
+  }
+
+  Future<void> _memberMenu(ChatRow chat, Member m) async {
+    final api = ref.read(apiProvider);
+    final myId = ref.read(sessionProvider).value?.userId;
+    if (api == null || m.user.id == myId) return;
+    final owner = chat.role == 'owner';
+    final admin = owner || chat.role == 'admin';
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.person_outline_rounded),
+              title: const Text('Профиль'),
+              onTap: () => Navigator.pop(context, 'profile'),
+            ),
+            if (owner && m.role != 'owner')
+              ListTile(
+                leading: const Icon(Icons.shield_outlined),
+                title: Text(m.role == 'admin' ? 'Снять администратора' : 'Сделать администратором'),
+                onTap: () => Navigator.pop(context, 'role'),
+              ),
+            if (m.role != 'owner' && (owner || (admin && !m.isAdmin)))
+              ListTile(
+                leading: Icon(Icons.person_remove_outlined, color: Theme.of(context).colorScheme.error),
+                title: Text(
+                  chat.type == 'channel' ? 'Удалить из канала' : 'Удалить из группы',
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+                onTap: () => Navigator.pop(context, 'remove'),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    switch (action) {
+      case 'profile':
+        unawaited(context.push('/user/${Uri.encodeComponent(m.user.address)}'));
+      case 'role':
+        await _run(() => api.setRole(widget.chatId, m.user.id, m.role == 'admin' ? 'member' : 'admin'));
+      case 'remove':
+        await _run(() => api.removeMember(widget.chatId, m.user.id));
+    }
+  }
+
+  Future<void> _leave(ChatRow chat) async {
+    final api = ref.read(apiProvider);
+    if (api == null) return;
+    final channel = chat.type == 'channel';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(channel ? 'Покинуть канал?' : 'Выйти из группы?'),
+        content: Text(
+          chat.role == 'owner'
+              ? 'Вы создатель. После выхода управление перейдёт администратору, а если их нет — самому давнему участнику.'
+              : 'Переписка пропадёт с ваших устройств. Вернуться можно, только если вас снова добавят.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Отмена')),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
+            child: const Text('Выйти'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    if (await _run(() => api.removeMember(widget.chatId))) {
+      // Чат исчезнет из базы событием chat.member_left; уходим к списку.
+      if (mounted) context.go('/');
+    }
+  }
+
+  Future<void> _mute(ChatRow chat) async {
+    final api = ref.read(apiProvider);
+    if (api == null) return;
+    final muted = chat.mutedUntil > DateTime.now().millisecondsSinceEpoch;
+    await _run(() => api.chatPrefs(widget.chatId, mutedUntil: muted ? 0 : -1));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final chat = ref.watch(chatProvider(widget.chatId)).value;
+    final session = ref.watch(sessionProvider).value;
+    final t = Theme.of(context);
+    if (chat == null) {
+      return Scaffold(
+        appBar: AppBar(),
+        body: const Center(child: Text('Чат недоступен')),
+      );
+    }
+    final channel = chat.type == 'channel';
+    final admin = chat.role == 'owner' || chat.role == 'admin';
+    final canAdd = channel ? admin : chat.role != 'subscriber';
+    final muted = chat.mutedUntil > DateTime.now().millisecondsSinceEpoch;
+    final members = ref.watch(membersProvider(widget.chatId));
+    final list = [...(members.value?.values ?? const <Member>[])]
+      ..sort((a, b) {
+        int rank(Member m) => m.role == 'owner' ? 0 : (m.role == 'admin' ? 1 : 2);
+        final r = rank(a).compareTo(rank(b));
+        return r != 0 ? r : a.user.title.toLowerCase().compareTo(b.user.title.toLowerCase());
+      });
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(channel ? 'Канал' : 'Группа'),
+        actions: [
+          if (admin)
+            IconButton(tooltip: 'Изменить', icon: const Icon(Icons.edit_outlined), onPressed: () => _edit(chat)),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(12, 16, 12, 32),
+        children: [
+          Center(
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: admin && !_avatarBusy ? () => _avatar(chat) : null,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Avatar(title: chat.title, seed: chat.id, mediaId: chat.avatarMedia, size: 104),
+                  if (_avatarBusy)
+                    const SizedBox.square(dimension: 104, child: CircularProgressIndicator(strokeWidth: 3)),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            chat.title.isEmpty ? 'Без названия' : chat.title,
+            textAlign: TextAlign.center,
+            style: t.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            membersLabel(chat.memberCount, channel: channel),
+            textAlign: TextAlign.center,
+            style: TextStyle(color: t.colorScheme.onSurfaceVariant),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: _ActionButton(
+                  icon: muted ? Icons.notifications_off_outlined : Icons.notifications_none_rounded,
+                  label: muted ? 'Включить звук' : 'Без звука',
+                  onTap: () => _mute(chat),
+                ),
+              ),
+              if (canAdd) ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _ActionButton(
+                    icon: Icons.person_add_alt_rounded,
+                    label: 'Добавить',
+                    onTap: () => _add({for (final m in list) m.user.id}),
+                  ),
+                ),
+              ],
+              const SizedBox(width: 8),
+              Expanded(
+                child: _ActionButton(
+                  icon: Icons.logout_rounded,
+                  label: 'Выйти',
+                  danger: true,
+                  onTap: () => _leave(chat),
+                ),
+              ),
+            ],
+          ),
+          if (chat.about.isNotEmpty) ...[const SizedBox(height: 12), Panel(child: SelectableText(chat.about))],
+          if (!channel || admin) ...[
+            SectionLabel(channel ? 'Подписчики и администраторы' : 'Участники'),
+            Panel(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: members.isLoading && list.isEmpty
+                  ? const Padding(
+                      padding: EdgeInsets.all(20),
+                      child: Center(child: CircularProgressIndicator()),
+                    )
+                  : members.hasError && list.isEmpty
+                  ? ListTile(
+                      title: const Text('Не удалось загрузить участников'),
+                      trailing: TextButton(
+                        onPressed: () => ref.invalidate(membersProvider(widget.chatId)),
+                        child: const Text('Повторить'),
+                      ),
+                    )
+                  : Column(
+                      children: [
+                        for (final m in list)
+                          _MemberTile(
+                            m: m,
+                            me: m.user.id == session?.userId,
+                            domain: session?.domain ?? '',
+                            onTap: () => m.user.id == session?.userId ? context.push('/profile') : _memberMenu(chat, m),
+                          ),
+                      ],
+                    ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ActionButton extends StatelessWidget {
+  const _ActionButton({required this.icon, required this.label, required this.onTap, this.danger = false});
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool danger;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final c = danger ? t.colorScheme.error : t.colorScheme.primary;
+    return Panel(
+      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
+      onTap: onTap,
+      child: Column(
+        children: [
+          Icon(icon, color: c),
+          const SizedBox(height: 4),
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: c, fontSize: 13),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MemberTile extends ConsumerWidget {
+  const _MemberTile({required this.m, required this.me, required this.domain, required this.onTap});
+
+  final Member m;
+  final bool me;
+  final String domain;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = Theme.of(context);
+    final live = ref.watch(presenceProvider(m.user.id)).value;
+    final online = !me && (live?.online ?? m.user.online);
+    final status = me
+        ? 'это вы'
+        : m.user.isBot
+        ? 'бот'
+        : lastSeenLabel(online: online, lastSeen: live?.at ?? m.user.lastSeen, hidden: m.user.hidesLastSeen);
+    final role = switch (m.role) {
+      'owner' => 'создатель',
+      'admin' => 'админ',
+      _ => null,
+    };
+    return ListTile(
+      onTap: onTap,
+      leading: Avatar(title: m.user.title, seed: m.user.id, mediaId: m.user.avatarMedia, size: 42, online: online),
+      title: Text(m.user.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(
+        online ? status : '${displayAddress(m.user.address, domain)} · $status',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(color: online ? t.colorScheme.primary : t.colorScheme.onSurfaceVariant),
+      ),
+      trailing: role == null ? null : Text(role, style: TextStyle(color: t.colorScheme.primary, fontSize: 12)),
+    );
+  }
+}

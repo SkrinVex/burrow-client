@@ -103,6 +103,7 @@ class PushService {
     if (acc == null) return;
     final api = client ?? ApiClient(apiBase: acc.apiBase, token: acc.token);
     final mode = await PushPrefs.mode();
+    await Fcm.setPreview(await PushPrefs.preview());
     try {
       if (mode == PushMode.off) {
         await _stopUnifiedPush();
@@ -189,10 +190,12 @@ class PushService {
     final acc = await SessionStore().load();
     if (acc == null || acc.domain != p.server) return;
     await Notifications.init();
+    final preview = await PushPrefs.preview() && p.text.isNotEmpty;
+    final line = preview ? p.text : (p.mention ? 'Вас упомянули' : 'Новое сообщение');
     await Notifications.show(
       chatId: p.chatId,
-      title: 'Burrow',
-      body: p.mention ? 'Вас упомянули' : 'Новое сообщение',
+      title: p.group && p.chatTitle.isNotEmpty ? p.chatTitle : (p.sender.isNotEmpty ? p.sender : 'Burrow'),
+      body: p.group && p.sender.isNotEmpty && preview ? '${p.sender}: $line' : line,
       mention: p.mention,
     );
   }

@@ -1,9 +1,22 @@
+import 'dart:io';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Круглая аватарка с первой буквой. Цвет — из тёплой палитры, стабильный для имени.
-/// Картинки — позже (медиа, этап 2).
-class Avatar extends StatelessWidget {
-  const Avatar({super.key, required this.title, this.size = 48, this.icon, this.seed});
+import '../app/providers.dart';
+
+/// Круглая аватарка: картинка, если есть [mediaId], иначе первая буква.
+/// Цвет буквы — из тёплой палитры, стабильный для [seed].
+class Avatar extends ConsumerStatefulWidget {
+  const Avatar({
+    super.key,
+    required this.title,
+    this.size = 48,
+    this.icon,
+    this.seed,
+    this.mediaId,
+    this.online = false,
+  });
 
   final String title;
   final double size;
@@ -11,6 +24,12 @@ class Avatar extends StatelessWidget {
 
   /// От чего зависит цвет (id пользователя или чата); по умолчанию — от имени.
   final String? seed;
+
+  /// Картинка аватарки на сервере.
+  final String? mediaId;
+
+  /// Зелёная точка «в сети».
+  final bool online;
 
   static const _palette = [
     (Color(0xFFFF8A3D), Color(0xFF1F1006)), // оранжевый «Норы»
@@ -22,25 +41,100 @@ class Avatar extends StatelessWidget {
   ];
 
   @override
+  ConsumerState<Avatar> createState() => _AvatarState();
+}
+
+class _AvatarState extends ConsumerState<Avatar> {
+  File? _file;
+  String? _loading;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(Avatar old) {
+    super.didUpdateWidget(old);
+    if (old.mediaId != widget.mediaId) {
+      _file = null;
+      _load();
+    }
+  }
+
+  Future<void> _load() async {
+    final id = widget.mediaId;
+    final cache = ref.read(mediaCacheProvider);
+    if (id == null || cache == null || _loading == id) return;
+    _loading = id;
+    try {
+      final f = await cache.cached(id) ?? await cache.get(id);
+      if (mounted && widget.mediaId == id) setState(() => _file = f);
+    } catch (_) {
+      // Нет сети — остаётся буква; при следующем показе попробуем снова.
+      _loading = null;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final letter = title.trim().isEmpty ? '?' : title.trim().characters.first.toUpperCase();
-    final key = seed ?? title;
+    final w = widget;
+    final letter = w.title.trim().isEmpty ? '?' : w.title.trim().characters.first.toUpperCase();
+    final key = w.seed ?? w.title;
     var h = 0;
     for (final c in key.codeUnits) {
       h = (h * 31 + c) & 0x7fffffff;
     }
-    final (bg, fg) = icon != null ? _palette.first : _palette[h % _palette.length];
-    return Container(
-      width: size,
-      height: size,
+    final (bg, fg) = w.icon != null ? Avatar._palette.first : Avatar._palette[h % Avatar._palette.length];
+    final px = (w.size * MediaQuery.devicePixelRatioOf(context)).round();
+    Widget circle = Container(
+      width: w.size,
+      height: w.size,
       alignment: Alignment.center,
       decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
-      child: icon != null
-          ? Icon(icon, color: fg, size: size * 0.5)
-          : Text(
-              letter,
-              style: TextStyle(color: fg, fontWeight: FontWeight.w800, fontSize: size * 0.42),
-            ),
+      clipBehavior: Clip.antiAlias,
+      child: _file != null && w.icon == null
+          ? Image.file(
+              _file!,
+              width: w.size,
+              height: w.size,
+              fit: BoxFit.cover,
+              cacheWidth: px,
+              gaplessPlayback: true,
+              errorBuilder: (_, _, _) => _letter(letter, fg),
+            )
+          : w.icon != null
+          ? Icon(w.icon, color: fg, size: w.size * 0.5)
+          : _letter(letter, fg),
     );
+    if (w.online) {
+      final dot = w.size * 0.28;
+      circle = Stack(
+        clipBehavior: Clip.none,
+        children: [
+          circle,
+          Positioned(
+            right: 0,
+            bottom: 0,
+            child: Container(
+              width: dot,
+              height: dot,
+              decoration: BoxDecoration(
+                color: const Color(0xFF4CC26A),
+                shape: BoxShape.circle,
+                border: Border.all(color: Theme.of(context).colorScheme.surface, width: dot * 0.18),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+    return circle;
   }
+
+  Widget _letter(String letter, Color fg) => Text(
+    letter,
+    style: TextStyle(color: fg, fontWeight: FontWeight.w800, fontSize: widget.size * 0.42),
+  );
 }

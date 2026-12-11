@@ -1,7 +1,16 @@
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/providers.dart';
+import '../../core/media/media_cache.dart';
+import '../../core/push/fcm.dart';
+import '../../core/push/notifications.dart';
+import '../../core/push/push_prefs.dart';
+import '../chat/attachments.dart' show formatSize;
 import '../../widgets/avatar.dart';
 import '../../widgets/burrow_logo.dart';
 import '../../widgets/panel.dart';
@@ -27,9 +36,10 @@ class SettingsScreen extends ConsumerWidget {
         children: [
           if (s != null)
             Panel(
+              onTap: () => context.push('/profile'),
               child: Row(
                 children: [
-                  Avatar(title: me?.title ?? s.username, seed: s.userId, size: 64),
+                  Avatar(title: me?.title ?? s.username, seed: s.userId, mediaId: me?.avatarMedia, size: 64),
                   const SizedBox(width: 16),
                   Expanded(
                     child: Column(
@@ -40,13 +50,11 @@ class SettingsScreen extends ConsumerWidget {
                           style: t.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
                         ),
                         const SizedBox(height: 2),
-                        SelectableText(
-                          '@${s.username}:${s.domain}',
-                          style: TextStyle(color: t.colorScheme.onSurfaceVariant),
-                        ),
+                        Text('@${s.username}:${s.domain}', style: TextStyle(color: t.colorScheme.onSurfaceVariant)),
                       ],
                     ),
                   ),
+                  Icon(Icons.chevron_right_rounded, color: t.colorScheme.onSurfaceVariant),
                 ],
               ),
             ),
@@ -63,6 +71,44 @@ class SettingsScreen extends ConsumerWidget {
             ),
           ),
           const PushSettings(),
+          const SectionLabel('Уведомления'),
+          const _NotifySettings(),
+          const SectionLabel('Данные'),
+          const _CacheTile(),
+          if (me?.isAdmin ?? false) ...[
+            const SectionLabel('Сервер'),
+            Panel(
+              padding: EdgeInsets.zero,
+              child: ListTile(
+                leading: const Icon(Icons.confirmation_number_outlined),
+                title: const Text('Приглашения'),
+                subtitle: const Text('Позвать людей на ваш сервер'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => context.push('/settings/invites'),
+              ),
+            ),
+          ],
+          const SectionLabel('Помощь'),
+          Panel(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.help_outline_rounded),
+                  title: const Text('Как пользоваться'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => context.push('/settings/help'),
+                ),
+                if (s != null)
+                  ListTile(
+                    leading: const Icon(Icons.privacy_tip_outlined),
+                    title: const Text('Политика конфиденциальности'),
+                    trailing: const Icon(Icons.open_in_new_rounded, size: 20),
+                    onTap: () => _openUrl(context, 'https://${s.domain}/privacy'),
+                  ),
+              ],
+            ),
+          ),
           const SectionLabel('Аккаунт'),
           Panel(
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
@@ -85,6 +131,150 @@ class SettingsScreen extends ConsumerWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+Future<void> _openUrl(BuildContext context, String url) async {
+  final ok = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication).catchError((_) => false);
+  if (!ok && context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Не удалось открыть $url')));
+  }
+}
+
+/// Текст в уведомлениях и проверка, что они вообще показываются.
+class _NotifySettings extends StatefulWidget {
+  const _NotifySettings();
+
+  @override
+  State<_NotifySettings> createState() => _NotifySettingsState();
+}
+
+class _NotifySettingsState extends State<_NotifySettings> {
+  bool? _preview;
+
+  @override
+  void initState() {
+    super.initState();
+    PushPrefs.preview().then((v) {
+      if (mounted) setState(() => _preview = v);
+    });
+  }
+
+  Future<void> _set(bool v) async {
+    setState(() => _preview = v);
+    await PushPrefs.setPreview(v);
+    if (Platform.isAndroid) await Fcm.setPreview(v);
+  }
+
+  Future<void> _test() async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final ok = await Notifications.test();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            ok
+                ? (Platform.isAndroid
+                      ? 'Уведомление отправлено'
+                      : 'Уведомление отправлено. На компьютере они приходят, пока Burrow запущен — '
+                            'в том числе свёрнутым.')
+                : 'Уведомления на этом устройстве недоступны',
+          ),
+        ),
+      );
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Не удалось показать уведомление: $e')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Panel(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Column(
+        children: [
+          SwitchListTile(
+            value: _preview ?? true,
+            onChanged: _preview == null ? null : _set,
+            secondary: const Icon(Icons.short_text_rounded),
+            title: const Text('Показывать текст'),
+            subtitle: const Text('Иначе — только «Новое сообщение» и от кого'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.notifications_active_outlined),
+            title: const Text('Проверить уведомления'),
+            onTap: _test,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Сколько места занимают скачанные файлы; очистить.
+class _CacheTile extends ConsumerStatefulWidget {
+  const _CacheTile();
+
+  @override
+  ConsumerState<_CacheTile> createState() => _CacheTileState();
+}
+
+class _CacheTileState extends ConsumerState<_CacheTile> {
+  int? _bytes;
+
+  @override
+  void initState() {
+    super.initState();
+    _measure();
+  }
+
+  Future<void> _measure() async {
+    final s = ref.read(sessionProvider).value;
+    if (s == null) return;
+    var total = 0;
+    try {
+      final dir = await MediaCache.dirFor(s.id);
+      if (await dir.exists()) {
+        await for (final f in dir.list(recursive: true, followLinks: false)) {
+          if (f is File) total += await f.length();
+        }
+      }
+    } catch (_) {}
+    if (mounted) setState(() => _bytes = total);
+  }
+
+  Future<void> _clear() async {
+    final s = ref.read(sessionProvider).value;
+    if (s == null) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Очистить кеш?'),
+        content: const Text(
+          'Скачанные фото и файлы удалятся с устройства. В чатах они останутся — их можно скачать снова.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Отмена')),
+          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Очистить')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await MediaCache.wipe(s.id);
+    await _measure();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Panel(
+      padding: EdgeInsets.zero,
+      child: ListTile(
+        leading: const Icon(Icons.sd_storage_outlined),
+        title: const Text('Скачанные файлы'),
+        subtitle: Text(_bytes == null ? 'Считаем…' : formatSize(_bytes!)),
+        trailing: TextButton(onPressed: (_bytes ?? 0) > 0 ? _clear : null, child: const Text('Очистить')),
       ),
     );
   }

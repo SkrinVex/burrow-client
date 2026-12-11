@@ -79,16 +79,7 @@ class Uploads extends ChangeNotifier {
         throw ApiException(413, 'file_too_large', 'Файл больше $maxFileMb МБ — лимит этого сервера');
       }
       try {
-        u.done = await api!.upload(
-          prepared.file,
-          name: name,
-          mime: prepared.mime,
-          cancel: u.cancel,
-          onProgress: (sent, total) {
-            u.progress = total > 0 ? sent / total : 0;
-            notifyListeners();
-          },
-        );
+        u.done = await _limited(() => _send(u, prepared.file, name, prepared.mime));
       } finally {
         if (prepared.temporary) unawaited(prepared.file.delete().then((_) {}, onError: (_) {}));
       }
@@ -101,6 +92,53 @@ class Uploads extends ChangeNotifier {
       if (copy != null) unawaited(copy.delete().then((_) {}, onError: (_) {}));
     }
     notifyListeners();
+  }
+
+  /// Одновременно грузится не больше [parallel] файлов: десять больших
+  /// видео разом только делят канал и дольше ждут каждое.
+  static const parallel = 3;
+  int _active = 0;
+  final _waiting = <Completer<void>>[];
+
+  Future<T> _limited<T>(Future<T> Function() run) async {
+    while (_active >= parallel) {
+      final c = Completer<void>();
+      _waiting.add(c);
+      await c.future;
+    }
+    _active++;
+    try {
+      return await run();
+    } finally {
+      _active--;
+      if (_waiting.isNotEmpty) _waiting.removeAt(0).complete();
+    }
+  }
+
+  /// Загрузка с повторами: обрыв связи, перегрузка или 5xx — ещё две попытки
+  /// с паузой; ответ «файл слишком большой» и прочие отказы — сразу ошибка.
+  Future<Attachment> _send(PendingUpload u, File file, String name, String mime) async {
+    for (var attempt = 1; ; attempt++) {
+      if (u.cancel.isCancelled) throw ApiException(0, 'cancelled', 'Отменено');
+      try {
+        return await api!.upload(
+          file,
+          name: name,
+          mime: mime,
+          cancel: u.cancel,
+          onProgress: (sent, total) {
+            u.progress = total > 0 ? sent / total : 0;
+            notifyListeners();
+          },
+        );
+      } on ApiException catch (e) {
+        final transient = e.status == 0 || e.status == 429 || e.status >= 500;
+        if (!transient || attempt >= 3 || u.cancel.isCancelled) rethrow;
+        u.progress = 0;
+        notifyListeners();
+        await Future<void>.delayed(e.retryAfter ?? Duration(seconds: 2 * attempt));
+      }
+    }
   }
 
   static String _jpgName(String n) => '${n.contains('.') ? n.substring(0, n.lastIndexOf('.')) : n}.jpg';

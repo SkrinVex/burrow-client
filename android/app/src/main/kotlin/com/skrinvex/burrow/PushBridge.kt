@@ -6,6 +6,14 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.Rect
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -17,6 +25,8 @@ import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import java.io.File
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -82,7 +92,27 @@ object PushBridge {
         channel?.invokeMethod("openChat", chatId)
     }
 
-    data class Payload(val chatId: String, val mention: Boolean)
+    data class Payload(
+        val chatId: String,
+        val mention: Boolean,
+        val messageId: String = "",
+        val chatType: String = "",
+        val chatTitle: String = "",
+        val sender: String = "",
+        val senderId: String = "",
+        val avatar: String = "",
+        val text: String = "",
+    ) {
+        val group get() = chatType == "group" || chatType == "channel"
+    }
+
+    /** Показывать ли текст сообщения в уведомлении (настройка на устройстве). */
+    fun setPreview(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("preview", on).apply()
+
+    private fun preview(ctx: Context) = prefs(ctx).getBoolean("preview", true)
+
+    /** Чат открыли в приложении — забываем накопленные строки уведомления. */
+    fun clearChat(ctx: Context, chatId: String) = prefs(ctx).edit().remove("lines:$chatId").apply()
 
     fun decode(ctx: Context, data: Map<String, String>): Payload? {
         val p = prefs(ctx)
@@ -101,7 +131,47 @@ object PushBridge {
         if (json.optString("server") != p.getString("server", null)) return null
         val chat = json.optString("chat_id")
         if (chat.isEmpty()) return null
-        return Payload(chat, json.optBoolean("mention"))
+        fun str(k: String, max: Int) = json.optString(k).replace(Regex("[\\u0000-\\u001F\\u007F\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u2069\\uFEFF]"), " ").trim().take(max)
+        return Payload(
+            chatId = chat,
+            mention = json.optBoolean("mention"),
+            messageId = str("message_id", 64),
+            chatType = str("chat_type", 16),
+            chatTitle = str("chat_title", 128),
+            sender = str("sender", 64),
+            senderId = str("sender_id", 64),
+            avatar = str("avatar", 64),
+            text = str("text", 200),
+        )
+    }
+
+    /**
+     * Аватарка из кеша приложения (папка files/media/<аккаунт>/<id>): качать её
+     * здесь нечем — токена у нативной части нет. Если ещё не видели — без картинки.
+     */
+    private fun cachedAvatar(ctx: Context, mediaId: String): Bitmap? {
+        if (!Regex("^[A-Za-z0-9_-]{8,64}$").matches(mediaId)) return null
+        val root = File(ctx.filesDir, "media")
+        val f = root.listFiles()?.asSequence()?.map { File(it, mediaId) }?.firstOrNull { it.isFile } ?: return null
+        return try {
+            val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+            BitmapFactory.decodeFile(f.path, opts)?.let(::circle)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun circle(src: Bitmap): Bitmap {
+        val side = minOf(src.width, src.height, 256)
+        val out = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        c.drawCircle(side / 2f, side / 2f, side / 2f, p)
+        p.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+        val s = minOf(src.width, src.height)
+        val from = Rect((src.width - s) / 2, (src.height - s) / 2, (src.width + s) / 2, (src.height + s) / 2)
+        c.drawBitmap(src, from, Rect(0, 0, side, side), p)
+        return out
     }
 
     /** Тот же номер уведомления, что в Dart (Notifications.idFor): FNV-1a. */
@@ -135,9 +205,53 @@ object PushBridge {
         )
         @Suppress("DEPRECATION")
         val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(ctx, channelId) else Notification.Builder(ctx)
+        // Старый сервер не присылает имён — тогда как раньше: «Burrow / Новое сообщение».
+        val showText = preview(ctx) && p.text.isNotEmpty()
+        val line = when {
+            showText -> p.text
+            p.mention -> "Вас упомянули"
+            else -> "Новое сообщение"
+        }
+        val title = when {
+            p.group && p.chatTitle.isNotEmpty() -> p.chatTitle
+            p.sender.isNotEmpty() -> p.sender
+            else -> "Burrow"
+        }
+        val avatar = if (p.avatar.isNotEmpty()) cachedAvatar(ctx, p.avatar) else null
+        // Несколько сообщений подряд — стопкой, как в Telegram (последние 6).
+        val lines = rememberLine(ctx, nm, id, p.chatId, p.sender, line)
+        if (Build.VERSION.SDK_INT >= 28 && p.sender.isNotEmpty()) {
+            val me = android.app.Person.Builder().setName("Вы").build()
+            val style = Notification.MessagingStyle(me)
+            if (p.group) {
+                style.setConversationTitle(p.chatTitle)
+                style.setGroupConversation(true)
+            }
+            for (i in 0 until lines.length()) {
+                val o = lines.getJSONObject(i)
+                val pb = android.app.Person.Builder().setName(o.optString("from").ifEmpty { title })
+                if (i == lines.length() - 1 && avatar != null) pb.setIcon(Icon.createWithBitmap(avatar))
+                style.addMessage(o.optString("text"), o.optLong("at"), pb.build())
+            }
+            b.setStyle(style)
+        } else {
+            val text = if (p.group && p.sender.isNotEmpty() && showText) "${p.sender}: $line" else line
+            b.setContentText(text)
+            if (lines.length() > 1) {
+                val inbox = Notification.InboxStyle()
+                for (i in 0 until lines.length()) {
+                    val o = lines.getJSONObject(i)
+                    val from = o.optString("from")
+                    inbox.addLine(if (p.group && from.isNotEmpty()) "$from: ${o.optString("text")}" else o.optString("text"))
+                }
+                b.setStyle(inbox)
+            }
+        }
+        if (avatar != null) b.setLargeIcon(avatar)
         b.setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Burrow")
-            .setContentText(if (p.mention) "Вас упомянули" else "Новое сообщение")
+            .setContentTitle(title)
+            .setWhen(System.currentTimeMillis())
+            .setShowWhen(true)
             .setCategory(Notification.CATEGORY_MESSAGE)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
@@ -149,5 +263,24 @@ object PushBridge {
         } catch (_: SecurityException) {
             // Уведомления запрещены пользователем.
         }
+    }
+
+    /**
+     * Строки уведомления чата: продолжаем стопку, только пока уведомление висит.
+     * Смахнули или открыли чат — начинаем заново.
+     */
+    private fun rememberLine(ctx: Context, nm: NotificationManager, id: Int, chatId: String, from: String, text: String): JSONArray {
+        val p = prefs(ctx)
+        val active = Build.VERSION.SDK_INT >= 23 && nm.activeNotifications.any { it.id == id }
+        val old = if (active) try {
+            JSONArray(p.getString("lines:$chatId", "[]"))
+        } catch (_: Exception) {
+            JSONArray()
+        } else JSONArray()
+        old.put(JSONObject().put("from", from).put("text", text).put("at", System.currentTimeMillis()))
+        val out = JSONArray()
+        for (i in maxOf(0, old.length() - 6) until old.length()) out.put(old.get(i))
+        p.edit().putString("lines:$chatId", out.toString()).apply()
+        return out
     }
 }

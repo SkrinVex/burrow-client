@@ -56,4 +56,10 @@ class Fcm {
   static Future<String?> launchChat() => _call<String>('launchChat');
 
   static Future<String> manufacturer() async => (await _call<String>('manufacturer') ?? '').toLowerCase();
+
+  /// Показывать ли текст в уведомлениях, нарисованных без Flutter.
+  static Future<void> setPreview(bool on) => _call<void>('setPreview', {'on': on});
+
+  /// Чат открыт — стопка строк его уведомления начинается заново.
+  static Future<void> clearChat(String chatId) => _call<void>('clearChat', {'chat': chatId});
 }

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
 import '../../core/api/models.dart';
+import '../../widgets/avatar.dart';
 import '../../widgets/panel.dart';
 
 /// Новый личный чат: @имя — на этом сервере, @имя:домен — на другом.
@@ -72,6 +73,26 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
                 ),
                 const SizedBox(height: 16),
                 FilledButton(onPressed: _busy ? null : _open, child: const Text('Написать')),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Panel(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Avatar(title: 'Г', icon: Icons.group_rounded, size: 40),
+                  title: const Text('Новая группа'),
+                  subtitle: const Text('Переписка на несколько человек'),
+                  onTap: () => context.pushReplacement('/new/group'),
+                ),
+                ListTile(
+                  leading: const Avatar(title: 'К', icon: Icons.campaign_rounded, size: 40),
+                  title: const Text('Новый канал'),
+                  subtitle: const Text('Пишут админы, остальные читают'),
+                  onTap: () => context.pushReplacement('/new/channel'),
+                ),
               ],
             ),
           ),

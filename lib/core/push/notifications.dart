@@ -4,8 +4,9 @@ import 'dart:io';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:material_ui/material_ui.dart' show debugPrint;
 
-/// Системные уведомления. Текст сообщения показывается, только если он уже
-/// на устройстве; в пуше с сервера его нет — там «Новое сообщение».
+import 'fcm.dart';
+
+/// Системные уведомления: от кого и начало текста (можно скрыть в настройках).
 class Notifications {
   Notifications._();
 
@@ -130,7 +131,24 @@ class Notifications {
     }
   }
 
+  /// Проверка из настроек. Ошибку отдаёт наружу, чтобы показать, что не так.
+  static Future<bool> test() async {
+    if (!_ready) await init();
+    if (!_ready) return false;
+    await _plugin.show(
+      id: 1,
+      title: 'Burrow',
+      body: 'Уведомления работают',
+      notificationDetails: const NotificationDetails(
+        android: AndroidNotificationDetails('messages', 'Сообщения', importance: Importance.high),
+        linux: LinuxNotificationDetails(category: LinuxNotificationCategory.imReceived),
+      ),
+    );
+    return true;
+  }
+
   static Future<void> cancelChat(String chatId) async {
+    if (Platform.isAndroid) await Fcm.clearChat(chatId);
     if (!_ready) return;
     try {
       await _plugin.cancel(id: idFor(chatId));

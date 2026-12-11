@@ -162,7 +162,7 @@ final engineProvider = Provider<SyncEngine?>((ref) {
   // Сеть вернулась — подключаемся сразу, не дожидаясь паузы.
   // На Linux без NetworkManager/DBus источника нет — тогда живём на паузах переподключения.
   final sub = Connectivity().onConnectivityChanged.listen((r) {
-    if (!r.contains(ConnectivityResult.none)) engine.reconnectNow();
+    if (!r.contains(ConnectivityResult.none)) engine.reconnectNow(dropSocket: true);
   }, onError: (Object _) {});
   ref.onDispose(() {
     sub.cancel();

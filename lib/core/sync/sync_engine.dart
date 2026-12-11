@@ -29,6 +29,13 @@ enum ConnState { disconnected, connecting, syncing, live }
 /// Код закрытия WebSocket: сеанс этого устройства завершён — нужен вход заново.
 const closeSessionRevoked = 4001;
 
+/// «В сети» собеседника: из событий presence (в базу не пишется).
+class PresenceInfo {
+  const PresenceInfo({required this.online, required this.at});
+  final bool online;
+  final int at; // мс
+}
+
 typedef WsConnect = WebSocketChannel Function(Uri uri, Map<String, String> headers);
 
 class AccountInfo {
@@ -86,7 +93,19 @@ class SyncEngine {
   Stream<SyncEvent> get ephemeral => _ephemeral.stream;
 
   bool _running = false;
+  // Поколение цикла: stop() и быстрый start() не должны запустить второй цикл,
+  // пока первый ещё ждёт сеть.
+  int _gen = 0;
   WebSocketChannel? _ws;
+
+  /// Кто в сети: user_id → статус. Обновляется событиями presence.
+  final presence = <String, PresenceInfo>{};
+  final _presenceChanges = StreamController<String>.broadcast();
+  Stream<String> get presenceChanges => _presenceChanges.stream;
+
+  // Прочтения, которые не удалось отправить: досылаются при подключении.
+  final _pendingReads = <String, int>{};
+  Timer? _outboxTimer;
   Completer<void>? _wakeUp;
   int _attempt = 0;
   DateTime _lastTyping = DateTime.fromMillisecondsSinceEpoch(0);
@@ -98,19 +117,24 @@ class SyncEngine {
   void start() {
     if (_running) return;
     _running = true;
-    unawaited(_loop());
+    unawaited(_loop(++_gen));
   }
 
   Future<void> stop() async {
     _running = false;
+    _gen++;
+    _outboxTimer?.cancel();
     if (_wakeUp != null && !_wakeUp!.isCompleted) _wakeUp!.complete();
     await _ws?.sink.close();
     _setState(ConnState.disconnected);
   }
 
   /// Сеть вернулась или приложение открыли — подключаемся сразу, без паузы.
-  void reconnectNow() {
+  /// [dropSocket] — сеть сменилась (Wi-Fi → мобильная): старый сокет может быть
+  /// «полумёртвым», и без этого мы бы узнали об обрыве только по пингу.
+  void reconnectNow({bool dropSocket = false}) {
     _attempt = 0;
+    if (dropSocket && _current == ConnState.live) unawaited(_ws?.sink.close());
     if (_wakeUp != null && !_wakeUp!.isCompleted) _wakeUp!.complete();
   }
 
@@ -119,10 +143,11 @@ class SyncEngine {
     if (!_state.isClosed) _state.add(s);
   }
 
-  Future<void> _loop() async {
-    while (_running) {
+  Future<void> _loop(int gen) async {
+    while (_running && gen == _gen) {
       _setState(ConnState.connecting);
       int? closeCode;
+      var unauthorized = false;
       try {
         _setState(ConnState.syncing);
         await ensureAccount();
@@ -131,12 +156,17 @@ class SyncEngine {
         if (await _lastSeq() == 0) await _refreshChats();
         await catchUp();
         unawaited(pumpOutbox());
+        unawaited(_flushReads());
         final since = await _lastSeq();
         final uri = Uri.parse(account.apiBase.replaceFirst(RegExp('^http'), 'ws'))
             .replace(path: '${Uri.parse(account.apiBase).path}/ws', queryParameters: {'since': '$since'});
         final ws = _connect(uri, {'Authorization': 'Bearer ${account.token}'});
         _ws = ws;
         await ws.ready;
+        if (gen != _gen) {
+          await ws.sink.close();
+          return;
+        }
         _setState(ConnState.live);
         _attempt = 0;
         await for (final raw in ws.stream) {
@@ -150,18 +180,35 @@ class SyncEngine {
           await handleLive(ev);
         }
         closeCode = ws.closeCode;
-      } catch (_) {
+      } on ApiException catch (e) {
+        // 401 — сеанс отозвали, пока устройство было офлайн: сокет об этом уже не скажет.
+        unauthorized = e.isUnauthorized;
+      } catch (e) {
         // Сеть, таймаут, сервер перезапускается — просто переподключимся.
+        unauthorized = '$e'.contains('status code: 401');
       }
+      if (gen != _gen) return;
       _ws = null;
       _setState(ConnState.disconnected);
-      if (closeCode == closeSessionRevoked) {
+      _markAllOffline();
+      if (closeCode == closeSessionRevoked || unauthorized) {
         _running = false;
         onSessionRevoked?.call();
         return;
       }
       if (!_running) return;
       await _sleep(backoff(_attempt++));
+    }
+  }
+
+  // Без сокета мы не знаем, кто в сети: не показываем устаревшее «в сети».
+  void _markAllOffline() {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    for (final e in presence.entries.toList()) {
+      if (e.value.online) {
+        presence[e.key] = PresenceInfo(online: false, at: now);
+        if (!_presenceChanges.isClosed) _presenceChanges.add(e.key);
+      }
     }
   }
 
@@ -239,6 +286,14 @@ class SyncEngine {
       return;
     }
     if (e.seq == 0) {
+      if (e.type == 'presence' && e.data['user_id'] is String) {
+        final id = e.data['user_id'] as String;
+        presence[id] = PresenceInfo(
+          online: e.data['online'] == true,
+          at: (e.data['at'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch,
+        );
+        if (!_presenceChanges.isClosed) _presenceChanges.add(id);
+      }
       _ephemeral.add(e);
       return;
     }
@@ -294,8 +349,49 @@ class SyncEngine {
           ),
         );
       case 'chat.new':
-      case 'chat.updated':
         await _upsertChat(Chat.fromJson(e.data));
+      case 'chat.updated':
+        // Общие поля чата (название, описание, аватарка, число участников).
+        await (db.update(db.chats)..where((c) => c.accountId.equals(_acc) & c.id.equals(e.data['id'] as String))).write(
+          ChatsCompanion(
+            title: e.data['title'] is String ? Value(cleanName(e.data['title'] as String)) : const Value.absent(),
+            about: e.data['about'] is String
+                ? Value(cleanName(e.data['about'] as String, multiline: true))
+                : const Value.absent(),
+            avatarMedia: e.data.containsKey('avatar_media')
+                ? Value(e.data['avatar_media'] as String?)
+                : const Value.absent(),
+            memberCount: e.data['member_count'] is num
+                ? Value((e.data['member_count'] as num).toInt())
+                : const Value.absent(),
+          ),
+        );
+      case 'chat.member_joined':
+      case 'chat.member_left':
+        final chatId = e.data['chat_id'] as String;
+        if (e.type == 'chat.member_left' && e.data['user_id'] == account.userId) {
+          // Меня исключили или я вышел (в том числе с другого устройства) — чата больше нет.
+          await _dropChat(chatId);
+        } else if (e.data['member_count'] is num) {
+          await (db.update(db.chats)..where((c) => c.accountId.equals(_acc) & c.id.equals(chatId))).write(
+            ChatsCompanion(memberCount: Value((e.data['member_count'] as num).toInt())),
+          );
+        }
+      case 'chat.member_role':
+        if (e.data['user_id'] == account.userId) {
+          await (db.update(db.chats)..where((c) => c.accountId.equals(_acc) & c.id.equals(e.data['chat_id'] as String)))
+              .write(ChatsCompanion(role: Value(e.data['role'] as String)));
+        }
+      case 'chat.prefs':
+        await (db.update(
+          db.chats,
+        )..where((c) => c.accountId.equals(_acc) & c.id.equals(e.data['chat_id'] as String))).write(
+          ChatsCompanion(
+            pinned: Value(e.data['pinned'] == true),
+            archived: Value(e.data['archived'] == true),
+            mutedUntil: Value((e.data['muted_until'] as num?)?.toInt() ?? 0),
+          ),
+        );
       case 'chat.read':
         await _myRead(e.data['chat_id'] as String, (e.data['up_to'] as num).toInt());
       case 'chat.read_receipt':
@@ -303,7 +399,7 @@ class SyncEngine {
       case 'user.updated':
         final u = User.fromJson(e.data);
         await (db.update(db.chats)..where((c) => c.accountId.equals(_acc) & c.peerId.equals(u.id))).write(
-          ChatsCompanion(peerName: Value(u.title), peerAddress: Value(u.address)),
+          ChatsCompanion(peerName: Value(u.title), peerAddress: Value(u.address), peerAvatar: Value(u.avatarMedia)),
         );
       case 'session.revoked':
         if (e.data['session_id'] == account.deviceId) onSessionRevoked?.call();
@@ -341,17 +437,48 @@ class SyncEngine {
     );
   }
 
+  /// Журнал на сервере уже не содержит всего, что мы пропустили: правки и удаления
+  /// из этой дыры не придут. Поэтому история перечитывается с сервера, а чаты,
+  /// которых больше нет, убираются.
   Future<void> _reset(int seq) async {
     final chats = await api.chats();
+    final ids = {for (final c in chats) c.id};
     await _lock.synchronized(
       () => db.transaction(() async {
         for (final c in chats) {
           await _upsertChat(c);
         }
+        final local = await (db.select(db.chats)..where((c) => c.accountId.equals(_acc))).get();
+        for (final c in local) {
+          if (!ids.contains(c.id)) await _dropChat(c.id);
+        }
+        // Отправленные сообщения перечитаем; неотправленные (в очереди) не трогаем.
+        await (db.delete(db.messages)..where((m) => m.accountId.equals(_acc) & m.chatSeq.isNotNull())).go();
         _buffer.removeWhere((k, _) => k <= seq);
         await (db.update(db.accounts)..where((a) => a.id.equals(_acc))).write(AccountsCompanion(lastSeq: Value(seq)));
       }),
     );
+    unawaited(_reloadRecent(chats));
+  }
+
+  /// Последние сообщения самых свежих чатов — чтобы в списке были превью.
+  Future<void> _reloadRecent(List<Chat> chats) async {
+    final recent = [...chats]..sort((a, b) => b.lastChatSeq.compareTo(a.lastChatSeq));
+    for (final c in recent.take(30)) {
+      if (c.lastChatSeq == 0) continue;
+      try {
+        await loadHistory(c.id, limit: 30);
+      } catch (_) {
+        return; // сеть пропала — догрузится при открытии чата
+      }
+    }
+  }
+
+  /// Чат пропал для меня: исключили, вышел, удалён.
+  Future<void> _dropChat(String chatId) async {
+    await (db.delete(db.messages)..where((m) => m.accountId.equals(_acc) & m.chatId.equals(chatId))).go();
+    await (db.delete(db.outbox)..where((o) => o.accountId.equals(_acc) & o.chatId.equals(chatId))).go();
+    await (db.delete(db.chats)..where((c) => c.accountId.equals(_acc) & c.id.equals(chatId))).go();
   }
 
   // ───────────────────────── сообщения ─────────────────────────
@@ -414,6 +541,7 @@ class SyncEngine {
         lastChatSeq: Value(max(chat.lastChatSeq, m.chatSeq)),
         lastText: latest ? Value(_preview(m)) : const Value.absent(),
         lastAt: latest ? Value(m.createdAt) : const Value.absent(),
+        lastSenderId: latest ? Value(m.senderId) : const Value.absent(),
         unread: isNewForMe ? Value(chat.unread + 1) : const Value.absent(),
         unreadMentions: isNewForMe && mentionsMe ? Value(chat.unreadMentions + 1) : const Value.absent(),
       ),
@@ -453,6 +581,7 @@ class SyncEngine {
 
   Future<void> _deleteMessage(Map<String, dynamic> d) async {
     final where = db.messages.accountId.equals(_acc) & db.messages.id.equals(d['id'] as String);
+    final row = await (db.select(db.messages)..where((_) => where)).getSingleOrNull();
     if (d['for_all'] == true) {
       await (db.update(db.messages)..where((_) => where)).write(
         MessagesCompanion(
@@ -462,6 +591,47 @@ class SyncEngine {
       );
     } else {
       await (db.delete(db.messages)..where((_) => where)).go();
+    }
+    final chatId = (d['chat_id'] as String?) ?? row?.chatId;
+    if (chatId != null) await _refreshPreview(chatId, deleted: row);
+  }
+
+  /// Превью и счётчик после удаления: текст удалённого не должен остаться в списке чатов.
+  Future<void> _refreshPreview(String chatId, {MessageRow? deleted}) async {
+    final chat = await _chat(chatId);
+    if (chat == null) return;
+    final last =
+        await (db.select(db.messages)
+              ..where((m) => m.accountId.equals(_acc) & m.chatId.equals(chatId) & m.deleted.not())
+              ..orderBy([
+                (m) => OrderingTerm(expression: m.chatSeq.isNull(), mode: OrderingMode.desc),
+                (m) => OrderingTerm.desc(m.chatSeq),
+                (m) => OrderingTerm.desc(m.createdAt),
+              ])
+              ..limit(1))
+            .getSingleOrNull();
+    final wasUnread =
+        deleted != null &&
+        deleted.senderId != account.userId &&
+        (deleted.chatSeq ?? 0) > chat.readUpTo &&
+        !deleted.deleted;
+    await (db.update(db.chats)..where((c) => c.accountId.equals(_acc) & c.id.equals(chatId))).write(
+      ChatsCompanion(
+        lastText: Value(last == null ? '' : _previewRow(last)),
+        lastSenderId: Value(last?.senderId),
+        unread: wasUnread ? Value(max(0, chat.unread - 1)) : const Value.absent(),
+      ),
+    );
+  }
+
+  static String _previewRow(MessageRow r) {
+    try {
+      return previewOf(
+        Content.fromJson(jsonDecode(r.content) as Map<String, dynamic>),
+        Attachment.listFromJson(jsonDecode(r.attachments)),
+      );
+    } catch (_) {
+      return '';
     }
   }
 
@@ -484,6 +654,12 @@ class SyncEngine {
             pinned: Value(c.pinned),
             role: Value(c.role),
             lastAt: Value(c.createdAt),
+            about: Value(c.about),
+            avatarMedia: Value(c.avatarMedia),
+            peerAvatar: Value(c.peer?.avatarMedia),
+            memberCount: Value(c.memberCount),
+            mutedUntil: Value(c.mutedUntil),
+            archived: Value(c.archived),
           ),
           // Снимок чата из журнала может быть старше того, что уже есть: «прочитано»
           // и последний номер только растут, счётчики берём только из свежего снимка.
@@ -502,6 +678,12 @@ class SyncEngine {
               ),
               pinned: Constant(c.pinned),
               role: Constant(c.role),
+              about: Constant(c.about),
+              avatarMedia: Constant(c.avatarMedia),
+              peerAvatar: Constant(c.peer?.avatarMedia),
+              memberCount: Constant(c.memberCount),
+              mutedUntil: Constant(c.mutedUntil),
+              archived: Constant(c.archived),
             ),
           ),
         );
@@ -605,7 +787,7 @@ class SyncEngine {
       if (m == null || m.status != MsgStatus.failed) return;
       await db.transaction(() async {
         await (db.update(db.messages)..where((r) => r.accountId.equals(_acc) & r.clientMsgId.equals(clientMsgId)))
-            .write(const MessagesCompanion(status: Value(MsgStatus.sending)));
+            .write(const MessagesCompanion(status: Value(MsgStatus.sending), error: Value(null)));
         await db
             .into(db.outbox)
             .insertOnConflictUpdate(
@@ -622,6 +804,8 @@ class SyncEngine {
     unawaited(pumpOutbox());
   }
 
+  /// Сколько раз повторять при ошибке сервера (5xx). Нет сети и «слишком часто»
+  /// попытками не считаются: сообщение ждёт, сколько нужно, как в Telegram.
   static const maxAttempts = 8;
 
   /// Досылка очереди. Одновременно работает только один насос; повторный вызов
@@ -641,59 +825,104 @@ class SyncEngine {
     }
   }
 
+  /// Один проход: в каждом чате сообщения уходят строго по порядку. Если первое
+  /// в чате ждёт повтора, следующие за ним тоже ждут — иначе они бы его обогнали.
   Future<void> _pumpOnce() async {
-    {
-      while (true) {
-        final now = DateTime.now().millisecondsSinceEpoch;
-        final next =
-            await (db.select(db.outbox)
-                  ..where((o) => o.accountId.equals(_acc) & o.nextAttemptAt.isSmallerOrEqualValue(now))
-                  ..orderBy([(o) => OrderingTerm.asc(o.clientMsgId)])
-                  ..limit(1))
-                .getSingleOrNull();
-        if (next == null) return;
-        try {
-          final m = await api.send(
-            next.chatId,
-            next.clientMsgId,
-            Content.fromJson(jsonDecode(next.content) as Map<String, dynamic>),
-            replyTo: next.replyTo,
-          );
-          await _lock.synchronized(() => db.transaction(() => _upsertMessage(m)));
-        } catch (err) {
-          // Любая ошибка, кроме явного отказа сервера, считается временной:
-          // сообщение остаётся в очереди и уйдёт позже.
-          final e = err is ApiException ? err : ApiException.network();
-          final attempts = next.attempts + 1;
-          await _lock.synchronized(
-            () => db.transaction(() async {
-              if (e.isPermanent || attempts >= maxAttempts) {
-                await (db.delete(
-                  db.outbox,
-                )..where((o) => o.accountId.equals(_acc) & o.clientMsgId.equals(next.clientMsgId))).go();
-                await (db.update(db.messages)..where(
-                      (r) =>
-                          r.accountId.equals(_acc) &
-                          r.clientMsgId.equals(next.clientMsgId) &
-                          r.status.equals(MsgStatus.sending),
-                    ))
-                    .write(const MessagesCompanion(status: Value(MsgStatus.failed)));
-              } else {
-                await (db.update(
-                  db.outbox,
-                )..where((o) => o.accountId.equals(_acc) & o.clientMsgId.equals(next.clientMsgId))).write(
-                  OutboxCompanion(
-                    attempts: Value(attempts),
-                    nextAttemptAt: Value(DateTime.now().add(backoff(attempts)).millisecondsSinceEpoch),
-                  ),
-                );
-              }
-            }),
-          );
-          if (!e.isPermanent) return; // нет сети — подождём переподключения
+    final queue =
+        await (db.select(db.outbox)
+              ..where((o) => o.accountId.equals(_acc))
+              // client_msg_id — UUIDv7: сортировка по нему = порядок отправки.
+              ..orderBy([(o) => OrderingTerm.asc(o.clientMsgId)]))
+            .get();
+    final blocked = <String>{};
+    int? wakeAt;
+    for (final next in queue) {
+      if (blocked.contains(next.chatId)) continue;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      if (next.nextAttemptAt > now) {
+        blocked.add(next.chatId);
+        wakeAt = wakeAt == null ? next.nextAttemptAt : min(wakeAt!, next.nextAttemptAt);
+        continue;
+      }
+      // Пока сообщение ждало, его могли отменить.
+      final still = await (db.select(
+        db.outbox,
+      )..where((o) => o.accountId.equals(_acc) & o.clientMsgId.equals(next.clientMsgId))).getSingleOrNull();
+      if (still == null) continue;
+      try {
+        final m = await api.send(
+          next.chatId,
+          next.clientMsgId,
+          Content.fromJson(jsonDecode(next.content) as Map<String, dynamic>),
+          replyTo: next.replyTo,
+        );
+        await _lock.synchronized(() => db.transaction(() => _upsertMessage(m)));
+      } catch (err) {
+        final e = err is ApiException ? err : ApiException.network();
+        if (e.isUnauthorized) {
+          onSessionRevoked?.call();
+          return;
         }
+        // Нет сети и «слишком часто» — не ошибка сообщения: ждём и повторяем.
+        final patient = e.status == 0 || e.status == 429;
+        final attempts = patient ? next.attempts : next.attempts + 1;
+        final delay = e.retryAfter ?? backoff(min(next.attempts + 1, 5));
+        final failed = e.isPermanent || attempts >= maxAttempts;
+        await _lock.synchronized(
+          () => db.transaction(() async {
+            if (failed) {
+              await (db.delete(
+                db.outbox,
+              )..where((o) => o.accountId.equals(_acc) & o.clientMsgId.equals(next.clientMsgId))).go();
+              await (db.update(db.messages)..where(
+                    (r) =>
+                        r.accountId.equals(_acc) &
+                        r.clientMsgId.equals(next.clientMsgId) &
+                        r.status.equals(MsgStatus.sending),
+                  ))
+                  .write(
+                    MessagesCompanion(
+                      status: const Value(MsgStatus.failed),
+                      error: Value(e.message.isEmpty ? 'Не отправлено' : e.message),
+                    ),
+                  );
+            } else {
+              final at = DateTime.now().add(delay).millisecondsSinceEpoch;
+              wakeAt = wakeAt == null ? at : min(wakeAt!, at);
+              await (db.update(db.outbox)
+                    ..where((o) => o.accountId.equals(_acc) & o.clientMsgId.equals(next.clientMsgId)))
+                  .write(OutboxCompanion(attempts: Value(attempts), nextAttemptAt: Value(at)));
+            }
+          }),
+        );
+        if (!failed) blocked.add(next.chatId);
+        // Нет сети — остальные чаты тоже не уйдут; проснёмся по таймеру или при подключении.
+        if (e.status == 0) break;
       }
     }
+    _scheduleOutbox(wakeAt);
+  }
+
+  void _scheduleOutbox(int? at) {
+    _outboxTimer?.cancel();
+    if (at == null || !_running) return;
+    final wait = Duration(milliseconds: max(0, at - DateTime.now().millisecondsSinceEpoch) + 50);
+    _outboxTimer = Timer(wait, () => unawaited(pumpOutbox()));
+  }
+
+  /// Отменить неотправленное сообщение: убрать из очереди и из ленты.
+  Future<void> cancel(String clientMsgId) async {
+    await _lock.synchronized(
+      () => db.transaction(() async {
+        final m = await (db.select(
+          db.messages,
+        )..where((r) => r.accountId.equals(_acc) & r.clientMsgId.equals(clientMsgId))).getSingleOrNull();
+        if (m == null || m.status == MsgStatus.sent) return;
+        await (db.delete(db.outbox)..where((o) => o.accountId.equals(_acc) & o.clientMsgId.equals(clientMsgId))).go();
+        await (db.delete(db.messages)..where((r) => r.accountId.equals(_acc) & r.clientMsgId.equals(clientMsgId))).go();
+        await _refreshPreview(m.chatId);
+      }),
+    );
   }
 
   /// Правка, удаление и реакции — сразу на сервер; база обновится по событию,
@@ -716,8 +945,8 @@ class SyncEngine {
   }
 
   /// Догрузить историю чата (вверх по ленте).
-  Future<int> loadHistory(String chatId, {int? before}) async {
-    final list = await api.history(chatId, before: before);
+  Future<int> loadHistory(String chatId, {int? before, int limit = 50}) async {
+    final list = await api.history(chatId, before: before, limit: limit);
     await _lock.synchronized(
       () => db.transaction(() async {
         for (final m in list) {
@@ -732,8 +961,23 @@ class SyncEngine {
     await _lock.synchronized(() => db.transaction(() => _myRead(chatId, upTo)));
     try {
       await api.markRead(chatId, upTo);
+      if ((_pendingReads[chatId] ?? 0) <= upTo) _pendingReads.remove(chatId);
     } on ApiException {
-      // Не критично: в следующий раз отметим снова.
+      // Досылаем при следующем подключении: иначе другие устройства и пуши
+      // так и считали бы сообщения непрочитанными.
+      _pendingReads[chatId] = max(_pendingReads[chatId] ?? 0, upTo);
+    }
+  }
+
+  Future<void> _flushReads() async {
+    for (final e in _pendingReads.entries.toList()) {
+      try {
+        await api.markRead(e.key, e.value);
+        if (_pendingReads[e.key] == e.value) _pendingReads.remove(e.key);
+      } on ApiException catch (err) {
+        if (err.isPermanent) _pendingReads.remove(e.key);
+        if (err.status == 0) return;
+      }
     }
   }
 
@@ -742,5 +986,6 @@ class SyncEngine {
     await _state.close();
     await _ephemeral.close();
     await _incoming.close();
+    await _presenceChanges.close();
   }
 }

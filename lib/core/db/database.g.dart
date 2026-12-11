@@ -585,6 +585,88 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, ChatRow> {
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
+  static const VerificationMeta _aboutMeta = const VerificationMeta('about');
+  @override
+  late final GeneratedColumn<String> about = GeneratedColumn<String>(
+    'about',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _avatarMediaMeta = const VerificationMeta(
+    'avatarMedia',
+  );
+  @override
+  late final GeneratedColumn<String> avatarMedia = GeneratedColumn<String>(
+    'avatar_media',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _peerAvatarMeta = const VerificationMeta(
+    'peerAvatar',
+  );
+  @override
+  late final GeneratedColumn<String> peerAvatar = GeneratedColumn<String>(
+    'peer_avatar',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _memberCountMeta = const VerificationMeta(
+    'memberCount',
+  );
+  @override
+  late final GeneratedColumn<int> memberCount = GeneratedColumn<int>(
+    'member_count',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _mutedUntilMeta = const VerificationMeta(
+    'mutedUntil',
+  );
+  @override
+  late final GeneratedColumn<int> mutedUntil = GeneratedColumn<int>(
+    'muted_until',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _archivedMeta = const VerificationMeta(
+    'archived',
+  );
+  @override
+  late final GeneratedColumn<bool> archived = GeneratedColumn<bool>(
+    'archived',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("archived" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _lastSenderIdMeta = const VerificationMeta(
+    'lastSenderId',
+  );
+  @override
+  late final GeneratedColumn<String> lastSenderId = GeneratedColumn<String>(
+    'last_sender_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     accountId,
@@ -603,6 +685,13 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, ChatRow> {
     role,
     lastText,
     lastAt,
+    about,
+    avatarMedia,
+    peerAvatar,
+    memberCount,
+    mutedUntil,
+    archived,
+    lastSenderId,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -727,6 +816,57 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, ChatRow> {
         lastAt.isAcceptableOrUnknown(data['last_at']!, _lastAtMeta),
       );
     }
+    if (data.containsKey('about')) {
+      context.handle(
+        _aboutMeta,
+        about.isAcceptableOrUnknown(data['about']!, _aboutMeta),
+      );
+    }
+    if (data.containsKey('avatar_media')) {
+      context.handle(
+        _avatarMediaMeta,
+        avatarMedia.isAcceptableOrUnknown(
+          data['avatar_media']!,
+          _avatarMediaMeta,
+        ),
+      );
+    }
+    if (data.containsKey('peer_avatar')) {
+      context.handle(
+        _peerAvatarMeta,
+        peerAvatar.isAcceptableOrUnknown(data['peer_avatar']!, _peerAvatarMeta),
+      );
+    }
+    if (data.containsKey('member_count')) {
+      context.handle(
+        _memberCountMeta,
+        memberCount.isAcceptableOrUnknown(
+          data['member_count']!,
+          _memberCountMeta,
+        ),
+      );
+    }
+    if (data.containsKey('muted_until')) {
+      context.handle(
+        _mutedUntilMeta,
+        mutedUntil.isAcceptableOrUnknown(data['muted_until']!, _mutedUntilMeta),
+      );
+    }
+    if (data.containsKey('archived')) {
+      context.handle(
+        _archivedMeta,
+        archived.isAcceptableOrUnknown(data['archived']!, _archivedMeta),
+      );
+    }
+    if (data.containsKey('last_sender_id')) {
+      context.handle(
+        _lastSenderIdMeta,
+        lastSenderId.isAcceptableOrUnknown(
+          data['last_sender_id']!,
+          _lastSenderIdMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -800,6 +940,34 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, ChatRow> {
         DriftSqlType.int,
         data['${effectivePrefix}last_at'],
       )!,
+      about: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}about'],
+      )!,
+      avatarMedia: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}avatar_media'],
+      ),
+      peerAvatar: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}peer_avatar'],
+      ),
+      memberCount: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}member_count'],
+      )!,
+      mutedUntil: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}muted_until'],
+      )!,
+      archived: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}archived'],
+      )!,
+      lastSenderId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}last_sender_id'],
+      ),
     );
   }
 
@@ -826,6 +994,13 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
   final String role;
   final String lastText;
   final int lastAt;
+  final String about;
+  final String? avatarMedia;
+  final String? peerAvatar;
+  final int memberCount;
+  final int mutedUntil;
+  final bool archived;
+  final String? lastSenderId;
   const ChatRow({
     required this.accountId,
     required this.id,
@@ -843,6 +1018,13 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
     required this.role,
     required this.lastText,
     required this.lastAt,
+    required this.about,
+    this.avatarMedia,
+    this.peerAvatar,
+    required this.memberCount,
+    required this.mutedUntil,
+    required this.archived,
+    this.lastSenderId,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -869,6 +1051,19 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
     map['role'] = Variable<String>(role);
     map['last_text'] = Variable<String>(lastText);
     map['last_at'] = Variable<int>(lastAt);
+    map['about'] = Variable<String>(about);
+    if (!nullToAbsent || avatarMedia != null) {
+      map['avatar_media'] = Variable<String>(avatarMedia);
+    }
+    if (!nullToAbsent || peerAvatar != null) {
+      map['peer_avatar'] = Variable<String>(peerAvatar);
+    }
+    map['member_count'] = Variable<int>(memberCount);
+    map['muted_until'] = Variable<int>(mutedUntil);
+    map['archived'] = Variable<bool>(archived);
+    if (!nullToAbsent || lastSenderId != null) {
+      map['last_sender_id'] = Variable<String>(lastSenderId);
+    }
     return map;
   }
 
@@ -896,6 +1091,19 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
       role: Value(role),
       lastText: Value(lastText),
       lastAt: Value(lastAt),
+      about: Value(about),
+      avatarMedia: avatarMedia == null && nullToAbsent
+          ? const Value.absent()
+          : Value(avatarMedia),
+      peerAvatar: peerAvatar == null && nullToAbsent
+          ? const Value.absent()
+          : Value(peerAvatar),
+      memberCount: Value(memberCount),
+      mutedUntil: Value(mutedUntil),
+      archived: Value(archived),
+      lastSenderId: lastSenderId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastSenderId),
     );
   }
 
@@ -921,6 +1129,13 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
       role: serializer.fromJson<String>(json['role']),
       lastText: serializer.fromJson<String>(json['lastText']),
       lastAt: serializer.fromJson<int>(json['lastAt']),
+      about: serializer.fromJson<String>(json['about']),
+      avatarMedia: serializer.fromJson<String?>(json['avatarMedia']),
+      peerAvatar: serializer.fromJson<String?>(json['peerAvatar']),
+      memberCount: serializer.fromJson<int>(json['memberCount']),
+      mutedUntil: serializer.fromJson<int>(json['mutedUntil']),
+      archived: serializer.fromJson<bool>(json['archived']),
+      lastSenderId: serializer.fromJson<String?>(json['lastSenderId']),
     );
   }
   @override
@@ -943,6 +1158,13 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
       'role': serializer.toJson<String>(role),
       'lastText': serializer.toJson<String>(lastText),
       'lastAt': serializer.toJson<int>(lastAt),
+      'about': serializer.toJson<String>(about),
+      'avatarMedia': serializer.toJson<String?>(avatarMedia),
+      'peerAvatar': serializer.toJson<String?>(peerAvatar),
+      'memberCount': serializer.toJson<int>(memberCount),
+      'mutedUntil': serializer.toJson<int>(mutedUntil),
+      'archived': serializer.toJson<bool>(archived),
+      'lastSenderId': serializer.toJson<String?>(lastSenderId),
     };
   }
 
@@ -963,6 +1185,13 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
     String? role,
     String? lastText,
     int? lastAt,
+    String? about,
+    Value<String?> avatarMedia = const Value.absent(),
+    Value<String?> peerAvatar = const Value.absent(),
+    int? memberCount,
+    int? mutedUntil,
+    bool? archived,
+    Value<String?> lastSenderId = const Value.absent(),
   }) => ChatRow(
     accountId: accountId ?? this.accountId,
     id: id ?? this.id,
@@ -980,6 +1209,13 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
     role: role ?? this.role,
     lastText: lastText ?? this.lastText,
     lastAt: lastAt ?? this.lastAt,
+    about: about ?? this.about,
+    avatarMedia: avatarMedia.present ? avatarMedia.value : this.avatarMedia,
+    peerAvatar: peerAvatar.present ? peerAvatar.value : this.peerAvatar,
+    memberCount: memberCount ?? this.memberCount,
+    mutedUntil: mutedUntil ?? this.mutedUntil,
+    archived: archived ?? this.archived,
+    lastSenderId: lastSenderId.present ? lastSenderId.value : this.lastSenderId,
   );
   ChatRow copyWithCompanion(ChatsCompanion data) {
     return ChatRow(
@@ -1007,6 +1243,23 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
       role: data.role.present ? data.role.value : this.role,
       lastText: data.lastText.present ? data.lastText.value : this.lastText,
       lastAt: data.lastAt.present ? data.lastAt.value : this.lastAt,
+      about: data.about.present ? data.about.value : this.about,
+      avatarMedia: data.avatarMedia.present
+          ? data.avatarMedia.value
+          : this.avatarMedia,
+      peerAvatar: data.peerAvatar.present
+          ? data.peerAvatar.value
+          : this.peerAvatar,
+      memberCount: data.memberCount.present
+          ? data.memberCount.value
+          : this.memberCount,
+      mutedUntil: data.mutedUntil.present
+          ? data.mutedUntil.value
+          : this.mutedUntil,
+      archived: data.archived.present ? data.archived.value : this.archived,
+      lastSenderId: data.lastSenderId.present
+          ? data.lastSenderId.value
+          : this.lastSenderId,
     );
   }
 
@@ -1028,13 +1281,20 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
           ..write('pinned: $pinned, ')
           ..write('role: $role, ')
           ..write('lastText: $lastText, ')
-          ..write('lastAt: $lastAt')
+          ..write('lastAt: $lastAt, ')
+          ..write('about: $about, ')
+          ..write('avatarMedia: $avatarMedia, ')
+          ..write('peerAvatar: $peerAvatar, ')
+          ..write('memberCount: $memberCount, ')
+          ..write('mutedUntil: $mutedUntil, ')
+          ..write('archived: $archived, ')
+          ..write('lastSenderId: $lastSenderId')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
     accountId,
     id,
     type,
@@ -1051,7 +1311,14 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
     role,
     lastText,
     lastAt,
-  );
+    about,
+    avatarMedia,
+    peerAvatar,
+    memberCount,
+    mutedUntil,
+    archived,
+    lastSenderId,
+  ]);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -1071,7 +1338,14 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
           other.pinned == this.pinned &&
           other.role == this.role &&
           other.lastText == this.lastText &&
-          other.lastAt == this.lastAt);
+          other.lastAt == this.lastAt &&
+          other.about == this.about &&
+          other.avatarMedia == this.avatarMedia &&
+          other.peerAvatar == this.peerAvatar &&
+          other.memberCount == this.memberCount &&
+          other.mutedUntil == this.mutedUntil &&
+          other.archived == this.archived &&
+          other.lastSenderId == this.lastSenderId);
 }
 
 class ChatsCompanion extends UpdateCompanion<ChatRow> {
@@ -1091,6 +1365,13 @@ class ChatsCompanion extends UpdateCompanion<ChatRow> {
   final Value<String> role;
   final Value<String> lastText;
   final Value<int> lastAt;
+  final Value<String> about;
+  final Value<String?> avatarMedia;
+  final Value<String?> peerAvatar;
+  final Value<int> memberCount;
+  final Value<int> mutedUntil;
+  final Value<bool> archived;
+  final Value<String?> lastSenderId;
   final Value<int> rowid;
   const ChatsCompanion({
     this.accountId = const Value.absent(),
@@ -1109,6 +1390,13 @@ class ChatsCompanion extends UpdateCompanion<ChatRow> {
     this.role = const Value.absent(),
     this.lastText = const Value.absent(),
     this.lastAt = const Value.absent(),
+    this.about = const Value.absent(),
+    this.avatarMedia = const Value.absent(),
+    this.peerAvatar = const Value.absent(),
+    this.memberCount = const Value.absent(),
+    this.mutedUntil = const Value.absent(),
+    this.archived = const Value.absent(),
+    this.lastSenderId = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   ChatsCompanion.insert({
@@ -1128,6 +1416,13 @@ class ChatsCompanion extends UpdateCompanion<ChatRow> {
     this.role = const Value.absent(),
     this.lastText = const Value.absent(),
     this.lastAt = const Value.absent(),
+    this.about = const Value.absent(),
+    this.avatarMedia = const Value.absent(),
+    this.peerAvatar = const Value.absent(),
+    this.memberCount = const Value.absent(),
+    this.mutedUntil = const Value.absent(),
+    this.archived = const Value.absent(),
+    this.lastSenderId = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : accountId = Value(accountId),
        id = Value(id),
@@ -1149,6 +1444,13 @@ class ChatsCompanion extends UpdateCompanion<ChatRow> {
     Expression<String>? role,
     Expression<String>? lastText,
     Expression<int>? lastAt,
+    Expression<String>? about,
+    Expression<String>? avatarMedia,
+    Expression<String>? peerAvatar,
+    Expression<int>? memberCount,
+    Expression<int>? mutedUntil,
+    Expression<bool>? archived,
+    Expression<String>? lastSenderId,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -1168,6 +1470,13 @@ class ChatsCompanion extends UpdateCompanion<ChatRow> {
       if (role != null) 'role': role,
       if (lastText != null) 'last_text': lastText,
       if (lastAt != null) 'last_at': lastAt,
+      if (about != null) 'about': about,
+      if (avatarMedia != null) 'avatar_media': avatarMedia,
+      if (peerAvatar != null) 'peer_avatar': peerAvatar,
+      if (memberCount != null) 'member_count': memberCount,
+      if (mutedUntil != null) 'muted_until': mutedUntil,
+      if (archived != null) 'archived': archived,
+      if (lastSenderId != null) 'last_sender_id': lastSenderId,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -1189,6 +1498,13 @@ class ChatsCompanion extends UpdateCompanion<ChatRow> {
     Value<String>? role,
     Value<String>? lastText,
     Value<int>? lastAt,
+    Value<String>? about,
+    Value<String?>? avatarMedia,
+    Value<String?>? peerAvatar,
+    Value<int>? memberCount,
+    Value<int>? mutedUntil,
+    Value<bool>? archived,
+    Value<String?>? lastSenderId,
     Value<int>? rowid,
   }) {
     return ChatsCompanion(
@@ -1208,6 +1524,13 @@ class ChatsCompanion extends UpdateCompanion<ChatRow> {
       role: role ?? this.role,
       lastText: lastText ?? this.lastText,
       lastAt: lastAt ?? this.lastAt,
+      about: about ?? this.about,
+      avatarMedia: avatarMedia ?? this.avatarMedia,
+      peerAvatar: peerAvatar ?? this.peerAvatar,
+      memberCount: memberCount ?? this.memberCount,
+      mutedUntil: mutedUntil ?? this.mutedUntil,
+      archived: archived ?? this.archived,
+      lastSenderId: lastSenderId ?? this.lastSenderId,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -1263,6 +1586,27 @@ class ChatsCompanion extends UpdateCompanion<ChatRow> {
     if (lastAt.present) {
       map['last_at'] = Variable<int>(lastAt.value);
     }
+    if (about.present) {
+      map['about'] = Variable<String>(about.value);
+    }
+    if (avatarMedia.present) {
+      map['avatar_media'] = Variable<String>(avatarMedia.value);
+    }
+    if (peerAvatar.present) {
+      map['peer_avatar'] = Variable<String>(peerAvatar.value);
+    }
+    if (memberCount.present) {
+      map['member_count'] = Variable<int>(memberCount.value);
+    }
+    if (mutedUntil.present) {
+      map['muted_until'] = Variable<int>(mutedUntil.value);
+    }
+    if (archived.present) {
+      map['archived'] = Variable<bool>(archived.value);
+    }
+    if (lastSenderId.present) {
+      map['last_sender_id'] = Variable<String>(lastSenderId.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -1288,6 +1632,13 @@ class ChatsCompanion extends UpdateCompanion<ChatRow> {
           ..write('role: $role, ')
           ..write('lastText: $lastText, ')
           ..write('lastAt: $lastAt, ')
+          ..write('about: $about, ')
+          ..write('avatarMedia: $avatarMedia, ')
+          ..write('peerAvatar: $peerAvatar, ')
+          ..write('memberCount: $memberCount, ')
+          ..write('mutedUntil: $mutedUntil, ')
+          ..write('archived: $archived, ')
+          ..write('lastSenderId: $lastSenderId, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -1488,6 +1839,15 @@ class $MessagesTable extends Messages
     requiredDuringInsert: false,
     defaultValue: const Constant('[]'),
   );
+  static const VerificationMeta _errorMeta = const VerificationMeta('error');
+  @override
+  late final GeneratedColumn<String> error = GeneratedColumn<String>(
+    'error',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     accountId,
@@ -1507,6 +1867,7 @@ class $MessagesTable extends Messages
     replyTo,
     reactedBy,
     attachments,
+    error,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -1639,6 +2000,12 @@ class $MessagesTable extends Messages
         ),
       );
     }
+    if (data.containsKey('error')) {
+      context.handle(
+        _errorMeta,
+        error.isAcceptableOrUnknown(data['error']!, _errorMeta),
+      );
+    }
     return context;
   }
 
@@ -1716,6 +2083,10 @@ class $MessagesTable extends Messages
         DriftSqlType.string,
         data['${effectivePrefix}attachments'],
       )!,
+      error: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}error'],
+      ),
     );
   }
 
@@ -1743,6 +2114,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
   final String? replyTo;
   final String reactedBy;
   final String attachments;
+  final String? error;
   const MessageRow({
     required this.accountId,
     required this.clientMsgId,
@@ -1761,6 +2133,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
     this.replyTo,
     required this.reactedBy,
     required this.attachments,
+    this.error,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -1790,6 +2163,9 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
     }
     map['reacted_by'] = Variable<String>(reactedBy);
     map['attachments'] = Variable<String>(attachments);
+    if (!nullToAbsent || error != null) {
+      map['error'] = Variable<String>(error);
+    }
     return map;
   }
 
@@ -1818,6 +2194,9 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
           : Value(replyTo),
       reactedBy: Value(reactedBy),
       attachments: Value(attachments),
+      error: error == null && nullToAbsent
+          ? const Value.absent()
+          : Value(error),
     );
   }
 
@@ -1844,6 +2223,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
       replyTo: serializer.fromJson<String?>(json['replyTo']),
       reactedBy: serializer.fromJson<String>(json['reactedBy']),
       attachments: serializer.fromJson<String>(json['attachments']),
+      error: serializer.fromJson<String?>(json['error']),
     );
   }
   @override
@@ -1867,6 +2247,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
       'replyTo': serializer.toJson<String?>(replyTo),
       'reactedBy': serializer.toJson<String>(reactedBy),
       'attachments': serializer.toJson<String>(attachments),
+      'error': serializer.toJson<String?>(error),
     };
   }
 
@@ -1888,6 +2269,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
     Value<String?> replyTo = const Value.absent(),
     String? reactedBy,
     String? attachments,
+    Value<String?> error = const Value.absent(),
   }) => MessageRow(
     accountId: accountId ?? this.accountId,
     clientMsgId: clientMsgId ?? this.clientMsgId,
@@ -1906,6 +2288,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
     replyTo: replyTo.present ? replyTo.value : this.replyTo,
     reactedBy: reactedBy ?? this.reactedBy,
     attachments: attachments ?? this.attachments,
+    error: error.present ? error.value : this.error,
   );
   MessageRow copyWithCompanion(MessagesCompanion data) {
     return MessageRow(
@@ -1930,6 +2313,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
       attachments: data.attachments.present
           ? data.attachments.value
           : this.attachments,
+      error: data.error.present ? data.error.value : this.error,
     );
   }
 
@@ -1952,7 +2336,8 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
           ..write('status: $status, ')
           ..write('replyTo: $replyTo, ')
           ..write('reactedBy: $reactedBy, ')
-          ..write('attachments: $attachments')
+          ..write('attachments: $attachments, ')
+          ..write('error: $error')
           ..write(')'))
         .toString();
   }
@@ -1976,6 +2361,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
     replyTo,
     reactedBy,
     attachments,
+    error,
   );
   @override
   bool operator ==(Object other) =>
@@ -1997,7 +2383,8 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
           other.status == this.status &&
           other.replyTo == this.replyTo &&
           other.reactedBy == this.reactedBy &&
-          other.attachments == this.attachments);
+          other.attachments == this.attachments &&
+          other.error == this.error);
 }
 
 class MessagesCompanion extends UpdateCompanion<MessageRow> {
@@ -2018,6 +2405,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
   final Value<String?> replyTo;
   final Value<String> reactedBy;
   final Value<String> attachments;
+  final Value<String?> error;
   final Value<int> rowid;
   const MessagesCompanion({
     this.accountId = const Value.absent(),
@@ -2037,6 +2425,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     this.replyTo = const Value.absent(),
     this.reactedBy = const Value.absent(),
     this.attachments = const Value.absent(),
+    this.error = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   MessagesCompanion.insert({
@@ -2057,6 +2446,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     this.replyTo = const Value.absent(),
     this.reactedBy = const Value.absent(),
     this.attachments = const Value.absent(),
+    this.error = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : accountId = Value(accountId),
        clientMsgId = Value(clientMsgId),
@@ -2083,6 +2473,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     Expression<String>? replyTo,
     Expression<String>? reactedBy,
     Expression<String>? attachments,
+    Expression<String>? error,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -2103,6 +2494,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
       if (replyTo != null) 'reply_to': replyTo,
       if (reactedBy != null) 'reacted_by': reactedBy,
       if (attachments != null) 'attachments': attachments,
+      if (error != null) 'error': error,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -2125,6 +2517,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     Value<String?>? replyTo,
     Value<String>? reactedBy,
     Value<String>? attachments,
+    Value<String?>? error,
     Value<int>? rowid,
   }) {
     return MessagesCompanion(
@@ -2145,6 +2538,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
       replyTo: replyTo ?? this.replyTo,
       reactedBy: reactedBy ?? this.reactedBy,
       attachments: attachments ?? this.attachments,
+      error: error ?? this.error,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -2203,6 +2597,9 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     if (attachments.present) {
       map['attachments'] = Variable<String>(attachments.value);
     }
+    if (error.present) {
+      map['error'] = Variable<String>(error.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -2229,6 +2626,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
           ..write('replyTo: $replyTo, ')
           ..write('reactedBy: $reactedBy, ')
           ..write('attachments: $attachments, ')
+          ..write('error: $error, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -2967,6 +3365,13 @@ typedef $$ChatsTableCreateCompanionBuilder = ChatsCompanion Function({
   Value<String> role,
   Value<String> lastText,
   Value<int> lastAt,
+  Value<String> about,
+  Value<String?> avatarMedia,
+  Value<String?> peerAvatar,
+  Value<int> memberCount,
+  Value<int> mutedUntil,
+  Value<bool> archived,
+  Value<String?> lastSenderId,
   Value<int> rowid,
 });
 typedef $$ChatsTableUpdateCompanionBuilder = ChatsCompanion Function({
@@ -2986,6 +3391,13 @@ typedef $$ChatsTableUpdateCompanionBuilder = ChatsCompanion Function({
   Value<String> role,
   Value<String> lastText,
   Value<int> lastAt,
+  Value<String> about,
+  Value<String?> avatarMedia,
+  Value<String?> peerAvatar,
+  Value<int> memberCount,
+  Value<int> mutedUntil,
+  Value<bool> archived,
+  Value<String?> lastSenderId,
   Value<int> rowid,
 });
 
@@ -3074,6 +3486,41 @@ class $$ChatsTableFilterComposer extends Composer<_$AppDatabase, $ChatsTable> {
 
   ColumnFilters<int> get lastAt => $composableBuilder(
     column: $table.lastAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get about => $composableBuilder(
+    column: $table.about,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get avatarMedia => $composableBuilder(
+    column: $table.avatarMedia,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get peerAvatar => $composableBuilder(
+    column: $table.peerAvatar,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get memberCount => $composableBuilder(
+    column: $table.memberCount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get mutedUntil => $composableBuilder(
+    column: $table.mutedUntil,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get archived => $composableBuilder(
+    column: $table.archived,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get lastSenderId => $composableBuilder(
+    column: $table.lastSenderId,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -3166,6 +3613,41 @@ class $$ChatsTableOrderingComposer
     column: $table.lastAt,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get about => $composableBuilder(
+    column: $table.about,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get avatarMedia => $composableBuilder(
+    column: $table.avatarMedia,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get peerAvatar => $composableBuilder(
+    column: $table.peerAvatar,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get memberCount => $composableBuilder(
+    column: $table.memberCount,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get mutedUntil => $composableBuilder(
+    column: $table.mutedUntil,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get archived => $composableBuilder(
+    column: $table.archived,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get lastSenderId => $composableBuilder(
+    column: $table.lastSenderId,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$ChatsTableAnnotationComposer
@@ -3232,6 +3714,37 @@ class $$ChatsTableAnnotationComposer
 
   GeneratedColumn<int> get lastAt =>
       $composableBuilder(column: $table.lastAt, builder: (column) => column);
+
+  GeneratedColumn<String> get about =>
+      $composableBuilder(column: $table.about, builder: (column) => column);
+
+  GeneratedColumn<String> get avatarMedia => $composableBuilder(
+    column: $table.avatarMedia,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get peerAvatar => $composableBuilder(
+    column: $table.peerAvatar,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get memberCount => $composableBuilder(
+    column: $table.memberCount,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get mutedUntil => $composableBuilder(
+    column: $table.mutedUntil,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get archived =>
+      $composableBuilder(column: $table.archived, builder: (column) => column);
+
+  GeneratedColumn<String> get lastSenderId => $composableBuilder(
+    column: $table.lastSenderId,
+    builder: (column) => column,
+  );
 }
 
 class $$ChatsTableTableManager
@@ -3278,6 +3791,13 @@ class $$ChatsTableTableManager
                 Value<String> role = const Value.absent(),
                 Value<String> lastText = const Value.absent(),
                 Value<int> lastAt = const Value.absent(),
+                Value<String> about = const Value.absent(),
+                Value<String?> avatarMedia = const Value.absent(),
+                Value<String?> peerAvatar = const Value.absent(),
+                Value<int> memberCount = const Value.absent(),
+                Value<int> mutedUntil = const Value.absent(),
+                Value<bool> archived = const Value.absent(),
+                Value<String?> lastSenderId = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ChatsCompanion(
                 accountId: accountId,
@@ -3296,6 +3816,13 @@ class $$ChatsTableTableManager
                 role: role,
                 lastText: lastText,
                 lastAt: lastAt,
+                about: about,
+                avatarMedia: avatarMedia,
+                peerAvatar: peerAvatar,
+                memberCount: memberCount,
+                mutedUntil: mutedUntil,
+                archived: archived,
+                lastSenderId: lastSenderId,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -3316,6 +3843,13 @@ class $$ChatsTableTableManager
                 Value<String> role = const Value.absent(),
                 Value<String> lastText = const Value.absent(),
                 Value<int> lastAt = const Value.absent(),
+                Value<String> about = const Value.absent(),
+                Value<String?> avatarMedia = const Value.absent(),
+                Value<String?> peerAvatar = const Value.absent(),
+                Value<int> memberCount = const Value.absent(),
+                Value<int> mutedUntil = const Value.absent(),
+                Value<bool> archived = const Value.absent(),
+                Value<String?> lastSenderId = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ChatsCompanion.insert(
                 accountId: accountId,
@@ -3334,6 +3868,13 @@ class $$ChatsTableTableManager
                 role: role,
                 lastText: lastText,
                 lastAt: lastAt,
+                about: about,
+                avatarMedia: avatarMedia,
+                peerAvatar: peerAvatar,
+                memberCount: memberCount,
+                mutedUntil: mutedUntil,
+                archived: archived,
+                lastSenderId: lastSenderId,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
@@ -3385,6 +3926,7 @@ typedef $$MessagesTableCreateCompanionBuilder = MessagesCompanion Function({
   Value<String?> replyTo,
   Value<String> reactedBy,
   Value<String> attachments,
+  Value<String?> error,
   Value<int> rowid,
 });
 typedef $$MessagesTableUpdateCompanionBuilder = MessagesCompanion Function({
@@ -3405,6 +3947,7 @@ typedef $$MessagesTableUpdateCompanionBuilder = MessagesCompanion Function({
   Value<String?> replyTo,
   Value<String> reactedBy,
   Value<String> attachments,
+  Value<String?> error,
   Value<int> rowid,
 });
 
@@ -3499,6 +4042,11 @@ class $$MessagesTableFilterComposer
 
   ColumnFilters<String> get attachments => $composableBuilder(
     column: $table.attachments,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get error => $composableBuilder(
+    column: $table.error,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -3596,6 +4144,11 @@ class $$MessagesTableOrderingComposer
     column: $table.attachments,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get error => $composableBuilder(
+    column: $table.error,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$MessagesTableAnnotationComposer
@@ -3661,6 +4214,9 @@ class $$MessagesTableAnnotationComposer
     column: $table.attachments,
     builder: (column) => column,
   );
+
+  GeneratedColumn<String> get error =>
+      $composableBuilder(column: $table.error, builder: (column) => column);
 }
 
 class $$MessagesTableTableManager
@@ -3711,6 +4267,7 @@ class $$MessagesTableTableManager
                 Value<String?> replyTo = const Value.absent(),
                 Value<String> reactedBy = const Value.absent(),
                 Value<String> attachments = const Value.absent(),
+                Value<String?> error = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => MessagesCompanion(
                 accountId: accountId,
@@ -3730,6 +4287,7 @@ class $$MessagesTableTableManager
                 replyTo: replyTo,
                 reactedBy: reactedBy,
                 attachments: attachments,
+                error: error,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -3751,6 +4309,7 @@ class $$MessagesTableTableManager
                 Value<String?> replyTo = const Value.absent(),
                 Value<String> reactedBy = const Value.absent(),
                 Value<String> attachments = const Value.absent(),
+                Value<String?> error = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => MessagesCompanion.insert(
                 accountId: accountId,
@@ -3770,6 +4329,7 @@ class $$MessagesTableTableManager
                 replyTo: replyTo,
                 reactedBy: reactedBy,
                 attachments: attachments,
+                error: error,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

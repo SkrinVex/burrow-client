@@ -368,4 +368,95 @@ void main() {
     expect(api.lastContent!.media, ['f1']);
     expect(api.lastContent!.text, 'смотри');
   });
+
+  test('очередь: в чате строгий порядок — ждущее сообщение не обгоняют', () async {
+    api.sendError = ApiException(429, 'rate_limited', 'подождите', retryAfter: const Duration(minutes: 1));
+    final first = await engine.sendText(chatId, 'первое');
+    await engine.pumpOutbox();
+    api.sendError = null;
+    await engine.sendText(chatId, 'второе');
+    await engine.pumpOutbox();
+    // Первое ждёт Retry-After — второе за ним, не вперёд.
+    expect((await rows()).every((m) => m.status == MsgStatus.sending), isTrue);
+    expect(api.sendCalls, 1);
+    final ob = await (db.select(db.outbox)..where((o) => o.clientMsgId.equals(first))).getSingle();
+    expect(ob.attempts, 0, reason: '429 — не попытка: сообщение не провалится, сколько бы ни ждало');
+    expect(ob.nextAttemptAt, greaterThan(DateTime.now().add(const Duration(seconds: 50)).millisecondsSinceEpoch));
+
+    await (db.update(db.outbox)).write(const OutboxCompanion(nextAttemptAt: Value(0)));
+    await engine.pumpOutbox();
+    final r = await rows();
+    expect(r.every((m) => m.status == MsgStatus.sent), isTrue);
+    expect(
+      [for (final m in r..sort((a, b) => a.chatSeq!.compareTo(b.chatSeq!))) m.content],
+      [contains('первое'), contains('второе')],
+    );
+  });
+
+  test('отказ сервера: причина сохраняется; неотправленное можно отменить', () async {
+    api.sendError = ApiException(403, 'not_member', 'Вы не участник этого чата');
+    final id = await engine.sendText(chatId, 'не дойдёт');
+    await engine.pumpOutbox();
+    final r = (await rows()).single;
+    expect(r.status, MsgStatus.failed);
+    expect(r.error, 'Вы не участник этого чата');
+    await engine.cancel(id);
+    expect(await rows(), isEmpty);
+    expect(await db.select(db.outbox).get(), isEmpty);
+    expect((await db.select(db.chats).getSingle()).lastText, '');
+  });
+
+  test('удаление последнего сообщения убирает его текст из списка чатов и счётчик', () async {
+    await engine.applyEvents([
+      api.push('message.new', api.msgJson('a', peer, 'первое')),
+      api.push('message.new', api.msgJson('b', peer, 'секрет')),
+    ]);
+    expect((await db.select(db.chats).getSingle()).lastText, 'секрет');
+    await engine.applyEvents([
+      api.push('message.deleted', {'id': 'srv-b', 'chat_id': chatId, 'chat_seq': 2, 'for_all': true}),
+    ]);
+    final chat = await db.select(db.chats).getSingle();
+    expect(chat.lastText, 'первое');
+    expect(chat.unread, 1);
+  });
+
+  test('группы: меня исключили — чат и его сообщения исчезают; chat.updated меняет название', () async {
+    await engine.applyEvents([
+      api.push('message.new', api.msgJson('a', peer, 'привет')),
+      api.push('chat.updated', {
+        'id': chatId,
+        'title': 'Новое имя',
+        'about': '',
+        'avatar_media': null,
+        'member_count': 5,
+      }),
+    ]);
+    var chat = await db.select(db.chats).getSingle();
+    expect(chat.title, 'Новое имя');
+    expect(chat.memberCount, 5);
+    await engine.applyEvents([
+      api.push('chat.member_left', {'chat_id': chatId, 'user_id': 'someone', 'by': peer, 'member_count': 4}),
+    ]);
+    chat = await db.select(db.chats).getSingle();
+    expect(chat.memberCount, 4);
+    await engine.applyEvents([
+      api.push('chat.member_left', {'chat_id': chatId, 'user_id': me, 'by': peer, 'member_count': 3}),
+    ]);
+    expect(await db.select(db.chats).get(), isEmpty);
+    expect(await rows(), isEmpty);
+  });
+
+  test('настройки чата приходят с других устройств: без звука, закреп', () async {
+    await engine.applyEvents([
+      api.push('chat.prefs', {'chat_id': chatId, 'pinned': true, 'archived': false, 'muted_until': 99}),
+    ]);
+    final chat = await db.select(db.chats).getSingle();
+    expect(chat.pinned, isTrue);
+    expect(chat.mutedUntil, 99);
+  });
+
+  test('presence: статус собеседника хранится в памяти движка', () async {
+    await engine.handleLive(SyncEvent(seq: 0, type: 'presence', data: {'user_id': peer, 'online': true, 'at': 5}));
+    expect(engine.presence[peer]?.online, isTrue);
+  });
 }

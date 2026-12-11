@@ -45,6 +45,15 @@ class Chats extends Table {
   TextColumn get role => text().withDefault(const Constant('member'))();
   TextColumn get lastText => text().withDefault(const Constant(''))();
   IntColumn get lastAt => integer().withDefault(const Constant(0))();
+  // v5: группы, аватарки, настройки чата.
+  TextColumn get about => text().withDefault(const Constant(''))();
+  TextColumn get avatarMedia => text().nullable()();
+  TextColumn get peerAvatar => text().nullable()();
+  IntColumn get memberCount => integer().withDefault(const Constant(0))();
+  IntColumn get mutedUntil => integer().withDefault(const Constant(0))();
+  BoolColumn get archived => boolean().withDefault(const Constant(false))();
+  // Своё последнее сообщение — для галочек в списке чатов.
+  TextColumn get lastSenderId => text().nullable()();
 
   @override
   Set<Column> get primaryKey => {accountId, id};
@@ -71,6 +80,8 @@ class Messages extends Table {
   TextColumn get replyTo => text().nullable()(); // id сообщения, на которое это ответ
   TextColumn get reactedBy => text().withDefault(const Constant('{}'))(); // JSON: эмодзи → [user_id]
   TextColumn get attachments => text().withDefault(const Constant('[]'))(); // JSON: [{id, mime, size, name}]
+  // v5: почему не отправилось (текст от сервера) — показываем под сообщением.
+  TextColumn get error => text().nullable()();
 
   @override
   Set<Column> get primaryKey => {accountId, clientMsgId};
@@ -105,7 +116,7 @@ class AppDatabase extends _$AppDatabase {
       );
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -125,6 +136,20 @@ class AppDatabase extends _$AppDatabase {
       }
       if (from < 3) await m.addColumn(messages, messages.reactedBy);
       if (from < 4) await m.addColumn(messages, messages.attachments);
+      if (from < 5) {
+        for (final c in [
+          chats.about,
+          chats.avatarMedia,
+          chats.peerAvatar,
+          chats.memberCount,
+          chats.mutedUntil,
+          chats.archived,
+          chats.lastSenderId,
+        ]) {
+          await m.addColumn(chats, c);
+        }
+        await m.addColumn(messages, messages.error);
+      }
     },
   );
 
@@ -147,14 +172,17 @@ class AppDatabase extends _$AppDatabase {
   Stream<ChatRow?> watchChat(String accountId, String chatId) =>
       (select(chats)..where((c) => c.accountId.equals(accountId) & c.id.equals(chatId))).watchSingleOrNull();
 
-  /// Сообщения чата по chat_seq; неотправленные (без chat_seq) — в конце по локальному времени.
-  Stream<List<MessageRow>> watchMessages(String accountId, String chatId) =>
+  /// Последние [limit] сообщений чата по chat_seq; неотправленные (без chat_seq) —
+  /// в конце по локальному времени. Список растёт, когда пользователь листает вверх.
+  Stream<List<MessageRow>> watchMessages(String accountId, String chatId, {int limit = 100}) =>
       (select(messages)
             ..where((m) => m.accountId.equals(accountId) & m.chatId.equals(chatId))
             ..orderBy([
-              (m) => OrderingTerm(expression: m.chatSeq.isNull()),
-              (m) => OrderingTerm.asc(m.chatSeq),
-              (m) => OrderingTerm.asc(m.createdAt),
-            ]))
-          .watch();
+              (m) => OrderingTerm(expression: m.chatSeq.isNull(), mode: OrderingMode.desc),
+              (m) => OrderingTerm.desc(m.chatSeq),
+              (m) => OrderingTerm.desc(m.createdAt),
+            ])
+            ..limit(limit))
+          .watch()
+          .map((l) => l.reversed.toList());
 }

@@ -139,14 +139,25 @@ class ApiClient implements BurrowApi {
 
   static ApiException _wrap(DioException e, {String? fallback}) {
     final data = e.response?.data;
+    final status = e.response?.statusCode ?? 0;
+    Duration? retry;
+    final header = int.tryParse(e.response?.headers.value('retry-after') ?? '');
+    if (header != null) retry = Duration(seconds: header);
     if (data is Map && data['error'] is Map) {
       final err = data['error'] as Map;
+      final after = (err['retry_after'] as num?)?.toInt();
+      if (after != null) retry = Duration(seconds: after);
       return ApiException(
-        e.response!.statusCode ?? 0,
+        status,
         err['code'] as String? ?? 'error',
         err['message'] as String? ?? '',
+        retryAfter: retry,
       );
     }
+    if (status == 429) {
+      return ApiException(status, 'rate_limited', 'Слишком много запросов, подождите', retryAfter: retry);
+    }
+    if (status == 401) return ApiException(status, 'unauthorized', 'Нужно войти');
     return ApiException(e.response?.statusCode ?? 0, 'network', fallback ?? 'Нет связи с сервером');
   }
 
@@ -207,6 +218,71 @@ class ApiClient implements BurrowApi {
     );
     return Chat.fromJson(r.data!);
   });
+
+  Future<Chat> chat(String chatId) =>
+      _call(() async => Chat.fromJson((await _dio.get<Map<String, dynamic>>('/chats/${_seg(chatId)}')).data!));
+
+  /// Участники чата с ролями (для экрана группы).
+  Future<List<Member>> memberList(String chatId, {int limit = 200}) => _call(() async {
+    final r = await _dio.get<Map<String, dynamic>>('/chats/${_seg(chatId)}/members', queryParameters: {'limit': limit});
+    return [for (final m in r.data!['members'] as List) Member.fromJson(m as Map<String, dynamic>)];
+  });
+
+  Future<Chat> addMembers(String chatId, List<String> usernames) => _call(() async {
+    final r = await _dio.post<Map<String, dynamic>>('/chats/${_seg(chatId)}/members', data: {'usernames': usernames});
+    return Chat.fromJson(r.data!);
+  });
+
+  /// Исключить участника; без [userId] — выйти самому.
+  Future<void> removeMember(String chatId, [String? userId]) =>
+      _call(() => _dio.delete<void>('/chats/${_seg(chatId)}/members/${_seg(userId ?? 'me')}'));
+
+  Future<void> setRole(String chatId, String userId, String role) =>
+      _call(() => _dio.put<void>('/chats/${_seg(chatId)}/members/${_seg(userId)}/role', data: {'role': role}));
+
+  Future<Chat> updateChat(String chatId, {String? title, String? about, String? avatarMedia}) => _call(() async {
+    final r = await _dio.patch<Map<String, dynamic>>(
+      '/chats/${_seg(chatId)}',
+      data: {'title': ?title, 'about': ?about, 'avatar_media': ?avatarMedia},
+    );
+    return Chat.fromJson(r.data!);
+  });
+
+  /// Мои настройки чата: без звука (мс; -1 — навсегда, 0 — включить), закреп, архив.
+  Future<Chat> chatPrefs(String chatId, {int? mutedUntil, bool? pinned, bool? archived}) => _call(() async {
+    final r = await _dio.patch<Map<String, dynamic>>(
+      '/chats/${_seg(chatId)}/prefs',
+      data: {'muted_until': ?mutedUntil, 'pinned': ?pinned, 'archived': ?archived},
+    );
+    return Chat.fromJson(r.data!);
+  });
+
+  Future<User> updateMe({String? displayName, String? bio, String? avatarMedia, Privacy? privacy}) => _call(() async {
+    final r = await _dio.patch<Map<String, dynamic>>(
+      '/me',
+      data: {'display_name': ?displayName, 'bio': ?bio, 'avatar_media': ?avatarMedia, 'privacy': ?privacy?.toJson()},
+    );
+    return User.fromJson(r.data!);
+  });
+
+  /// Инвайты на сервер (только для администратора сервера).
+  Future<List<Invite>> invites() => _call(() async {
+    final r = await _dio.get<Map<String, dynamic>>('$_admin/invites');
+    return [for (final i in r.data!['invites'] as List) Invite.fromJson(i as Map<String, dynamic>)];
+  });
+
+  Future<Invite> createInvite({int maxUses = 1, int ttlHours = 168}) => _call(() async {
+    final r = await _dio.post<Map<String, dynamic>>(
+      '$_admin/invites',
+      data: {'max_uses': maxUses, 'ttl_hours': ttlHours},
+    );
+    return Invite.fromJson(r.data!);
+  });
+
+  Future<void> revokeInvite(String code) => _call(() => _dio.delete<void>('$_admin/invites/${_seg(code)}'));
+
+  /// Админка живёт рядом с /api/v1: …/api/v1 → …/admin/v1 (абсолютный адрес, мимо baseUrl).
+  String get _admin => _dio.options.baseUrl.replaceFirst(RegExp(r'/api/v1/?$'), '/admin/v1');
 
   /// Подсказки после «@имя:»: серверы, с которыми есть федерация; сначала те, что уже звучали в чате.
   Future<List<String>> servers(String chatId, {String query = ''}) => _call(() async {

@@ -34,6 +34,11 @@ class User {
     this.bio = '',
     this.avatarMedia,
     this.isBot = false,
+    this.isAdmin = false,
+    this.lastSeen = 0,
+    this.online = false,
+    this.hidesLastSeen = false,
+    this.privacy,
   });
 
   factory User.fromJson(Map<String, dynamic> j) => User(
@@ -44,6 +49,11 @@ class User {
     bio: cleanName(j['bio'] as String? ?? '', multiline: true),
     avatarMedia: j['avatar_media'] as String?,
     isBot: j['is_bot'] as bool? ?? false,
+    isAdmin: j['is_admin'] as bool? ?? false,
+    lastSeen: (j['last_seen'] as num?)?.toInt() ?? 0,
+    online: j['online'] as bool? ?? false,
+    hidesLastSeen: j['hides_last_seen'] as bool? ?? false,
+    privacy: j['privacy'] is Map<String, dynamic> ? Privacy.fromJson(j['privacy'] as Map<String, dynamic>) : null,
   );
 
   final String id;
@@ -54,7 +64,60 @@ class User {
   final String? avatarMedia;
   final bool isBot;
 
+  /// Администратор сервера (только в своём профиле).
+  final bool isAdmin;
+
+  /// Когда был в сети (мс); 0 — неизвестно или скрыто.
+  final int lastSeen;
+  final bool online;
+  final bool hidesLastSeen;
+
+  /// Только в своём профиле.
+  final Privacy? privacy;
+
   String get title => displayName.isNotEmpty ? displayName : username;
+}
+
+class Privacy {
+  const Privacy({this.lastSeen = 'everyone', this.groups = 'everyone'});
+
+  factory Privacy.fromJson(Map<String, dynamic> j) =>
+      Privacy(lastSeen: j['last_seen'] as String? ?? 'everyone', groups: j['groups'] as String? ?? 'everyone');
+
+  final String lastSeen; // everyone | nobody
+  final String groups; // everyone | contacts
+
+  Map<String, dynamic> toJson() => {'last_seen': lastSeen, 'groups': groups};
+}
+
+/// Участник чата.
+class Member {
+  Member({required this.user, required this.role});
+
+  factory Member.fromJson(Map<String, dynamic> j) =>
+      Member(user: User.fromJson(j['user'] as Map<String, dynamic>), role: j['role'] as String? ?? 'member');
+
+  final User user;
+  final String role; // owner | admin | member | subscriber
+
+  bool get isAdmin => role == 'owner' || role == 'admin';
+}
+
+/// Инвайт на сервер.
+class Invite {
+  Invite({required this.code, required this.maxUses, required this.uses, this.expiresAt});
+
+  factory Invite.fromJson(Map<String, dynamic> j) => Invite(
+    code: j['code'] as String,
+    maxUses: (j['max_uses'] as num?)?.toInt() ?? 0,
+    uses: (j['uses'] as num?)?.toInt() ?? 0,
+    expiresAt: (j['expires_at'] as num?)?.toInt(),
+  );
+
+  final String code;
+  final int maxUses;
+  final int uses;
+  final int? expiresAt;
 }
 
 class Entity {
@@ -211,6 +274,10 @@ class Chat {
     required this.archived,
     required this.role,
     required this.createdAt,
+    this.about = '',
+    this.avatarMedia,
+    this.memberCount = 0,
+    this.mutedUntil = 0,
     this.peer,
   });
 
@@ -228,6 +295,10 @@ class Chat {
       archived: me['archived'] as bool? ?? false,
       role: me['role'] as String? ?? 'member',
       createdAt: (j['created_at'] as num?)?.toInt() ?? 0,
+      about: cleanName(j['about'] as String? ?? '', multiline: true),
+      avatarMedia: j['avatar_media'] as String?,
+      memberCount: (j['member_count'] as num?)?.toInt() ?? 0,
+      mutedUntil: (me['muted_until'] as num?)?.toInt() ?? 0,
       peer: j['peer'] == null ? null : User.fromJson(j['peer'] as Map<String, dynamic>),
     );
   }
@@ -243,6 +314,10 @@ class Chat {
   final bool archived;
   final String role;
   final int createdAt;
+  final String about;
+  final String? avatarMedia;
+  final int memberCount;
+  final int mutedUntil;
   final User? peer;
 }
 
@@ -292,7 +367,7 @@ class LoginResult {
 
 /// Ошибка API со стабильным кодом (`invite_required`, `rate_limited`…).
 class ApiException implements Exception {
-  ApiException(this.status, this.code, this.message);
+  ApiException(this.status, this.code, this.message, {this.retryAfter});
 
   /// Нет связи или ответ, который не удалось разобрать: можно повторить.
   ApiException.network() : this(0, 'network', 'Нет связи с сервером');
@@ -300,6 +375,12 @@ class ApiException implements Exception {
   final int status;
   final String code;
   final String message;
+
+  /// Для 429: через сколько повторить (из Retry-After).
+  final Duration? retryAfter;
+
+  /// Сеанс этого устройства больше не действует — нужен вход заново.
+  bool get isUnauthorized => status == 401;
 
   /// Повторять бессмысленно: сервер ответил осознанным отказом.
   bool get isPermanent => status >= 400 && status < 500 && status != 408 && status != 429;

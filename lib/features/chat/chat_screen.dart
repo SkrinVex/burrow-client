@@ -867,6 +867,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                     setState(() => _replyTo = null);
                   },
                   onRecording: () => engine?.sendTyping(widget.chatId, kind: 'voice'),
+                  onUploading: () => engine?.sendTyping(widget.chatId, kind: 'upload'),
                   onSendVoice: (r) => _sendVoice(r),
                 ),
             ],

@@ -68,6 +68,8 @@ class VoicePlayer extends ChangeNotifier {
 
   Future<File> _heardFile() async => File('${(await getApplicationSupportDirectory()).path}/voice-heard.json');
 
+  Future<void>? _heardLoaded;
+
   Future<void> _loadHeard() async {
     try {
       final f = await _heardFile();
@@ -82,6 +84,8 @@ class VoicePlayer extends ChangeNotifier {
     if (!heard.add(key)) return;
     unawaited(() async {
       try {
+        // Сначала дочитать сохранённое — иначе ранняя запись затрёт список.
+        await _heardLoaded;
         final list = heard.toList();
         await (await _heardFile()).writeAsString(
           jsonEncode(list.length > 3000 ? list.sublist(list.length - 3000) : list),
@@ -101,7 +105,7 @@ class VoicePlayer extends ChangeNotifier {
 
   /// Фоновое воспроизведение с уведомлением — только Android: на ПК окно и так живёт.
   static Future<void> init() async {
-    unawaited(instance._loadHeard());
+    unawaited(instance._heardLoaded = instance._loadHeard());
     if (!Platform.isAndroid) return;
     try {
       instance._handler = await AudioService.init(
@@ -110,7 +114,10 @@ class VoicePlayer extends ChangeNotifier {
           androidNotificationChannelId: 'com.skrinvex.burrow.voice',
           androidNotificationChannelName: 'Голосовые сообщения',
           androidNotificationIcon: 'mipmap/ic_launcher',
-          androidStopForegroundOnPause: true,
+          // На паузе и между голосовыми служба остаётся «на переднем плане»: Android 12+
+          // не даёт снова запустить её из фона, и очередь в свёрнутом приложении встала бы.
+          androidStopForegroundOnPause: false,
+          androidResumeOnClick: false,
         ),
       );
     } catch (e) {
@@ -124,6 +131,7 @@ class VoicePlayer extends ChangeNotifier {
     final p = AudioPlayer();
     _subs.addAll([
       p.onPositionChanged.listen((d) {
+        if (loading) return; // это ещё прошлое голосовое
         position = d;
         notifyListeners();
       }),
@@ -133,11 +141,15 @@ class VoicePlayer extends ChangeNotifier {
         notifyListeners();
       }),
       p.onPlayerStateChanged.listen((s) {
+        if (loading) return;
         playing = s == PlayerState.playing;
-        _publish();
+        // Конец записи: уведомление не трогаем — сейчас включится следующее или всё закроется.
+        if (s != PlayerState.completed) _publish();
         notifyListeners();
       }),
-      p.onPlayerComplete.listen((_) => unawaited(_complete())),
+      p.onPlayerComplete.listen((_) {
+        if (!loading) unawaited(_complete());
+      }),
     ]);
     _p = p;
     return p;
@@ -152,7 +164,13 @@ class VoicePlayer extends ChangeNotifier {
     await play(t);
   }
 
+  /// Номер запуска: всё, что досталось от прошлого play()/stop(), после await отбрасывается.
+  int _gen = 0;
+
   Future<void> play(VoiceTrack t, {Duration from = Duration.zero}) async {
+    final g = ++_gen;
+    // Прошлое голосовое молчит, пока качается новое.
+    if (playing) unawaited(_p?.pause().catchError((_) {}));
     current = t;
     position = from;
     duration = Duration(milliseconds: t.durationMs);
@@ -166,10 +184,10 @@ class VoicePlayer extends ChangeNotifier {
     } catch (e) {
       debugPrint('voice file: $e');
     }
-    // Пока качали, могли включить другое.
-    if (!t.same(current)) return;
-    loading = false;
+    // Пока качали, могли включить другое или закрыть плашку.
+    if (g != _gen) return;
     if (file == null) {
+      loading = false;
       error = 'Не удалось загрузить голосовое';
       playing = false;
       notifyListeners();
@@ -178,21 +196,33 @@ class VoicePlayer extends ChangeNotifier {
     try {
       final p = _player();
       await p.stop();
+      if (g != _gen) return;
       await p.setPlaybackRate(speed);
-      await p.play(DeviceFileSource(file.path), position: from);
+      if (g != _gen) return;
+      await p.setSource(DeviceFileSource(file.path));
+      if (g != _gen) return;
+      if (from > Duration.zero) await p.seek(from);
+      if (g != _gen) return;
+      loading = false;
+      await p.resume();
+      if (g != _gen) return;
+      playing = true;
       _markHeard(t.messageKey);
     } catch (e) {
+      if (g != _gen) return;
       debugPrint('voice play: $e');
       error = 'Не удалось воспроизвести';
       playing = false;
     }
+    loading = false;
+    _publish();
     notifyListeners();
   }
 
   Future<void> pause() async => _p?.pause();
 
   Future<void> resume() async {
-    if (current == null) return;
+    if (current == null || loading) return;
     if (_p == null || error != null) return play(current!, from: position);
     await _p!.resume();
   }
@@ -224,6 +254,7 @@ class VoicePlayer extends ChangeNotifier {
 
   /// Крестик на плашке: всё остановить и убрать уведомление.
   Future<void> stop() async {
+    _gen++;
     current = null;
     playing = false;
     loading = false;
@@ -244,7 +275,7 @@ class VoicePlayer extends ChangeNotifier {
     } catch (e) {
       debugPrint('voice next: $e');
     }
-    if (!done.same(current)) return; // за это время выбрали другое
+    if (!done.same(current) || loading) return; // за это время выбрали другое
     if (next != null) {
       await play(next);
     } else {

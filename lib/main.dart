@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app/providers.dart';
 import 'core/api/models.dart';
+import 'core/db/database.dart' show MessageRow;
 import 'app/router.dart';
 import 'app/theme.dart';
 import 'core/push/fcm.dart';
@@ -89,11 +90,22 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
     final player = VoicePlayer.instance;
     player.resolveFile = (t) async => ref.read(mediaCacheForProvider(t.accountId))?.get(t.mediaId);
     player.nextTrack = (t) async {
-      final row = await ref.read(databaseProvider).nextVoice(t.accountId, t.chatId, t.createdAt);
-      if (row == null) return null;
+      final db = ref.read(databaseProvider);
+      var at = t.createdAt;
+      var key = t.messageKey;
+      MessageRow? row;
+      List<Attachment> atts = const [];
+      // Голосовое без файла (битое) пропускаем, очередь идёт дальше.
+      for (var i = 0; i < 50; i++) {
+        row = await db.nextVoice(t.accountId, t.chatId, at, key);
+        if (row == null) return null;
+        atts = Attachment.listFromJson(jsonDecode(row.attachments));
+        if (atts.isNotEmpty) break;
+        at = row.createdAt;
+        key = row.clientMsgId;
+      }
+      if (row == null || atts.isEmpty) return null;
       final c = Content.fromJson(jsonDecode(row.content) as Map<String, dynamic>);
-      final atts = Attachment.listFromJson(jsonDecode(row.attachments));
-      if (atts.isEmpty) return null;
       final acc = ref.read(sessionsProvider).value?.byId(t.accountId);
       var title = row.sender.split(':').first.replaceFirst('@', '');
       if (acc != null && row.senderId == acc.userId) {
@@ -183,7 +195,8 @@ class _WithPlayerBar extends StatelessWidget {
           NowPlayingBar(onOpen: onOpen),
           // Плашка уже заняла строку состояния — экрану под ней верхний отступ не нужен.
           Expanded(
-            child: on ? MediaQuery.removePadding(context: context, removeTop: true, child: child) : child,
+            // Одна и та же обёртка всегда: иначе навигатор пересоздаётся при показе плашки.
+            child: MediaQuery.removePadding(context: context, removeTop: on, child: child),
           ),
         ],
       );

@@ -225,12 +225,14 @@ class NowPlayingBar extends StatelessWidget {
                             height: 48,
                             child: Row(
                               children: [
+                                // Плашка стоит над навигатором, где нет Overlay, — подсказки
+                                // (tooltip) там падают; подпись для читалки экрана — через Semantics.
                                 IconButton(
-                                  tooltip: player.playing ? 'Пауза' : 'Продолжить',
                                   onPressed: player.playing ? player.pause : player.resume,
                                   icon: Icon(
                                     player.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
                                     color: s.primary,
+                                    semanticLabel: player.playing ? 'Пауза' : 'Продолжить',
                                   ),
                                 ),
                                 Expanded(
@@ -265,9 +267,8 @@ class NowPlayingBar extends StatelessWidget {
                                   child: Text(_speed(player.speed)),
                                 ),
                                 IconButton(
-                                  tooltip: 'Закрыть',
                                   onPressed: player.stop,
-                                  icon: const Icon(Icons.close_rounded),
+                                  icon: const Icon(Icons.close_rounded, semanticLabel: 'Закрыть'),
                                 ),
                               ],
                             ),

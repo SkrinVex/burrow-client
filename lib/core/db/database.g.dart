@@ -3,7 +3,8 @@
 part of 'database.dart';
 
 // ignore_for_file: type=lint
-class $AccountsTable extends Accounts with TableInfo<$AccountsTable, AccountRow> {
+class $AccountsTable extends Accounts
+    with TableInfo<$AccountsTable, AccountRow> {
   @override
   final GeneratedDatabase attachedDatabase;
   final String? _alias;
@@ -26,7 +27,9 @@ class $AccountsTable extends Accounts with TableInfo<$AccountsTable, AccountRow>
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _usernameMeta = const VerificationMeta('username');
+  static const VerificationMeta _usernameMeta = const VerificationMeta(
+    'username',
+  );
   @override
   late final GeneratedColumn<String> username = GeneratedColumn<String>(
     'username',
@@ -44,7 +47,9 @@ class $AccountsTable extends Accounts with TableInfo<$AccountsTable, AccountRow>
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _apiBaseMeta = const VerificationMeta('apiBase');
+  static const VerificationMeta _apiBaseMeta = const VerificationMeta(
+    'apiBase',
+  );
   @override
   late final GeneratedColumn<String> apiBase = GeneratedColumn<String>(
     'api_base',
@@ -53,7 +58,9 @@ class $AccountsTable extends Accounts with TableInfo<$AccountsTable, AccountRow>
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _lastSeqMeta = const VerificationMeta('lastSeq');
+  static const VerificationMeta _lastSeqMeta = const VerificationMeta(
+    'lastSeq',
+  );
   @override
   late final GeneratedColumn<int> lastSeq = GeneratedColumn<int>(
     'last_seq',
@@ -64,14 +71,24 @@ class $AccountsTable extends Accounts with TableInfo<$AccountsTable, AccountRow>
     defaultValue: const Constant(0),
   );
   @override
-  List<GeneratedColumn> get $columns => [id, userId, username, domain, apiBase, lastSeq];
+  List<GeneratedColumn> get $columns => [
+    id,
+    userId,
+    username,
+    domain,
+    apiBase,
+    lastSeq,
+  ];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
   String get actualTableName => $name;
   static const String $name = 'accounts';
   @override
-  VerificationContext validateIntegrity(Insertable<AccountRow> instance, {bool isInserting = false}) {
+  VerificationContext validateIntegrity(
+    Insertable<AccountRow> instance, {
+    bool isInserting = false,
+  }) {
     final context = VerificationContext();
     final data = instance.toColumns(true);
     if (data.containsKey('id')) {
@@ -80,27 +97,42 @@ class $AccountsTable extends Accounts with TableInfo<$AccountsTable, AccountRow>
       context.missing(_idMeta);
     }
     if (data.containsKey('user_id')) {
-      context.handle(_userIdMeta, userId.isAcceptableOrUnknown(data['user_id']!, _userIdMeta));
+      context.handle(
+        _userIdMeta,
+        userId.isAcceptableOrUnknown(data['user_id']!, _userIdMeta),
+      );
     } else if (isInserting) {
       context.missing(_userIdMeta);
     }
     if (data.containsKey('username')) {
-      context.handle(_usernameMeta, username.isAcceptableOrUnknown(data['username']!, _usernameMeta));
+      context.handle(
+        _usernameMeta,
+        username.isAcceptableOrUnknown(data['username']!, _usernameMeta),
+      );
     } else if (isInserting) {
       context.missing(_usernameMeta);
     }
     if (data.containsKey('domain')) {
-      context.handle(_domainMeta, domain.isAcceptableOrUnknown(data['domain']!, _domainMeta));
+      context.handle(
+        _domainMeta,
+        domain.isAcceptableOrUnknown(data['domain']!, _domainMeta),
+      );
     } else if (isInserting) {
       context.missing(_domainMeta);
     }
     if (data.containsKey('api_base')) {
-      context.handle(_apiBaseMeta, apiBase.isAcceptableOrUnknown(data['api_base']!, _apiBaseMeta));
+      context.handle(
+        _apiBaseMeta,
+        apiBase.isAcceptableOrUnknown(data['api_base']!, _apiBaseMeta),
+      );
     } else if (isInserting) {
       context.missing(_apiBaseMeta);
     }
     if (data.containsKey('last_seq')) {
-      context.handle(_lastSeqMeta, lastSeq.isAcceptableOrUnknown(data['last_seq']!, _lastSeqMeta));
+      context.handle(
+        _lastSeqMeta,
+        lastSeq.isAcceptableOrUnknown(data['last_seq']!, _lastSeqMeta),
+      );
     }
     return context;
   }
@@ -111,12 +143,30 @@ class $AccountsTable extends Accounts with TableInfo<$AccountsTable, AccountRow>
   AccountRow map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
     return AccountRow(
-      id: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}id'])!,
-      userId: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}user_id'])!,
-      username: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}username'])!,
-      domain: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}domain'])!,
-      apiBase: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}api_base'])!,
-      lastSeq: attachedDatabase.typeMapping.read(DriftSqlType.int, data['${effectivePrefix}last_seq'])!,
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      userId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}user_id'],
+      )!,
+      username: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}username'],
+      )!,
+      domain: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}domain'],
+      )!,
+      apiBase: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}api_base'],
+      )!,
+      lastSeq: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}last_seq'],
+      )!,
     );
   }
 
@@ -164,7 +214,10 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
     );
   }
 
-  factory AccountRow.fromJson(Map<String, dynamic> json, {ValueSerializer? serializer}) {
+  factory AccountRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return AccountRow(
       id: serializer.fromJson<String>(json['id']),
@@ -188,15 +241,21 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
     };
   }
 
-  AccountRow copyWith({String? id, String? userId, String? username, String? domain, String? apiBase, int? lastSeq}) =>
-      AccountRow(
-        id: id ?? this.id,
-        userId: userId ?? this.userId,
-        username: username ?? this.username,
-        domain: domain ?? this.domain,
-        apiBase: apiBase ?? this.apiBase,
-        lastSeq: lastSeq ?? this.lastSeq,
-      );
+  AccountRow copyWith({
+    String? id,
+    String? userId,
+    String? username,
+    String? domain,
+    String? apiBase,
+    int? lastSeq,
+  }) => AccountRow(
+    id: id ?? this.id,
+    userId: userId ?? this.userId,
+    username: username ?? this.username,
+    domain: domain ?? this.domain,
+    apiBase: apiBase ?? this.apiBase,
+    lastSeq: lastSeq ?? this.lastSeq,
+  );
   AccountRow copyWithCompanion(AccountsCompanion data) {
     return AccountRow(
       id: data.id.present ? data.id.value : this.id,
@@ -222,7 +281,8 @@ class AccountRow extends DataClass implements Insertable<AccountRow> {
   }
 
   @override
-  int get hashCode => Object.hash(id, userId, username, domain, apiBase, lastSeq);
+  int get hashCode =>
+      Object.hash(id, userId, username, domain, apiBase, lastSeq);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -352,7 +412,9 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, ChatRow> {
   final GeneratedDatabase attachedDatabase;
   final String? _alias;
   $ChatsTable(this.attachedDatabase, [this._alias]);
-  static const VerificationMeta _accountIdMeta = const VerificationMeta('accountId');
+  static const VerificationMeta _accountIdMeta = const VerificationMeta(
+    'accountId',
+  );
   @override
   late final GeneratedColumn<String> accountId = GeneratedColumn<String>(
     'account_id',
@@ -398,7 +460,9 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, ChatRow> {
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _peerAddressMeta = const VerificationMeta('peerAddress');
+  static const VerificationMeta _peerAddressMeta = const VerificationMeta(
+    'peerAddress',
+  );
   @override
   late final GeneratedColumn<String> peerAddress = GeneratedColumn<String>(
     'peer_address',
@@ -407,7 +471,9 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, ChatRow> {
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _peerNameMeta = const VerificationMeta('peerName');
+  static const VerificationMeta _peerNameMeta = const VerificationMeta(
+    'peerName',
+  );
   @override
   late final GeneratedColumn<String> peerName = GeneratedColumn<String>(
     'peer_name',
@@ -416,7 +482,9 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, ChatRow> {
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _lastChatSeqMeta = const VerificationMeta('lastChatSeq');
+  static const VerificationMeta _lastChatSeqMeta = const VerificationMeta(
+    'lastChatSeq',
+  );
   @override
   late final GeneratedColumn<int> lastChatSeq = GeneratedColumn<int>(
     'last_chat_seq',
@@ -426,7 +494,9 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, ChatRow> {
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
-  static const VerificationMeta _readUpToMeta = const VerificationMeta('readUpTo');
+  static const VerificationMeta _readUpToMeta = const VerificationMeta(
+    'readUpTo',
+  );
   @override
   late final GeneratedColumn<int> readUpTo = GeneratedColumn<int>(
     'read_up_to',
@@ -436,7 +506,9 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, ChatRow> {
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
-  static const VerificationMeta _peerReadUpToMeta = const VerificationMeta('peerReadUpTo');
+  static const VerificationMeta _peerReadUpToMeta = const VerificationMeta(
+    'peerReadUpTo',
+  );
   @override
   late final GeneratedColumn<int> peerReadUpTo = GeneratedColumn<int>(
     'peer_read_up_to',
@@ -456,7 +528,9 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, ChatRow> {
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
-  static const VerificationMeta _unreadMentionsMeta = const VerificationMeta('unreadMentions');
+  static const VerificationMeta _unreadMentionsMeta = const VerificationMeta(
+    'unreadMentions',
+  );
   @override
   late final GeneratedColumn<int> unreadMentions = GeneratedColumn<int>(
     'unread_mentions',
@@ -474,7 +548,9 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, ChatRow> {
     false,
     type: DriftSqlType.bool,
     requiredDuringInsert: false,
-    defaultConstraints: GeneratedColumn.constraintIsAlways('CHECK ("pinned" IN (0, 1))'),
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("pinned" IN (0, 1))',
+    ),
     defaultValue: const Constant(false),
   );
   static const VerificationMeta _roleMeta = const VerificationMeta('role');
@@ -487,7 +563,9 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, ChatRow> {
     requiredDuringInsert: false,
     defaultValue: const Constant('member'),
   );
-  static const VerificationMeta _lastTextMeta = const VerificationMeta('lastText');
+  static const VerificationMeta _lastTextMeta = const VerificationMeta(
+    'lastText',
+  );
   @override
   late final GeneratedColumn<String> lastText = GeneratedColumn<String>(
     'last_text',
@@ -517,7 +595,9 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, ChatRow> {
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
-  static const VerificationMeta _avatarMediaMeta = const VerificationMeta('avatarMedia');
+  static const VerificationMeta _avatarMediaMeta = const VerificationMeta(
+    'avatarMedia',
+  );
   @override
   late final GeneratedColumn<String> avatarMedia = GeneratedColumn<String>(
     'avatar_media',
@@ -526,7 +606,9 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, ChatRow> {
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _peerAvatarMeta = const VerificationMeta('peerAvatar');
+  static const VerificationMeta _peerAvatarMeta = const VerificationMeta(
+    'peerAvatar',
+  );
   @override
   late final GeneratedColumn<String> peerAvatar = GeneratedColumn<String>(
     'peer_avatar',
@@ -535,7 +617,9 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, ChatRow> {
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _memberCountMeta = const VerificationMeta('memberCount');
+  static const VerificationMeta _memberCountMeta = const VerificationMeta(
+    'memberCount',
+  );
   @override
   late final GeneratedColumn<int> memberCount = GeneratedColumn<int>(
     'member_count',
@@ -545,7 +629,9 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, ChatRow> {
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
-  static const VerificationMeta _mutedUntilMeta = const VerificationMeta('mutedUntil');
+  static const VerificationMeta _mutedUntilMeta = const VerificationMeta(
+    'mutedUntil',
+  );
   @override
   late final GeneratedColumn<int> mutedUntil = GeneratedColumn<int>(
     'muted_until',
@@ -555,7 +641,9 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, ChatRow> {
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
-  static const VerificationMeta _archivedMeta = const VerificationMeta('archived');
+  static const VerificationMeta _archivedMeta = const VerificationMeta(
+    'archived',
+  );
   @override
   late final GeneratedColumn<bool> archived = GeneratedColumn<bool>(
     'archived',
@@ -563,10 +651,14 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, ChatRow> {
     false,
     type: DriftSqlType.bool,
     requiredDuringInsert: false,
-    defaultConstraints: GeneratedColumn.constraintIsAlways('CHECK ("archived" IN (0, 1))'),
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("archived" IN (0, 1))',
+    ),
     defaultValue: const Constant(false),
   );
-  static const VerificationMeta _lastSenderIdMeta = const VerificationMeta('lastSenderId');
+  static const VerificationMeta _lastSenderIdMeta = const VerificationMeta(
+    'lastSenderId',
+  );
   @override
   late final GeneratedColumn<String> lastSenderId = GeneratedColumn<String>(
     'last_sender_id',
@@ -607,11 +699,17 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, ChatRow> {
   String get actualTableName => $name;
   static const String $name = 'chats';
   @override
-  VerificationContext validateIntegrity(Insertable<ChatRow> instance, {bool isInserting = false}) {
+  VerificationContext validateIntegrity(
+    Insertable<ChatRow> instance, {
+    bool isInserting = false,
+  }) {
     final context = VerificationContext();
     final data = instance.toColumns(true);
     if (data.containsKey('account_id')) {
-      context.handle(_accountIdMeta, accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta));
+      context.handle(
+        _accountIdMeta,
+        accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta),
+      );
     } else if (isInserting) {
       context.missing(_accountIdMeta);
     }
@@ -621,75 +719,153 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, ChatRow> {
       context.missing(_idMeta);
     }
     if (data.containsKey('type')) {
-      context.handle(_typeMeta, type.isAcceptableOrUnknown(data['type']!, _typeMeta));
+      context.handle(
+        _typeMeta,
+        type.isAcceptableOrUnknown(data['type']!, _typeMeta),
+      );
     } else if (isInserting) {
       context.missing(_typeMeta);
     }
     if (data.containsKey('title')) {
-      context.handle(_titleMeta, title.isAcceptableOrUnknown(data['title']!, _titleMeta));
+      context.handle(
+        _titleMeta,
+        title.isAcceptableOrUnknown(data['title']!, _titleMeta),
+      );
     }
     if (data.containsKey('peer_id')) {
-      context.handle(_peerIdMeta, peerId.isAcceptableOrUnknown(data['peer_id']!, _peerIdMeta));
+      context.handle(
+        _peerIdMeta,
+        peerId.isAcceptableOrUnknown(data['peer_id']!, _peerIdMeta),
+      );
     }
     if (data.containsKey('peer_address')) {
-      context.handle(_peerAddressMeta, peerAddress.isAcceptableOrUnknown(data['peer_address']!, _peerAddressMeta));
+      context.handle(
+        _peerAddressMeta,
+        peerAddress.isAcceptableOrUnknown(
+          data['peer_address']!,
+          _peerAddressMeta,
+        ),
+      );
     }
     if (data.containsKey('peer_name')) {
-      context.handle(_peerNameMeta, peerName.isAcceptableOrUnknown(data['peer_name']!, _peerNameMeta));
+      context.handle(
+        _peerNameMeta,
+        peerName.isAcceptableOrUnknown(data['peer_name']!, _peerNameMeta),
+      );
     }
     if (data.containsKey('last_chat_seq')) {
-      context.handle(_lastChatSeqMeta, lastChatSeq.isAcceptableOrUnknown(data['last_chat_seq']!, _lastChatSeqMeta));
+      context.handle(
+        _lastChatSeqMeta,
+        lastChatSeq.isAcceptableOrUnknown(
+          data['last_chat_seq']!,
+          _lastChatSeqMeta,
+        ),
+      );
     }
     if (data.containsKey('read_up_to')) {
-      context.handle(_readUpToMeta, readUpTo.isAcceptableOrUnknown(data['read_up_to']!, _readUpToMeta));
+      context.handle(
+        _readUpToMeta,
+        readUpTo.isAcceptableOrUnknown(data['read_up_to']!, _readUpToMeta),
+      );
     }
     if (data.containsKey('peer_read_up_to')) {
       context.handle(
         _peerReadUpToMeta,
-        peerReadUpTo.isAcceptableOrUnknown(data['peer_read_up_to']!, _peerReadUpToMeta),
+        peerReadUpTo.isAcceptableOrUnknown(
+          data['peer_read_up_to']!,
+          _peerReadUpToMeta,
+        ),
       );
     }
     if (data.containsKey('unread')) {
-      context.handle(_unreadMeta, unread.isAcceptableOrUnknown(data['unread']!, _unreadMeta));
+      context.handle(
+        _unreadMeta,
+        unread.isAcceptableOrUnknown(data['unread']!, _unreadMeta),
+      );
     }
     if (data.containsKey('unread_mentions')) {
       context.handle(
         _unreadMentionsMeta,
-        unreadMentions.isAcceptableOrUnknown(data['unread_mentions']!, _unreadMentionsMeta),
+        unreadMentions.isAcceptableOrUnknown(
+          data['unread_mentions']!,
+          _unreadMentionsMeta,
+        ),
       );
     }
     if (data.containsKey('pinned')) {
-      context.handle(_pinnedMeta, pinned.isAcceptableOrUnknown(data['pinned']!, _pinnedMeta));
+      context.handle(
+        _pinnedMeta,
+        pinned.isAcceptableOrUnknown(data['pinned']!, _pinnedMeta),
+      );
     }
     if (data.containsKey('role')) {
-      context.handle(_roleMeta, role.isAcceptableOrUnknown(data['role']!, _roleMeta));
+      context.handle(
+        _roleMeta,
+        role.isAcceptableOrUnknown(data['role']!, _roleMeta),
+      );
     }
     if (data.containsKey('last_text')) {
-      context.handle(_lastTextMeta, lastText.isAcceptableOrUnknown(data['last_text']!, _lastTextMeta));
+      context.handle(
+        _lastTextMeta,
+        lastText.isAcceptableOrUnknown(data['last_text']!, _lastTextMeta),
+      );
     }
     if (data.containsKey('last_at')) {
-      context.handle(_lastAtMeta, lastAt.isAcceptableOrUnknown(data['last_at']!, _lastAtMeta));
+      context.handle(
+        _lastAtMeta,
+        lastAt.isAcceptableOrUnknown(data['last_at']!, _lastAtMeta),
+      );
     }
     if (data.containsKey('about')) {
-      context.handle(_aboutMeta, about.isAcceptableOrUnknown(data['about']!, _aboutMeta));
+      context.handle(
+        _aboutMeta,
+        about.isAcceptableOrUnknown(data['about']!, _aboutMeta),
+      );
     }
     if (data.containsKey('avatar_media')) {
-      context.handle(_avatarMediaMeta, avatarMedia.isAcceptableOrUnknown(data['avatar_media']!, _avatarMediaMeta));
+      context.handle(
+        _avatarMediaMeta,
+        avatarMedia.isAcceptableOrUnknown(
+          data['avatar_media']!,
+          _avatarMediaMeta,
+        ),
+      );
     }
     if (data.containsKey('peer_avatar')) {
-      context.handle(_peerAvatarMeta, peerAvatar.isAcceptableOrUnknown(data['peer_avatar']!, _peerAvatarMeta));
+      context.handle(
+        _peerAvatarMeta,
+        peerAvatar.isAcceptableOrUnknown(data['peer_avatar']!, _peerAvatarMeta),
+      );
     }
     if (data.containsKey('member_count')) {
-      context.handle(_memberCountMeta, memberCount.isAcceptableOrUnknown(data['member_count']!, _memberCountMeta));
+      context.handle(
+        _memberCountMeta,
+        memberCount.isAcceptableOrUnknown(
+          data['member_count']!,
+          _memberCountMeta,
+        ),
+      );
     }
     if (data.containsKey('muted_until')) {
-      context.handle(_mutedUntilMeta, mutedUntil.isAcceptableOrUnknown(data['muted_until']!, _mutedUntilMeta));
+      context.handle(
+        _mutedUntilMeta,
+        mutedUntil.isAcceptableOrUnknown(data['muted_until']!, _mutedUntilMeta),
+      );
     }
     if (data.containsKey('archived')) {
-      context.handle(_archivedMeta, archived.isAcceptableOrUnknown(data['archived']!, _archivedMeta));
+      context.handle(
+        _archivedMeta,
+        archived.isAcceptableOrUnknown(data['archived']!, _archivedMeta),
+      );
     }
     if (data.containsKey('last_sender_id')) {
-      context.handle(_lastSenderIdMeta, lastSenderId.isAcceptableOrUnknown(data['last_sender_id']!, _lastSenderIdMeta));
+      context.handle(
+        _lastSenderIdMeta,
+        lastSenderId.isAcceptableOrUnknown(
+          data['last_sender_id']!,
+          _lastSenderIdMeta,
+        ),
+      );
     }
     return context;
   }
@@ -700,29 +876,98 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, ChatRow> {
   ChatRow map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
     return ChatRow(
-      accountId: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}account_id'])!,
-      id: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}id'])!,
-      type: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}type'])!,
-      title: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}title'])!,
-      peerId: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}peer_id']),
-      peerAddress: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}peer_address']),
-      peerName: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}peer_name']),
-      lastChatSeq: attachedDatabase.typeMapping.read(DriftSqlType.int, data['${effectivePrefix}last_chat_seq'])!,
-      readUpTo: attachedDatabase.typeMapping.read(DriftSqlType.int, data['${effectivePrefix}read_up_to'])!,
-      peerReadUpTo: attachedDatabase.typeMapping.read(DriftSqlType.int, data['${effectivePrefix}peer_read_up_to'])!,
-      unread: attachedDatabase.typeMapping.read(DriftSqlType.int, data['${effectivePrefix}unread'])!,
-      unreadMentions: attachedDatabase.typeMapping.read(DriftSqlType.int, data['${effectivePrefix}unread_mentions'])!,
-      pinned: attachedDatabase.typeMapping.read(DriftSqlType.bool, data['${effectivePrefix}pinned'])!,
-      role: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}role'])!,
-      lastText: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}last_text'])!,
-      lastAt: attachedDatabase.typeMapping.read(DriftSqlType.int, data['${effectivePrefix}last_at'])!,
-      about: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}about'])!,
-      avatarMedia: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}avatar_media']),
-      peerAvatar: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}peer_avatar']),
-      memberCount: attachedDatabase.typeMapping.read(DriftSqlType.int, data['${effectivePrefix}member_count'])!,
-      mutedUntil: attachedDatabase.typeMapping.read(DriftSqlType.int, data['${effectivePrefix}muted_until'])!,
-      archived: attachedDatabase.typeMapping.read(DriftSqlType.bool, data['${effectivePrefix}archived'])!,
-      lastSenderId: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}last_sender_id']),
+      accountId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}account_id'],
+      )!,
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      type: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}type'],
+      )!,
+      title: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}title'],
+      )!,
+      peerId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}peer_id'],
+      ),
+      peerAddress: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}peer_address'],
+      ),
+      peerName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}peer_name'],
+      ),
+      lastChatSeq: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}last_chat_seq'],
+      )!,
+      readUpTo: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}read_up_to'],
+      )!,
+      peerReadUpTo: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}peer_read_up_to'],
+      )!,
+      unread: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}unread'],
+      )!,
+      unreadMentions: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}unread_mentions'],
+      )!,
+      pinned: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}pinned'],
+      )!,
+      role: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}role'],
+      )!,
+      lastText: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}last_text'],
+      )!,
+      lastAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}last_at'],
+      )!,
+      about: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}about'],
+      )!,
+      avatarMedia: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}avatar_media'],
+      ),
+      peerAvatar: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}peer_avatar'],
+      ),
+      memberCount: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}member_count'],
+      )!,
+      mutedUntil: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}muted_until'],
+      )!,
+      archived: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}archived'],
+      )!,
+      lastSenderId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}last_sender_id'],
+      ),
     );
   }
 
@@ -828,9 +1073,15 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
       id: Value(id),
       type: Value(type),
       title: Value(title),
-      peerId: peerId == null && nullToAbsent ? const Value.absent() : Value(peerId),
-      peerAddress: peerAddress == null && nullToAbsent ? const Value.absent() : Value(peerAddress),
-      peerName: peerName == null && nullToAbsent ? const Value.absent() : Value(peerName),
+      peerId: peerId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(peerId),
+      peerAddress: peerAddress == null && nullToAbsent
+          ? const Value.absent()
+          : Value(peerAddress),
+      peerName: peerName == null && nullToAbsent
+          ? const Value.absent()
+          : Value(peerName),
       lastChatSeq: Value(lastChatSeq),
       readUpTo: Value(readUpTo),
       peerReadUpTo: Value(peerReadUpTo),
@@ -841,16 +1092,25 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
       lastText: Value(lastText),
       lastAt: Value(lastAt),
       about: Value(about),
-      avatarMedia: avatarMedia == null && nullToAbsent ? const Value.absent() : Value(avatarMedia),
-      peerAvatar: peerAvatar == null && nullToAbsent ? const Value.absent() : Value(peerAvatar),
+      avatarMedia: avatarMedia == null && nullToAbsent
+          ? const Value.absent()
+          : Value(avatarMedia),
+      peerAvatar: peerAvatar == null && nullToAbsent
+          ? const Value.absent()
+          : Value(peerAvatar),
       memberCount: Value(memberCount),
       mutedUntil: Value(mutedUntil),
       archived: Value(archived),
-      lastSenderId: lastSenderId == null && nullToAbsent ? const Value.absent() : Value(lastSenderId),
+      lastSenderId: lastSenderId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastSenderId),
     );
   }
 
-  factory ChatRow.fromJson(Map<String, dynamic> json, {ValueSerializer? serializer}) {
+  factory ChatRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return ChatRow(
       accountId: serializer.fromJson<String>(json['accountId']),
@@ -964,24 +1224,42 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
       type: data.type.present ? data.type.value : this.type,
       title: data.title.present ? data.title.value : this.title,
       peerId: data.peerId.present ? data.peerId.value : this.peerId,
-      peerAddress: data.peerAddress.present ? data.peerAddress.value : this.peerAddress,
+      peerAddress: data.peerAddress.present
+          ? data.peerAddress.value
+          : this.peerAddress,
       peerName: data.peerName.present ? data.peerName.value : this.peerName,
-      lastChatSeq: data.lastChatSeq.present ? data.lastChatSeq.value : this.lastChatSeq,
+      lastChatSeq: data.lastChatSeq.present
+          ? data.lastChatSeq.value
+          : this.lastChatSeq,
       readUpTo: data.readUpTo.present ? data.readUpTo.value : this.readUpTo,
-      peerReadUpTo: data.peerReadUpTo.present ? data.peerReadUpTo.value : this.peerReadUpTo,
+      peerReadUpTo: data.peerReadUpTo.present
+          ? data.peerReadUpTo.value
+          : this.peerReadUpTo,
       unread: data.unread.present ? data.unread.value : this.unread,
-      unreadMentions: data.unreadMentions.present ? data.unreadMentions.value : this.unreadMentions,
+      unreadMentions: data.unreadMentions.present
+          ? data.unreadMentions.value
+          : this.unreadMentions,
       pinned: data.pinned.present ? data.pinned.value : this.pinned,
       role: data.role.present ? data.role.value : this.role,
       lastText: data.lastText.present ? data.lastText.value : this.lastText,
       lastAt: data.lastAt.present ? data.lastAt.value : this.lastAt,
       about: data.about.present ? data.about.value : this.about,
-      avatarMedia: data.avatarMedia.present ? data.avatarMedia.value : this.avatarMedia,
-      peerAvatar: data.peerAvatar.present ? data.peerAvatar.value : this.peerAvatar,
-      memberCount: data.memberCount.present ? data.memberCount.value : this.memberCount,
-      mutedUntil: data.mutedUntil.present ? data.mutedUntil.value : this.mutedUntil,
+      avatarMedia: data.avatarMedia.present
+          ? data.avatarMedia.value
+          : this.avatarMedia,
+      peerAvatar: data.peerAvatar.present
+          ? data.peerAvatar.value
+          : this.peerAvatar,
+      memberCount: data.memberCount.present
+          ? data.memberCount.value
+          : this.memberCount,
+      mutedUntil: data.mutedUntil.present
+          ? data.mutedUntil.value
+          : this.mutedUntil,
       archived: data.archived.present ? data.archived.value : this.archived,
-      lastSenderId: data.lastSenderId.present ? data.lastSenderId.value : this.lastSenderId,
+      lastSenderId: data.lastSenderId.present
+          ? data.lastSenderId.value
+          : this.lastSenderId,
     );
   }
 
@@ -1367,12 +1645,15 @@ class ChatsCompanion extends UpdateCompanion<ChatRow> {
   }
 }
 
-class $MessagesTable extends Messages with TableInfo<$MessagesTable, MessageRow> {
+class $MessagesTable extends Messages
+    with TableInfo<$MessagesTable, MessageRow> {
   @override
   final GeneratedDatabase attachedDatabase;
   final String? _alias;
   $MessagesTable(this.attachedDatabase, [this._alias]);
-  static const VerificationMeta _accountIdMeta = const VerificationMeta('accountId');
+  static const VerificationMeta _accountIdMeta = const VerificationMeta(
+    'accountId',
+  );
   @override
   late final GeneratedColumn<String> accountId = GeneratedColumn<String>(
     'account_id',
@@ -1381,7 +1662,9 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, MessageRow>
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _clientMsgIdMeta = const VerificationMeta('clientMsgId');
+  static const VerificationMeta _clientMsgIdMeta = const VerificationMeta(
+    'clientMsgId',
+  );
   @override
   late final GeneratedColumn<String> clientMsgId = GeneratedColumn<String>(
     'client_msg_id',
@@ -1408,7 +1691,9 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, MessageRow>
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _chatSeqMeta = const VerificationMeta('chatSeq');
+  static const VerificationMeta _chatSeqMeta = const VerificationMeta(
+    'chatSeq',
+  );
   @override
   late final GeneratedColumn<int> chatSeq = GeneratedColumn<int>(
     'chat_seq',
@@ -1417,7 +1702,9 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, MessageRow>
     type: DriftSqlType.int,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _senderIdMeta = const VerificationMeta('senderId');
+  static const VerificationMeta _senderIdMeta = const VerificationMeta(
+    'senderId',
+  );
   @override
   late final GeneratedColumn<String> senderId = GeneratedColumn<String>(
     'sender_id',
@@ -1435,7 +1722,9 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, MessageRow>
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _createdAtMeta = const VerificationMeta('createdAt');
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
   @override
   late final GeneratedColumn<int> createdAt = GeneratedColumn<int>(
     'created_at',
@@ -1444,7 +1733,9 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, MessageRow>
     type: DriftSqlType.int,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _editedAtMeta = const VerificationMeta('editedAt');
+  static const VerificationMeta _editedAtMeta = const VerificationMeta(
+    'editedAt',
+  );
   @override
   late final GeneratedColumn<int> editedAt = GeneratedColumn<int>(
     'edited_at',
@@ -1453,7 +1744,9 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, MessageRow>
     type: DriftSqlType.int,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _revisionMeta = const VerificationMeta('revision');
+  static const VerificationMeta _revisionMeta = const VerificationMeta(
+    'revision',
+  );
   @override
   late final GeneratedColumn<int> revision = GeneratedColumn<int>(
     'revision',
@@ -1463,7 +1756,9 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, MessageRow>
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
-  static const VerificationMeta _deletedMeta = const VerificationMeta('deleted');
+  static const VerificationMeta _deletedMeta = const VerificationMeta(
+    'deleted',
+  );
   @override
   late final GeneratedColumn<bool> deleted = GeneratedColumn<bool>(
     'deleted',
@@ -1471,10 +1766,14 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, MessageRow>
     false,
     type: DriftSqlType.bool,
     requiredDuringInsert: false,
-    defaultConstraints: GeneratedColumn.constraintIsAlways('CHECK ("deleted" IN (0, 1))'),
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("deleted" IN (0, 1))',
+    ),
     defaultValue: const Constant(false),
   );
-  static const VerificationMeta _contentMeta = const VerificationMeta('content');
+  static const VerificationMeta _contentMeta = const VerificationMeta(
+    'content',
+  );
   @override
   late final GeneratedColumn<String> content = GeneratedColumn<String>(
     'content',
@@ -1483,7 +1782,9 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, MessageRow>
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _reactionsMeta = const VerificationMeta('reactions');
+  static const VerificationMeta _reactionsMeta = const VerificationMeta(
+    'reactions',
+  );
   @override
   late final GeneratedColumn<String> reactions = GeneratedColumn<String>(
     'reactions',
@@ -1503,7 +1804,9 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, MessageRow>
     requiredDuringInsert: false,
     defaultValue: const Constant(MsgStatus.sent),
   );
-  static const VerificationMeta _replyToMeta = const VerificationMeta('replyTo');
+  static const VerificationMeta _replyToMeta = const VerificationMeta(
+    'replyTo',
+  );
   @override
   late final GeneratedColumn<String> replyTo = GeneratedColumn<String>(
     'reply_to',
@@ -1512,7 +1815,9 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, MessageRow>
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _reactedByMeta = const VerificationMeta('reactedBy');
+  static const VerificationMeta _reactedByMeta = const VerificationMeta(
+    'reactedBy',
+  );
   @override
   late final GeneratedColumn<String> reactedBy = GeneratedColumn<String>(
     'reacted_by',
@@ -1522,7 +1827,9 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, MessageRow>
     requiredDuringInsert: false,
     defaultValue: const Constant('{}'),
   );
-  static const VerificationMeta _attachmentsMeta = const VerificationMeta('attachments');
+  static const VerificationMeta _attachmentsMeta = const VerificationMeta(
+    'attachments',
+  );
   @override
   late final GeneratedColumn<String> attachments = GeneratedColumn<String>(
     'attachments',
@@ -1568,16 +1875,28 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, MessageRow>
   String get actualTableName => $name;
   static const String $name = 'messages';
   @override
-  VerificationContext validateIntegrity(Insertable<MessageRow> instance, {bool isInserting = false}) {
+  VerificationContext validateIntegrity(
+    Insertable<MessageRow> instance, {
+    bool isInserting = false,
+  }) {
     final context = VerificationContext();
     final data = instance.toColumns(true);
     if (data.containsKey('account_id')) {
-      context.handle(_accountIdMeta, accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta));
+      context.handle(
+        _accountIdMeta,
+        accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta),
+      );
     } else if (isInserting) {
       context.missing(_accountIdMeta);
     }
     if (data.containsKey('client_msg_id')) {
-      context.handle(_clientMsgIdMeta, clientMsgId.isAcceptableOrUnknown(data['client_msg_id']!, _clientMsgIdMeta));
+      context.handle(
+        _clientMsgIdMeta,
+        clientMsgId.isAcceptableOrUnknown(
+          data['client_msg_id']!,
+          _clientMsgIdMeta,
+        ),
+      );
     } else if (isInserting) {
       context.missing(_clientMsgIdMeta);
     }
@@ -1585,59 +1904,107 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, MessageRow>
       context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
     }
     if (data.containsKey('chat_id')) {
-      context.handle(_chatIdMeta, chatId.isAcceptableOrUnknown(data['chat_id']!, _chatIdMeta));
+      context.handle(
+        _chatIdMeta,
+        chatId.isAcceptableOrUnknown(data['chat_id']!, _chatIdMeta),
+      );
     } else if (isInserting) {
       context.missing(_chatIdMeta);
     }
     if (data.containsKey('chat_seq')) {
-      context.handle(_chatSeqMeta, chatSeq.isAcceptableOrUnknown(data['chat_seq']!, _chatSeqMeta));
+      context.handle(
+        _chatSeqMeta,
+        chatSeq.isAcceptableOrUnknown(data['chat_seq']!, _chatSeqMeta),
+      );
     }
     if (data.containsKey('sender_id')) {
-      context.handle(_senderIdMeta, senderId.isAcceptableOrUnknown(data['sender_id']!, _senderIdMeta));
+      context.handle(
+        _senderIdMeta,
+        senderId.isAcceptableOrUnknown(data['sender_id']!, _senderIdMeta),
+      );
     } else if (isInserting) {
       context.missing(_senderIdMeta);
     }
     if (data.containsKey('sender')) {
-      context.handle(_senderMeta, sender.isAcceptableOrUnknown(data['sender']!, _senderMeta));
+      context.handle(
+        _senderMeta,
+        sender.isAcceptableOrUnknown(data['sender']!, _senderMeta),
+      );
     } else if (isInserting) {
       context.missing(_senderMeta);
     }
     if (data.containsKey('created_at')) {
-      context.handle(_createdAtMeta, createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta));
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
     } else if (isInserting) {
       context.missing(_createdAtMeta);
     }
     if (data.containsKey('edited_at')) {
-      context.handle(_editedAtMeta, editedAt.isAcceptableOrUnknown(data['edited_at']!, _editedAtMeta));
+      context.handle(
+        _editedAtMeta,
+        editedAt.isAcceptableOrUnknown(data['edited_at']!, _editedAtMeta),
+      );
     }
     if (data.containsKey('revision')) {
-      context.handle(_revisionMeta, revision.isAcceptableOrUnknown(data['revision']!, _revisionMeta));
+      context.handle(
+        _revisionMeta,
+        revision.isAcceptableOrUnknown(data['revision']!, _revisionMeta),
+      );
     }
     if (data.containsKey('deleted')) {
-      context.handle(_deletedMeta, deleted.isAcceptableOrUnknown(data['deleted']!, _deletedMeta));
+      context.handle(
+        _deletedMeta,
+        deleted.isAcceptableOrUnknown(data['deleted']!, _deletedMeta),
+      );
     }
     if (data.containsKey('content')) {
-      context.handle(_contentMeta, content.isAcceptableOrUnknown(data['content']!, _contentMeta));
+      context.handle(
+        _contentMeta,
+        content.isAcceptableOrUnknown(data['content']!, _contentMeta),
+      );
     } else if (isInserting) {
       context.missing(_contentMeta);
     }
     if (data.containsKey('reactions')) {
-      context.handle(_reactionsMeta, reactions.isAcceptableOrUnknown(data['reactions']!, _reactionsMeta));
+      context.handle(
+        _reactionsMeta,
+        reactions.isAcceptableOrUnknown(data['reactions']!, _reactionsMeta),
+      );
     }
     if (data.containsKey('status')) {
-      context.handle(_statusMeta, status.isAcceptableOrUnknown(data['status']!, _statusMeta));
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
     }
     if (data.containsKey('reply_to')) {
-      context.handle(_replyToMeta, replyTo.isAcceptableOrUnknown(data['reply_to']!, _replyToMeta));
+      context.handle(
+        _replyToMeta,
+        replyTo.isAcceptableOrUnknown(data['reply_to']!, _replyToMeta),
+      );
     }
     if (data.containsKey('reacted_by')) {
-      context.handle(_reactedByMeta, reactedBy.isAcceptableOrUnknown(data['reacted_by']!, _reactedByMeta));
+      context.handle(
+        _reactedByMeta,
+        reactedBy.isAcceptableOrUnknown(data['reacted_by']!, _reactedByMeta),
+      );
     }
     if (data.containsKey('attachments')) {
-      context.handle(_attachmentsMeta, attachments.isAcceptableOrUnknown(data['attachments']!, _attachmentsMeta));
+      context.handle(
+        _attachmentsMeta,
+        attachments.isAcceptableOrUnknown(
+          data['attachments']!,
+          _attachmentsMeta,
+        ),
+      );
     }
     if (data.containsKey('error')) {
-      context.handle(_errorMeta, error.isAcceptableOrUnknown(data['error']!, _errorMeta));
+      context.handle(
+        _errorMeta,
+        error.isAcceptableOrUnknown(data['error']!, _errorMeta),
+      );
     }
     return context;
   }
@@ -1648,24 +2015,78 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, MessageRow>
   MessageRow map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
     return MessageRow(
-      accountId: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}account_id'])!,
-      clientMsgId: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}client_msg_id'])!,
-      id: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}id']),
-      chatId: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}chat_id'])!,
-      chatSeq: attachedDatabase.typeMapping.read(DriftSqlType.int, data['${effectivePrefix}chat_seq']),
-      senderId: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}sender_id'])!,
-      sender: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}sender'])!,
-      createdAt: attachedDatabase.typeMapping.read(DriftSqlType.int, data['${effectivePrefix}created_at'])!,
-      editedAt: attachedDatabase.typeMapping.read(DriftSqlType.int, data['${effectivePrefix}edited_at']),
-      revision: attachedDatabase.typeMapping.read(DriftSqlType.int, data['${effectivePrefix}revision'])!,
-      deleted: attachedDatabase.typeMapping.read(DriftSqlType.bool, data['${effectivePrefix}deleted'])!,
-      content: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}content'])!,
-      reactions: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}reactions'])!,
-      status: attachedDatabase.typeMapping.read(DriftSqlType.int, data['${effectivePrefix}status'])!,
-      replyTo: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}reply_to']),
-      reactedBy: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}reacted_by'])!,
-      attachments: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}attachments'])!,
-      error: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}error']),
+      accountId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}account_id'],
+      )!,
+      clientMsgId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}client_msg_id'],
+      )!,
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      ),
+      chatId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}chat_id'],
+      )!,
+      chatSeq: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}chat_seq'],
+      ),
+      senderId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sender_id'],
+      )!,
+      sender: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sender'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at'],
+      )!,
+      editedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}edited_at'],
+      ),
+      revision: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}revision'],
+      )!,
+      deleted: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}deleted'],
+      )!,
+      content: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}content'],
+      )!,
+      reactions: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}reactions'],
+      )!,
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}status'],
+      )!,
+      replyTo: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}reply_to'],
+      ),
+      reactedBy: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}reacted_by'],
+      )!,
+      attachments: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}attachments'],
+      )!,
+      error: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}error'],
+      ),
     );
   }
 
@@ -1754,24 +2175,35 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
       clientMsgId: Value(clientMsgId),
       id: id == null && nullToAbsent ? const Value.absent() : Value(id),
       chatId: Value(chatId),
-      chatSeq: chatSeq == null && nullToAbsent ? const Value.absent() : Value(chatSeq),
+      chatSeq: chatSeq == null && nullToAbsent
+          ? const Value.absent()
+          : Value(chatSeq),
       senderId: Value(senderId),
       sender: Value(sender),
       createdAt: Value(createdAt),
-      editedAt: editedAt == null && nullToAbsent ? const Value.absent() : Value(editedAt),
+      editedAt: editedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(editedAt),
       revision: Value(revision),
       deleted: Value(deleted),
       content: Value(content),
       reactions: Value(reactions),
       status: Value(status),
-      replyTo: replyTo == null && nullToAbsent ? const Value.absent() : Value(replyTo),
+      replyTo: replyTo == null && nullToAbsent
+          ? const Value.absent()
+          : Value(replyTo),
       reactedBy: Value(reactedBy),
       attachments: Value(attachments),
-      error: error == null && nullToAbsent ? const Value.absent() : Value(error),
+      error: error == null && nullToAbsent
+          ? const Value.absent()
+          : Value(error),
     );
   }
 
-  factory MessageRow.fromJson(Map<String, dynamic> json, {ValueSerializer? serializer}) {
+  factory MessageRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return MessageRow(
       accountId: serializer.fromJson<String>(json['accountId']),
@@ -1861,7 +2293,9 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
   MessageRow copyWithCompanion(MessagesCompanion data) {
     return MessageRow(
       accountId: data.accountId.present ? data.accountId.value : this.accountId,
-      clientMsgId: data.clientMsgId.present ? data.clientMsgId.value : this.clientMsgId,
+      clientMsgId: data.clientMsgId.present
+          ? data.clientMsgId.value
+          : this.clientMsgId,
       id: data.id.present ? data.id.value : this.id,
       chatId: data.chatId.present ? data.chatId.value : this.chatId,
       chatSeq: data.chatSeq.present ? data.chatSeq.value : this.chatSeq,
@@ -1876,7 +2310,9 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
       status: data.status.present ? data.status.value : this.status,
       replyTo: data.replyTo.present ? data.replyTo.value : this.replyTo,
       reactedBy: data.reactedBy.present ? data.reactedBy.value : this.reactedBy,
-      attachments: data.attachments.present ? data.attachments.value : this.attachments,
+      attachments: data.attachments.present
+          ? data.attachments.value
+          : this.attachments,
       error: data.error.present ? data.error.value : this.error,
     );
   }
@@ -2202,7 +2638,9 @@ class $OutboxTable extends Outbox with TableInfo<$OutboxTable, OutboxRow> {
   final GeneratedDatabase attachedDatabase;
   final String? _alias;
   $OutboxTable(this.attachedDatabase, [this._alias]);
-  static const VerificationMeta _accountIdMeta = const VerificationMeta('accountId');
+  static const VerificationMeta _accountIdMeta = const VerificationMeta(
+    'accountId',
+  );
   @override
   late final GeneratedColumn<String> accountId = GeneratedColumn<String>(
     'account_id',
@@ -2211,7 +2649,9 @@ class $OutboxTable extends Outbox with TableInfo<$OutboxTable, OutboxRow> {
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _clientMsgIdMeta = const VerificationMeta('clientMsgId');
+  static const VerificationMeta _clientMsgIdMeta = const VerificationMeta(
+    'clientMsgId',
+  );
   @override
   late final GeneratedColumn<String> clientMsgId = GeneratedColumn<String>(
     'client_msg_id',
@@ -2229,7 +2669,9 @@ class $OutboxTable extends Outbox with TableInfo<$OutboxTable, OutboxRow> {
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _contentMeta = const VerificationMeta('content');
+  static const VerificationMeta _contentMeta = const VerificationMeta(
+    'content',
+  );
   @override
   late final GeneratedColumn<String> content = GeneratedColumn<String>(
     'content',
@@ -2238,7 +2680,9 @@ class $OutboxTable extends Outbox with TableInfo<$OutboxTable, OutboxRow> {
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _replyToMeta = const VerificationMeta('replyTo');
+  static const VerificationMeta _replyToMeta = const VerificationMeta(
+    'replyTo',
+  );
   @override
   late final GeneratedColumn<String> replyTo = GeneratedColumn<String>(
     'reply_to',
@@ -2247,7 +2691,9 @@ class $OutboxTable extends Outbox with TableInfo<$OutboxTable, OutboxRow> {
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _attemptsMeta = const VerificationMeta('attempts');
+  static const VerificationMeta _attemptsMeta = const VerificationMeta(
+    'attempts',
+  );
   @override
   late final GeneratedColumn<int> attempts = GeneratedColumn<int>(
     'attempts',
@@ -2257,7 +2703,9 @@ class $OutboxTable extends Outbox with TableInfo<$OutboxTable, OutboxRow> {
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
-  static const VerificationMeta _nextAttemptAtMeta = const VerificationMeta('nextAttemptAt');
+  static const VerificationMeta _nextAttemptAtMeta = const VerificationMeta(
+    'nextAttemptAt',
+  );
   @override
   late final GeneratedColumn<int> nextAttemptAt = GeneratedColumn<int>(
     'next_attempt_at',
@@ -2268,46 +2716,81 @@ class $OutboxTable extends Outbox with TableInfo<$OutboxTable, OutboxRow> {
     defaultValue: const Constant(0),
   );
   @override
-  List<GeneratedColumn> get $columns => [accountId, clientMsgId, chatId, content, replyTo, attempts, nextAttemptAt];
+  List<GeneratedColumn> get $columns => [
+    accountId,
+    clientMsgId,
+    chatId,
+    content,
+    replyTo,
+    attempts,
+    nextAttemptAt,
+  ];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
   String get actualTableName => $name;
   static const String $name = 'outbox';
   @override
-  VerificationContext validateIntegrity(Insertable<OutboxRow> instance, {bool isInserting = false}) {
+  VerificationContext validateIntegrity(
+    Insertable<OutboxRow> instance, {
+    bool isInserting = false,
+  }) {
     final context = VerificationContext();
     final data = instance.toColumns(true);
     if (data.containsKey('account_id')) {
-      context.handle(_accountIdMeta, accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta));
+      context.handle(
+        _accountIdMeta,
+        accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta),
+      );
     } else if (isInserting) {
       context.missing(_accountIdMeta);
     }
     if (data.containsKey('client_msg_id')) {
-      context.handle(_clientMsgIdMeta, clientMsgId.isAcceptableOrUnknown(data['client_msg_id']!, _clientMsgIdMeta));
+      context.handle(
+        _clientMsgIdMeta,
+        clientMsgId.isAcceptableOrUnknown(
+          data['client_msg_id']!,
+          _clientMsgIdMeta,
+        ),
+      );
     } else if (isInserting) {
       context.missing(_clientMsgIdMeta);
     }
     if (data.containsKey('chat_id')) {
-      context.handle(_chatIdMeta, chatId.isAcceptableOrUnknown(data['chat_id']!, _chatIdMeta));
+      context.handle(
+        _chatIdMeta,
+        chatId.isAcceptableOrUnknown(data['chat_id']!, _chatIdMeta),
+      );
     } else if (isInserting) {
       context.missing(_chatIdMeta);
     }
     if (data.containsKey('content')) {
-      context.handle(_contentMeta, content.isAcceptableOrUnknown(data['content']!, _contentMeta));
+      context.handle(
+        _contentMeta,
+        content.isAcceptableOrUnknown(data['content']!, _contentMeta),
+      );
     } else if (isInserting) {
       context.missing(_contentMeta);
     }
     if (data.containsKey('reply_to')) {
-      context.handle(_replyToMeta, replyTo.isAcceptableOrUnknown(data['reply_to']!, _replyToMeta));
+      context.handle(
+        _replyToMeta,
+        replyTo.isAcceptableOrUnknown(data['reply_to']!, _replyToMeta),
+      );
     }
     if (data.containsKey('attempts')) {
-      context.handle(_attemptsMeta, attempts.isAcceptableOrUnknown(data['attempts']!, _attemptsMeta));
+      context.handle(
+        _attemptsMeta,
+        attempts.isAcceptableOrUnknown(data['attempts']!, _attemptsMeta),
+      );
     }
     if (data.containsKey('next_attempt_at')) {
       context.handle(
         _nextAttemptAtMeta,
-        nextAttemptAt.isAcceptableOrUnknown(data['next_attempt_at']!, _nextAttemptAtMeta),
+        nextAttemptAt.isAcceptableOrUnknown(
+          data['next_attempt_at']!,
+          _nextAttemptAtMeta,
+        ),
       );
     }
     return context;
@@ -2319,13 +2802,34 @@ class $OutboxTable extends Outbox with TableInfo<$OutboxTable, OutboxRow> {
   OutboxRow map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
     return OutboxRow(
-      accountId: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}account_id'])!,
-      clientMsgId: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}client_msg_id'])!,
-      chatId: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}chat_id'])!,
-      content: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}content'])!,
-      replyTo: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}reply_to']),
-      attempts: attachedDatabase.typeMapping.read(DriftSqlType.int, data['${effectivePrefix}attempts'])!,
-      nextAttemptAt: attachedDatabase.typeMapping.read(DriftSqlType.int, data['${effectivePrefix}next_attempt_at'])!,
+      accountId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}account_id'],
+      )!,
+      clientMsgId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}client_msg_id'],
+      )!,
+      chatId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}chat_id'],
+      )!,
+      content: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}content'],
+      )!,
+      replyTo: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}reply_to'],
+      ),
+      attempts: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}attempts'],
+      )!,
+      nextAttemptAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}next_attempt_at'],
+      )!,
     );
   }
 
@@ -2373,13 +2877,18 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
       clientMsgId: Value(clientMsgId),
       chatId: Value(chatId),
       content: Value(content),
-      replyTo: replyTo == null && nullToAbsent ? const Value.absent() : Value(replyTo),
+      replyTo: replyTo == null && nullToAbsent
+          ? const Value.absent()
+          : Value(replyTo),
       attempts: Value(attempts),
       nextAttemptAt: Value(nextAttemptAt),
     );
   }
 
-  factory OutboxRow.fromJson(Map<String, dynamic> json, {ValueSerializer? serializer}) {
+  factory OutboxRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return OutboxRow(
       accountId: serializer.fromJson<String>(json['accountId']),
@@ -2425,12 +2934,16 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
   OutboxRow copyWithCompanion(OutboxCompanion data) {
     return OutboxRow(
       accountId: data.accountId.present ? data.accountId.value : this.accountId,
-      clientMsgId: data.clientMsgId.present ? data.clientMsgId.value : this.clientMsgId,
+      clientMsgId: data.clientMsgId.present
+          ? data.clientMsgId.value
+          : this.clientMsgId,
       chatId: data.chatId.present ? data.chatId.value : this.chatId,
       content: data.content.present ? data.content.value : this.content,
       replyTo: data.replyTo.present ? data.replyTo.value : this.replyTo,
       attempts: data.attempts.present ? data.attempts.value : this.attempts,
-      nextAttemptAt: data.nextAttemptAt.present ? data.nextAttemptAt.value : this.nextAttemptAt,
+      nextAttemptAt: data.nextAttemptAt.present
+          ? data.nextAttemptAt.value
+          : this.nextAttemptAt,
     );
   }
 
@@ -2449,7 +2962,15 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
   }
 
   @override
-  int get hashCode => Object.hash(accountId, clientMsgId, chatId, content, replyTo, attempts, nextAttemptAt);
+  int get hashCode => Object.hash(
+    accountId,
+    clientMsgId,
+    chatId,
+    content,
+    replyTo,
+    attempts,
+    nextAttemptAt,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -2590,7 +3111,9 @@ class $DraftsTable extends Drafts with TableInfo<$DraftsTable, Draft> {
   final GeneratedDatabase attachedDatabase;
   final String? _alias;
   $DraftsTable(this.attachedDatabase, [this._alias]);
-  static const VerificationMeta _accountIdMeta = const VerificationMeta('accountId');
+  static const VerificationMeta _accountIdMeta = const VerificationMeta(
+    'accountId',
+  );
   @override
   late final GeneratedColumn<String> accountId = GeneratedColumn<String>(
     'account_id',
@@ -2617,7 +3140,9 @@ class $DraftsTable extends Drafts with TableInfo<$DraftsTable, Draft> {
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _updatedAtMeta = const VerificationMeta('updatedAt');
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
   @override
   late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
     'updated_at',
@@ -2634,26 +3159,41 @@ class $DraftsTable extends Drafts with TableInfo<$DraftsTable, Draft> {
   String get actualTableName => $name;
   static const String $name = 'drafts';
   @override
-  VerificationContext validateIntegrity(Insertable<Draft> instance, {bool isInserting = false}) {
+  VerificationContext validateIntegrity(
+    Insertable<Draft> instance, {
+    bool isInserting = false,
+  }) {
     final context = VerificationContext();
     final data = instance.toColumns(true);
     if (data.containsKey('account_id')) {
-      context.handle(_accountIdMeta, accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta));
+      context.handle(
+        _accountIdMeta,
+        accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta),
+      );
     } else if (isInserting) {
       context.missing(_accountIdMeta);
     }
     if (data.containsKey('chat_id')) {
-      context.handle(_chatIdMeta, chatId.isAcceptableOrUnknown(data['chat_id']!, _chatIdMeta));
+      context.handle(
+        _chatIdMeta,
+        chatId.isAcceptableOrUnknown(data['chat_id']!, _chatIdMeta),
+      );
     } else if (isInserting) {
       context.missing(_chatIdMeta);
     }
     if (data.containsKey('body')) {
-      context.handle(_bodyMeta, body.isAcceptableOrUnknown(data['body']!, _bodyMeta));
+      context.handle(
+        _bodyMeta,
+        body.isAcceptableOrUnknown(data['body']!, _bodyMeta),
+      );
     } else if (isInserting) {
       context.missing(_bodyMeta);
     }
     if (data.containsKey('updated_at')) {
-      context.handle(_updatedAtMeta, updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta));
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
     } else if (isInserting) {
       context.missing(_updatedAtMeta);
     }
@@ -2666,10 +3206,22 @@ class $DraftsTable extends Drafts with TableInfo<$DraftsTable, Draft> {
   Draft map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
     return Draft(
-      accountId: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}account_id'])!,
-      chatId: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}chat_id'])!,
-      body: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}body'])!,
-      updatedAt: attachedDatabase.typeMapping.read(DriftSqlType.int, data['${effectivePrefix}updated_at'])!,
+      accountId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}account_id'],
+      )!,
+      chatId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}chat_id'],
+      )!,
+      body: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}body'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
     );
   }
 
@@ -2684,7 +3236,12 @@ class Draft extends DataClass implements Insertable<Draft> {
   final String chatId;
   final String body;
   final int updatedAt;
-  const Draft({required this.accountId, required this.chatId, required this.body, required this.updatedAt});
+  const Draft({
+    required this.accountId,
+    required this.chatId,
+    required this.body,
+    required this.updatedAt,
+  });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
@@ -2704,7 +3261,10 @@ class Draft extends DataClass implements Insertable<Draft> {
     );
   }
 
-  factory Draft.fromJson(Map<String, dynamic> json, {ValueSerializer? serializer}) {
+  factory Draft.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return Draft(
       accountId: serializer.fromJson<String>(json['accountId']),
@@ -2724,7 +3284,12 @@ class Draft extends DataClass implements Insertable<Draft> {
     };
   }
 
-  Draft copyWith({String? accountId, String? chatId, String? body, int? updatedAt}) => Draft(
+  Draft copyWith({
+    String? accountId,
+    String? chatId,
+    String? body,
+    int? updatedAt,
+  }) => Draft(
     accountId: accountId ?? this.accountId,
     chatId: chatId ?? this.chatId,
     body: body ?? this.body,
@@ -2851,12 +3416,15 @@ class DraftsCompanion extends UpdateCompanion<Draft> {
   }
 }
 
-class $KnownUsersTable extends KnownUsers with TableInfo<$KnownUsersTable, KnownUserRow> {
+class $KnownUsersTable extends KnownUsers
+    with TableInfo<$KnownUsersTable, KnownUserRow> {
   @override
   final GeneratedDatabase attachedDatabase;
   final String? _alias;
   $KnownUsersTable(this.attachedDatabase, [this._alias]);
-  static const VerificationMeta _accountIdMeta = const VerificationMeta('accountId');
+  static const VerificationMeta _accountIdMeta = const VerificationMeta(
+    'accountId',
+  );
   @override
   late final GeneratedColumn<String> accountId = GeneratedColumn<String>(
     'account_id',
@@ -2874,7 +3442,9 @@ class $KnownUsersTable extends KnownUsers with TableInfo<$KnownUsersTable, Known
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _addressMeta = const VerificationMeta('address');
+  static const VerificationMeta _addressMeta = const VerificationMeta(
+    'address',
+  );
   @override
   late final GeneratedColumn<String> address = GeneratedColumn<String>(
     'address',
@@ -2883,7 +3453,9 @@ class $KnownUsersTable extends KnownUsers with TableInfo<$KnownUsersTable, Known
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _usernameMeta = const VerificationMeta('username');
+  static const VerificationMeta _usernameMeta = const VerificationMeta(
+    'username',
+  );
   @override
   late final GeneratedColumn<String> username = GeneratedColumn<String>(
     'username',
@@ -2901,7 +3473,9 @@ class $KnownUsersTable extends KnownUsers with TableInfo<$KnownUsersTable, Known
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _updatedAtMeta = const VerificationMeta('updatedAt');
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
   @override
   late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
     'updated_at',
@@ -2911,18 +3485,31 @@ class $KnownUsersTable extends KnownUsers with TableInfo<$KnownUsersTable, Known
     requiredDuringInsert: true,
   );
   @override
-  List<GeneratedColumn> get $columns => [accountId, id, address, username, data, updatedAt];
+  List<GeneratedColumn> get $columns => [
+    accountId,
+    id,
+    address,
+    username,
+    data,
+    updatedAt,
+  ];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
   String get actualTableName => $name;
   static const String $name = 'known_users';
   @override
-  VerificationContext validateIntegrity(Insertable<KnownUserRow> instance, {bool isInserting = false}) {
+  VerificationContext validateIntegrity(
+    Insertable<KnownUserRow> instance, {
+    bool isInserting = false,
+  }) {
     final context = VerificationContext();
     final data = instance.toColumns(true);
     if (data.containsKey('account_id')) {
-      context.handle(_accountIdMeta, accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta));
+      context.handle(
+        _accountIdMeta,
+        accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta),
+      );
     } else if (isInserting) {
       context.missing(_accountIdMeta);
     }
@@ -2932,22 +3519,34 @@ class $KnownUsersTable extends KnownUsers with TableInfo<$KnownUsersTable, Known
       context.missing(_idMeta);
     }
     if (data.containsKey('address')) {
-      context.handle(_addressMeta, address.isAcceptableOrUnknown(data['address']!, _addressMeta));
+      context.handle(
+        _addressMeta,
+        address.isAcceptableOrUnknown(data['address']!, _addressMeta),
+      );
     } else if (isInserting) {
       context.missing(_addressMeta);
     }
     if (data.containsKey('username')) {
-      context.handle(_usernameMeta, username.isAcceptableOrUnknown(data['username']!, _usernameMeta));
+      context.handle(
+        _usernameMeta,
+        username.isAcceptableOrUnknown(data['username']!, _usernameMeta),
+      );
     } else if (isInserting) {
       context.missing(_usernameMeta);
     }
     if (data.containsKey('data')) {
-      context.handle(_dataMeta, this.data.isAcceptableOrUnknown(data['data']!, _dataMeta));
+      context.handle(
+        _dataMeta,
+        this.data.isAcceptableOrUnknown(data['data']!, _dataMeta),
+      );
     } else if (isInserting) {
       context.missing(_dataMeta);
     }
     if (data.containsKey('updated_at')) {
-      context.handle(_updatedAtMeta, updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta));
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
     } else if (isInserting) {
       context.missing(_updatedAtMeta);
     }
@@ -2960,12 +3559,30 @@ class $KnownUsersTable extends KnownUsers with TableInfo<$KnownUsersTable, Known
   KnownUserRow map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
     return KnownUserRow(
-      accountId: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}account_id'])!,
-      id: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}id'])!,
-      address: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}address'])!,
-      username: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}username'])!,
-      data: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}data'])!,
-      updatedAt: attachedDatabase.typeMapping.read(DriftSqlType.int, data['${effectivePrefix}updated_at'])!,
+      accountId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}account_id'],
+      )!,
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      address: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}address'],
+      )!,
+      username: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}username'],
+      )!,
+      data: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}data'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
     );
   }
 
@@ -3013,7 +3630,10 @@ class KnownUserRow extends DataClass implements Insertable<KnownUserRow> {
     );
   }
 
-  factory KnownUserRow.fromJson(Map<String, dynamic> json, {ValueSerializer? serializer}) {
+  factory KnownUserRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return KnownUserRow(
       accountId: serializer.fromJson<String>(json['accountId']),
@@ -3077,7 +3697,8 @@ class KnownUserRow extends DataClass implements Insertable<KnownUserRow> {
   }
 
   @override
-  int get hashCode => Object.hash(accountId, id, address, username, data, updatedAt);
+  int get hashCode =>
+      Object.hash(accountId, id, address, username, data, updatedAt);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -3203,12 +3824,15 @@ class KnownUsersCompanion extends UpdateCompanion<KnownUserRow> {
   }
 }
 
-class $ChatMembersTable extends ChatMembers with TableInfo<$ChatMembersTable, ChatMemberRow> {
+class $ChatMembersTable extends ChatMembers
+    with TableInfo<$ChatMembersTable, ChatMemberRow> {
   @override
   final GeneratedDatabase attachedDatabase;
   final String? _alias;
   $ChatMembersTable(this.attachedDatabase, [this._alias]);
-  static const VerificationMeta _accountIdMeta = const VerificationMeta('accountId');
+  static const VerificationMeta _accountIdMeta = const VerificationMeta(
+    'accountId',
+  );
   @override
   late final GeneratedColumn<String> accountId = GeneratedColumn<String>(
     'account_id',
@@ -3253,26 +3877,41 @@ class $ChatMembersTable extends ChatMembers with TableInfo<$ChatMembersTable, Ch
   String get actualTableName => $name;
   static const String $name = 'chat_members';
   @override
-  VerificationContext validateIntegrity(Insertable<ChatMemberRow> instance, {bool isInserting = false}) {
+  VerificationContext validateIntegrity(
+    Insertable<ChatMemberRow> instance, {
+    bool isInserting = false,
+  }) {
     final context = VerificationContext();
     final data = instance.toColumns(true);
     if (data.containsKey('account_id')) {
-      context.handle(_accountIdMeta, accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta));
+      context.handle(
+        _accountIdMeta,
+        accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta),
+      );
     } else if (isInserting) {
       context.missing(_accountIdMeta);
     }
     if (data.containsKey('chat_id')) {
-      context.handle(_chatIdMeta, chatId.isAcceptableOrUnknown(data['chat_id']!, _chatIdMeta));
+      context.handle(
+        _chatIdMeta,
+        chatId.isAcceptableOrUnknown(data['chat_id']!, _chatIdMeta),
+      );
     } else if (isInserting) {
       context.missing(_chatIdMeta);
     }
     if (data.containsKey('user_id')) {
-      context.handle(_userIdMeta, userId.isAcceptableOrUnknown(data['user_id']!, _userIdMeta));
+      context.handle(
+        _userIdMeta,
+        userId.isAcceptableOrUnknown(data['user_id']!, _userIdMeta),
+      );
     } else if (isInserting) {
       context.missing(_userIdMeta);
     }
     if (data.containsKey('role')) {
-      context.handle(_roleMeta, role.isAcceptableOrUnknown(data['role']!, _roleMeta));
+      context.handle(
+        _roleMeta,
+        role.isAcceptableOrUnknown(data['role']!, _roleMeta),
+      );
     }
     return context;
   }
@@ -3283,10 +3922,22 @@ class $ChatMembersTable extends ChatMembers with TableInfo<$ChatMembersTable, Ch
   ChatMemberRow map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
     return ChatMemberRow(
-      accountId: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}account_id'])!,
-      chatId: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}chat_id'])!,
-      userId: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}user_id'])!,
-      role: attachedDatabase.typeMapping.read(DriftSqlType.string, data['${effectivePrefix}role'])!,
+      accountId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}account_id'],
+      )!,
+      chatId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}chat_id'],
+      )!,
+      userId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}user_id'],
+      )!,
+      role: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}role'],
+      )!,
     );
   }
 
@@ -3301,7 +3952,12 @@ class ChatMemberRow extends DataClass implements Insertable<ChatMemberRow> {
   final String chatId;
   final String userId;
   final String role;
-  const ChatMemberRow({required this.accountId, required this.chatId, required this.userId, required this.role});
+  const ChatMemberRow({
+    required this.accountId,
+    required this.chatId,
+    required this.userId,
+    required this.role,
+  });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
@@ -3321,7 +3977,10 @@ class ChatMemberRow extends DataClass implements Insertable<ChatMemberRow> {
     );
   }
 
-  factory ChatMemberRow.fromJson(Map<String, dynamic> json, {ValueSerializer? serializer}) {
+  factory ChatMemberRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return ChatMemberRow(
       accountId: serializer.fromJson<String>(json['accountId']),
@@ -3341,7 +4000,12 @@ class ChatMemberRow extends DataClass implements Insertable<ChatMemberRow> {
     };
   }
 
-  ChatMemberRow copyWith({String? accountId, String? chatId, String? userId, String? role}) => ChatMemberRow(
+  ChatMemberRow copyWith({
+    String? accountId,
+    String? chatId,
+    String? userId,
+    String? role,
+  }) => ChatMemberRow(
     accountId: accountId ?? this.accountId,
     chatId: chatId ?? this.chatId,
     userId: userId ?? this.userId,
@@ -3478,7 +4142,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $KnownUsersTable knownUsers = $KnownUsersTable(this);
   late final $ChatMembersTable chatMembers = $ChatMembersTable(this);
   @override
-  Iterable<TableInfo<Table, Object?>> get allTables => allSchemaEntities.whereType<TableInfo<Table, Object?>>();
+  Iterable<TableInfo<Table, Object?>> get allTables =>
+      allSchemaEntities.whereType<TableInfo<Table, Object?>>();
   @override
   List<DatabaseSchemaEntity> get allSchemaEntities => [
     accounts,
@@ -3510,7 +4175,8 @@ typedef $$AccountsTableUpdateCompanionBuilder = AccountsCompanion Function({
   Value<int> rowid,
 });
 
-class $$AccountsTableFilterComposer extends Composer<_$AppDatabase, $AccountsTable> {
+class $$AccountsTableFilterComposer
+    extends Composer<_$AppDatabase, $AccountsTable> {
   $$AccountsTableFilterComposer({
     required super.$db,
     required super.$table,
@@ -3518,25 +4184,39 @@ class $$AccountsTableFilterComposer extends Composer<_$AppDatabase, $AccountsTab
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
-  ColumnFilters<String> get id => $composableBuilder(column: $table.id, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get userId =>
-      $composableBuilder(column: $table.userId, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get username =>
-      $composableBuilder(column: $table.username, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get username => $composableBuilder(
+    column: $table.username,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get domain =>
-      $composableBuilder(column: $table.domain, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get domain => $composableBuilder(
+    column: $table.domain,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get apiBase =>
-      $composableBuilder(column: $table.apiBase, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get apiBase => $composableBuilder(
+    column: $table.apiBase,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<int> get lastSeq =>
-      $composableBuilder(column: $table.lastSeq, builder: (column) => ColumnFilters(column));
+  ColumnFilters<int> get lastSeq => $composableBuilder(
+    column: $table.lastSeq,
+    builder: (column) => ColumnFilters(column),
+  );
 }
 
-class $$AccountsTableOrderingComposer extends Composer<_$AppDatabase, $AccountsTable> {
+class $$AccountsTableOrderingComposer
+    extends Composer<_$AppDatabase, $AccountsTable> {
   $$AccountsTableOrderingComposer({
     required super.$db,
     required super.$table,
@@ -3544,25 +4224,39 @@ class $$AccountsTableOrderingComposer extends Composer<_$AppDatabase, $AccountsT
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
-  ColumnOrderings<String> get id => $composableBuilder(column: $table.id, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get userId =>
-      $composableBuilder(column: $table.userId, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get username =>
-      $composableBuilder(column: $table.username, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get username => $composableBuilder(
+    column: $table.username,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get domain =>
-      $composableBuilder(column: $table.domain, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get domain => $composableBuilder(
+    column: $table.domain,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get apiBase =>
-      $composableBuilder(column: $table.apiBase, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get apiBase => $composableBuilder(
+    column: $table.apiBase,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<int> get lastSeq =>
-      $composableBuilder(column: $table.lastSeq, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<int> get lastSeq => $composableBuilder(
+    column: $table.lastSeq,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
-class $$AccountsTableAnnotationComposer extends Composer<_$AppDatabase, $AccountsTable> {
+class $$AccountsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $AccountsTable> {
   $$AccountsTableAnnotationComposer({
     required super.$db,
     required super.$table,
@@ -3570,17 +4264,23 @@ class $$AccountsTableAnnotationComposer extends Composer<_$AppDatabase, $Account
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
-  GeneratedColumn<String> get id => $composableBuilder(column: $table.id, builder: (column) => column);
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
 
-  GeneratedColumn<String> get userId => $composableBuilder(column: $table.userId, builder: (column) => column);
+  GeneratedColumn<String> get userId =>
+      $composableBuilder(column: $table.userId, builder: (column) => column);
 
-  GeneratedColumn<String> get username => $composableBuilder(column: $table.username, builder: (column) => column);
+  GeneratedColumn<String> get username =>
+      $composableBuilder(column: $table.username, builder: (column) => column);
 
-  GeneratedColumn<String> get domain => $composableBuilder(column: $table.domain, builder: (column) => column);
+  GeneratedColumn<String> get domain =>
+      $composableBuilder(column: $table.domain, builder: (column) => column);
 
-  GeneratedColumn<String> get apiBase => $composableBuilder(column: $table.apiBase, builder: (column) => column);
+  GeneratedColumn<String> get apiBase =>
+      $composableBuilder(column: $table.apiBase, builder: (column) => column);
 
-  GeneratedColumn<int> get lastSeq => $composableBuilder(column: $table.lastSeq, builder: (column) => column);
+  GeneratedColumn<int> get lastSeq =>
+      $composableBuilder(column: $table.lastSeq, builder: (column) => column);
 }
 
 class $$AccountsTableTableManager
@@ -3594,7 +4294,10 @@ class $$AccountsTableTableManager
           $$AccountsTableAnnotationComposer,
           $$AccountsTableCreateCompanionBuilder,
           $$AccountsTableUpdateCompanionBuilder,
-          (AccountRow, BaseReferences<_$AppDatabase, $AccountsTable, AccountRow>),
+          (
+            AccountRow,
+            BaseReferences<_$AppDatabase, $AccountsTable, AccountRow>,
+          ),
           AccountRow,
           PrefetchHooks Function()
         > {
@@ -3603,9 +4306,12 @@ class $$AccountsTableTableManager
         TableManagerState(
           db: db,
           table: table,
-          createFilteringComposer: () => $$AccountsTableFilterComposer($db: db, $table: table),
-          createOrderingComposer: () => $$AccountsTableOrderingComposer($db: db, $table: table),
-          createComputedFieldComposer: () => $$AccountsTableAnnotationComposer($db: db, $table: table),
+          createFilteringComposer: () =>
+              $$AccountsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$AccountsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$AccountsTableAnnotationComposer($db: db, $table: table),
           updateCompanionCallback:
               ({
                 Value<String> id = const Value.absent(),
@@ -3646,7 +4352,11 @@ class $$AccountsTableTableManager
               .map(
                 (e) => (
                   e.readTable<$AccountsTable, AccountRow>(table),
-                  BaseReferences<_$AppDatabase, $AccountsTable, AccountRow>(db, table, e),
+                  BaseReferences<_$AppDatabase, $AccountsTable, AccountRow>(
+                    db,
+                    table,
+                    e,
+                  ),
                 ),
               )
               .toList(),
@@ -3730,74 +4440,124 @@ class $$ChatsTableFilterComposer extends Composer<_$AppDatabase, $ChatsTable> {
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
-  ColumnFilters<String> get accountId =>
-      $composableBuilder(column: $table.accountId, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get accountId => $composableBuilder(
+    column: $table.accountId,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get id => $composableBuilder(column: $table.id, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get type => $composableBuilder(column: $table.type, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get type => $composableBuilder(
+    column: $table.type,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get title =>
-      $composableBuilder(column: $table.title, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get peerId =>
-      $composableBuilder(column: $table.peerId, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get peerId => $composableBuilder(
+    column: $table.peerId,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get peerAddress =>
-      $composableBuilder(column: $table.peerAddress, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get peerAddress => $composableBuilder(
+    column: $table.peerAddress,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get peerName =>
-      $composableBuilder(column: $table.peerName, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get peerName => $composableBuilder(
+    column: $table.peerName,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<int> get lastChatSeq =>
-      $composableBuilder(column: $table.lastChatSeq, builder: (column) => ColumnFilters(column));
+  ColumnFilters<int> get lastChatSeq => $composableBuilder(
+    column: $table.lastChatSeq,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<int> get readUpTo =>
-      $composableBuilder(column: $table.readUpTo, builder: (column) => ColumnFilters(column));
+  ColumnFilters<int> get readUpTo => $composableBuilder(
+    column: $table.readUpTo,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<int> get peerReadUpTo =>
-      $composableBuilder(column: $table.peerReadUpTo, builder: (column) => ColumnFilters(column));
+  ColumnFilters<int> get peerReadUpTo => $composableBuilder(
+    column: $table.peerReadUpTo,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<int> get unread =>
-      $composableBuilder(column: $table.unread, builder: (column) => ColumnFilters(column));
+  ColumnFilters<int> get unread => $composableBuilder(
+    column: $table.unread,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<int> get unreadMentions =>
-      $composableBuilder(column: $table.unreadMentions, builder: (column) => ColumnFilters(column));
+  ColumnFilters<int> get unreadMentions => $composableBuilder(
+    column: $table.unreadMentions,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<bool> get pinned =>
-      $composableBuilder(column: $table.pinned, builder: (column) => ColumnFilters(column));
+  ColumnFilters<bool> get pinned => $composableBuilder(
+    column: $table.pinned,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get role => $composableBuilder(column: $table.role, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get role => $composableBuilder(
+    column: $table.role,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get lastText =>
-      $composableBuilder(column: $table.lastText, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get lastText => $composableBuilder(
+    column: $table.lastText,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<int> get lastAt =>
-      $composableBuilder(column: $table.lastAt, builder: (column) => ColumnFilters(column));
+  ColumnFilters<int> get lastAt => $composableBuilder(
+    column: $table.lastAt,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get about =>
-      $composableBuilder(column: $table.about, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get about => $composableBuilder(
+    column: $table.about,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get avatarMedia =>
-      $composableBuilder(column: $table.avatarMedia, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get avatarMedia => $composableBuilder(
+    column: $table.avatarMedia,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get peerAvatar =>
-      $composableBuilder(column: $table.peerAvatar, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get peerAvatar => $composableBuilder(
+    column: $table.peerAvatar,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<int> get memberCount =>
-      $composableBuilder(column: $table.memberCount, builder: (column) => ColumnFilters(column));
+  ColumnFilters<int> get memberCount => $composableBuilder(
+    column: $table.memberCount,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<int> get mutedUntil =>
-      $composableBuilder(column: $table.mutedUntil, builder: (column) => ColumnFilters(column));
+  ColumnFilters<int> get mutedUntil => $composableBuilder(
+    column: $table.mutedUntil,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<bool> get archived =>
-      $composableBuilder(column: $table.archived, builder: (column) => ColumnFilters(column));
+  ColumnFilters<bool> get archived => $composableBuilder(
+    column: $table.archived,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get lastSenderId =>
-      $composableBuilder(column: $table.lastSenderId, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get lastSenderId => $composableBuilder(
+    column: $table.lastSenderId,
+    builder: (column) => ColumnFilters(column),
+  );
 }
 
-class $$ChatsTableOrderingComposer extends Composer<_$AppDatabase, $ChatsTable> {
+class $$ChatsTableOrderingComposer
+    extends Composer<_$AppDatabase, $ChatsTable> {
   $$ChatsTableOrderingComposer({
     required super.$db,
     required super.$table,
@@ -3805,76 +4565,124 @@ class $$ChatsTableOrderingComposer extends Composer<_$AppDatabase, $ChatsTable> 
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
-  ColumnOrderings<String> get accountId =>
-      $composableBuilder(column: $table.accountId, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get accountId => $composableBuilder(
+    column: $table.accountId,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get id => $composableBuilder(column: $table.id, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get type =>
-      $composableBuilder(column: $table.type, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get type => $composableBuilder(
+    column: $table.type,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get title =>
-      $composableBuilder(column: $table.title, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get peerId =>
-      $composableBuilder(column: $table.peerId, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get peerId => $composableBuilder(
+    column: $table.peerId,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get peerAddress =>
-      $composableBuilder(column: $table.peerAddress, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get peerAddress => $composableBuilder(
+    column: $table.peerAddress,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get peerName =>
-      $composableBuilder(column: $table.peerName, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get peerName => $composableBuilder(
+    column: $table.peerName,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<int> get lastChatSeq =>
-      $composableBuilder(column: $table.lastChatSeq, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<int> get lastChatSeq => $composableBuilder(
+    column: $table.lastChatSeq,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<int> get readUpTo =>
-      $composableBuilder(column: $table.readUpTo, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<int> get readUpTo => $composableBuilder(
+    column: $table.readUpTo,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<int> get peerReadUpTo =>
-      $composableBuilder(column: $table.peerReadUpTo, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<int> get peerReadUpTo => $composableBuilder(
+    column: $table.peerReadUpTo,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<int> get unread =>
-      $composableBuilder(column: $table.unread, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<int> get unread => $composableBuilder(
+    column: $table.unread,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<int> get unreadMentions =>
-      $composableBuilder(column: $table.unreadMentions, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<int> get unreadMentions => $composableBuilder(
+    column: $table.unreadMentions,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<bool> get pinned =>
-      $composableBuilder(column: $table.pinned, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<bool> get pinned => $composableBuilder(
+    column: $table.pinned,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get role =>
-      $composableBuilder(column: $table.role, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get role => $composableBuilder(
+    column: $table.role,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get lastText =>
-      $composableBuilder(column: $table.lastText, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get lastText => $composableBuilder(
+    column: $table.lastText,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<int> get lastAt =>
-      $composableBuilder(column: $table.lastAt, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<int> get lastAt => $composableBuilder(
+    column: $table.lastAt,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get about =>
-      $composableBuilder(column: $table.about, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get about => $composableBuilder(
+    column: $table.about,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get avatarMedia =>
-      $composableBuilder(column: $table.avatarMedia, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get avatarMedia => $composableBuilder(
+    column: $table.avatarMedia,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get peerAvatar =>
-      $composableBuilder(column: $table.peerAvatar, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get peerAvatar => $composableBuilder(
+    column: $table.peerAvatar,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<int> get memberCount =>
-      $composableBuilder(column: $table.memberCount, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<int> get memberCount => $composableBuilder(
+    column: $table.memberCount,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<int> get mutedUntil =>
-      $composableBuilder(column: $table.mutedUntil, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<int> get mutedUntil => $composableBuilder(
+    column: $table.mutedUntil,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<bool> get archived =>
-      $composableBuilder(column: $table.archived, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<bool> get archived => $composableBuilder(
+    column: $table.archived,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get lastSenderId =>
-      $composableBuilder(column: $table.lastSenderId, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get lastSenderId => $composableBuilder(
+    column: $table.lastSenderId,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
-class $$ChatsTableAnnotationComposer extends Composer<_$AppDatabase, $ChatsTable> {
+class $$ChatsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $ChatsTable> {
   $$ChatsTableAnnotationComposer({
     required super.$db,
     required super.$table,
@@ -3882,55 +4690,92 @@ class $$ChatsTableAnnotationComposer extends Composer<_$AppDatabase, $ChatsTable
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
-  GeneratedColumn<String> get accountId => $composableBuilder(column: $table.accountId, builder: (column) => column);
+  GeneratedColumn<String> get accountId =>
+      $composableBuilder(column: $table.accountId, builder: (column) => column);
 
-  GeneratedColumn<String> get id => $composableBuilder(column: $table.id, builder: (column) => column);
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
 
-  GeneratedColumn<String> get type => $composableBuilder(column: $table.type, builder: (column) => column);
+  GeneratedColumn<String> get type =>
+      $composableBuilder(column: $table.type, builder: (column) => column);
 
-  GeneratedColumn<String> get title => $composableBuilder(column: $table.title, builder: (column) => column);
+  GeneratedColumn<String> get title =>
+      $composableBuilder(column: $table.title, builder: (column) => column);
 
-  GeneratedColumn<String> get peerId => $composableBuilder(column: $table.peerId, builder: (column) => column);
+  GeneratedColumn<String> get peerId =>
+      $composableBuilder(column: $table.peerId, builder: (column) => column);
 
-  GeneratedColumn<String> get peerAddress =>
-      $composableBuilder(column: $table.peerAddress, builder: (column) => column);
+  GeneratedColumn<String> get peerAddress => $composableBuilder(
+    column: $table.peerAddress,
+    builder: (column) => column,
+  );
 
-  GeneratedColumn<String> get peerName => $composableBuilder(column: $table.peerName, builder: (column) => column);
+  GeneratedColumn<String> get peerName =>
+      $composableBuilder(column: $table.peerName, builder: (column) => column);
 
-  GeneratedColumn<int> get lastChatSeq => $composableBuilder(column: $table.lastChatSeq, builder: (column) => column);
+  GeneratedColumn<int> get lastChatSeq => $composableBuilder(
+    column: $table.lastChatSeq,
+    builder: (column) => column,
+  );
 
-  GeneratedColumn<int> get readUpTo => $composableBuilder(column: $table.readUpTo, builder: (column) => column);
+  GeneratedColumn<int> get readUpTo =>
+      $composableBuilder(column: $table.readUpTo, builder: (column) => column);
 
-  GeneratedColumn<int> get peerReadUpTo => $composableBuilder(column: $table.peerReadUpTo, builder: (column) => column);
+  GeneratedColumn<int> get peerReadUpTo => $composableBuilder(
+    column: $table.peerReadUpTo,
+    builder: (column) => column,
+  );
 
-  GeneratedColumn<int> get unread => $composableBuilder(column: $table.unread, builder: (column) => column);
+  GeneratedColumn<int> get unread =>
+      $composableBuilder(column: $table.unread, builder: (column) => column);
 
-  GeneratedColumn<int> get unreadMentions =>
-      $composableBuilder(column: $table.unreadMentions, builder: (column) => column);
+  GeneratedColumn<int> get unreadMentions => $composableBuilder(
+    column: $table.unreadMentions,
+    builder: (column) => column,
+  );
 
-  GeneratedColumn<bool> get pinned => $composableBuilder(column: $table.pinned, builder: (column) => column);
+  GeneratedColumn<bool> get pinned =>
+      $composableBuilder(column: $table.pinned, builder: (column) => column);
 
-  GeneratedColumn<String> get role => $composableBuilder(column: $table.role, builder: (column) => column);
+  GeneratedColumn<String> get role =>
+      $composableBuilder(column: $table.role, builder: (column) => column);
 
-  GeneratedColumn<String> get lastText => $composableBuilder(column: $table.lastText, builder: (column) => column);
+  GeneratedColumn<String> get lastText =>
+      $composableBuilder(column: $table.lastText, builder: (column) => column);
 
-  GeneratedColumn<int> get lastAt => $composableBuilder(column: $table.lastAt, builder: (column) => column);
+  GeneratedColumn<int> get lastAt =>
+      $composableBuilder(column: $table.lastAt, builder: (column) => column);
 
-  GeneratedColumn<String> get about => $composableBuilder(column: $table.about, builder: (column) => column);
+  GeneratedColumn<String> get about =>
+      $composableBuilder(column: $table.about, builder: (column) => column);
 
-  GeneratedColumn<String> get avatarMedia =>
-      $composableBuilder(column: $table.avatarMedia, builder: (column) => column);
+  GeneratedColumn<String> get avatarMedia => $composableBuilder(
+    column: $table.avatarMedia,
+    builder: (column) => column,
+  );
 
-  GeneratedColumn<String> get peerAvatar => $composableBuilder(column: $table.peerAvatar, builder: (column) => column);
+  GeneratedColumn<String> get peerAvatar => $composableBuilder(
+    column: $table.peerAvatar,
+    builder: (column) => column,
+  );
 
-  GeneratedColumn<int> get memberCount => $composableBuilder(column: $table.memberCount, builder: (column) => column);
+  GeneratedColumn<int> get memberCount => $composableBuilder(
+    column: $table.memberCount,
+    builder: (column) => column,
+  );
 
-  GeneratedColumn<int> get mutedUntil => $composableBuilder(column: $table.mutedUntil, builder: (column) => column);
+  GeneratedColumn<int> get mutedUntil => $composableBuilder(
+    column: $table.mutedUntil,
+    builder: (column) => column,
+  );
 
-  GeneratedColumn<bool> get archived => $composableBuilder(column: $table.archived, builder: (column) => column);
+  GeneratedColumn<bool> get archived =>
+      $composableBuilder(column: $table.archived, builder: (column) => column);
 
-  GeneratedColumn<String> get lastSenderId =>
-      $composableBuilder(column: $table.lastSenderId, builder: (column) => column);
+  GeneratedColumn<String> get lastSenderId => $composableBuilder(
+    column: $table.lastSenderId,
+    builder: (column) => column,
+  );
 }
 
 class $$ChatsTableTableManager
@@ -3953,9 +4798,12 @@ class $$ChatsTableTableManager
         TableManagerState(
           db: db,
           table: table,
-          createFilteringComposer: () => $$ChatsTableFilterComposer($db: db, $table: table),
-          createOrderingComposer: () => $$ChatsTableOrderingComposer($db: db, $table: table),
-          createComputedFieldComposer: () => $$ChatsTableAnnotationComposer($db: db, $table: table),
+          createFilteringComposer: () =>
+              $$ChatsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ChatsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ChatsTableAnnotationComposer($db: db, $table: table),
           updateCompanionCallback:
               ({
                 Value<String> accountId = const Value.absent(),
@@ -4064,7 +4912,11 @@ class $$ChatsTableTableManager
               .map(
                 (e) => (
                   e.readTable<$ChatsTable, ChatRow>(table),
-                  BaseReferences<_$AppDatabase, $ChatsTable, ChatRow>(db, table, e),
+                  BaseReferences<_$AppDatabase, $ChatsTable, ChatRow>(
+                    db,
+                    table,
+                    e,
+                  ),
                 ),
               )
               .toList(),
@@ -4130,7 +4982,8 @@ typedef $$MessagesTableUpdateCompanionBuilder = MessagesCompanion Function({
   Value<int> rowid,
 });
 
-class $$MessagesTableFilterComposer extends Composer<_$AppDatabase, $MessagesTable> {
+class $$MessagesTableFilterComposer
+    extends Composer<_$AppDatabase, $MessagesTable> {
   $$MessagesTableFilterComposer({
     required super.$db,
     required super.$table,
@@ -4138,61 +4991,99 @@ class $$MessagesTableFilterComposer extends Composer<_$AppDatabase, $MessagesTab
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
-  ColumnFilters<String> get accountId =>
-      $composableBuilder(column: $table.accountId, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get accountId => $composableBuilder(
+    column: $table.accountId,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get clientMsgId =>
-      $composableBuilder(column: $table.clientMsgId, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get clientMsgId => $composableBuilder(
+    column: $table.clientMsgId,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get id => $composableBuilder(column: $table.id, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get chatId =>
-      $composableBuilder(column: $table.chatId, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get chatId => $composableBuilder(
+    column: $table.chatId,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<int> get chatSeq =>
-      $composableBuilder(column: $table.chatSeq, builder: (column) => ColumnFilters(column));
+  ColumnFilters<int> get chatSeq => $composableBuilder(
+    column: $table.chatSeq,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get senderId =>
-      $composableBuilder(column: $table.senderId, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get senderId => $composableBuilder(
+    column: $table.senderId,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get sender =>
-      $composableBuilder(column: $table.sender, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get sender => $composableBuilder(
+    column: $table.sender,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<int> get createdAt =>
-      $composableBuilder(column: $table.createdAt, builder: (column) => ColumnFilters(column));
+  ColumnFilters<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<int> get editedAt =>
-      $composableBuilder(column: $table.editedAt, builder: (column) => ColumnFilters(column));
+  ColumnFilters<int> get editedAt => $composableBuilder(
+    column: $table.editedAt,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<int> get revision =>
-      $composableBuilder(column: $table.revision, builder: (column) => ColumnFilters(column));
+  ColumnFilters<int> get revision => $composableBuilder(
+    column: $table.revision,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<bool> get deleted =>
-      $composableBuilder(column: $table.deleted, builder: (column) => ColumnFilters(column));
+  ColumnFilters<bool> get deleted => $composableBuilder(
+    column: $table.deleted,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get content =>
-      $composableBuilder(column: $table.content, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get content => $composableBuilder(
+    column: $table.content,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get reactions =>
-      $composableBuilder(column: $table.reactions, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get reactions => $composableBuilder(
+    column: $table.reactions,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<int> get status =>
-      $composableBuilder(column: $table.status, builder: (column) => ColumnFilters(column));
+  ColumnFilters<int> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get replyTo =>
-      $composableBuilder(column: $table.replyTo, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get replyTo => $composableBuilder(
+    column: $table.replyTo,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get reactedBy =>
-      $composableBuilder(column: $table.reactedBy, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get reactedBy => $composableBuilder(
+    column: $table.reactedBy,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get attachments =>
-      $composableBuilder(column: $table.attachments, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get attachments => $composableBuilder(
+    column: $table.attachments,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get error =>
-      $composableBuilder(column: $table.error, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get error => $composableBuilder(
+    column: $table.error,
+    builder: (column) => ColumnFilters(column),
+  );
 }
 
-class $$MessagesTableOrderingComposer extends Composer<_$AppDatabase, $MessagesTable> {
+class $$MessagesTableOrderingComposer
+    extends Composer<_$AppDatabase, $MessagesTable> {
   $$MessagesTableOrderingComposer({
     required super.$db,
     required super.$table,
@@ -4200,61 +5091,99 @@ class $$MessagesTableOrderingComposer extends Composer<_$AppDatabase, $MessagesT
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
-  ColumnOrderings<String> get accountId =>
-      $composableBuilder(column: $table.accountId, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get accountId => $composableBuilder(
+    column: $table.accountId,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get clientMsgId =>
-      $composableBuilder(column: $table.clientMsgId, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get clientMsgId => $composableBuilder(
+    column: $table.clientMsgId,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get id => $composableBuilder(column: $table.id, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get chatId =>
-      $composableBuilder(column: $table.chatId, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get chatId => $composableBuilder(
+    column: $table.chatId,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<int> get chatSeq =>
-      $composableBuilder(column: $table.chatSeq, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<int> get chatSeq => $composableBuilder(
+    column: $table.chatSeq,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get senderId =>
-      $composableBuilder(column: $table.senderId, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get senderId => $composableBuilder(
+    column: $table.senderId,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get sender =>
-      $composableBuilder(column: $table.sender, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get sender => $composableBuilder(
+    column: $table.sender,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<int> get createdAt =>
-      $composableBuilder(column: $table.createdAt, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<int> get editedAt =>
-      $composableBuilder(column: $table.editedAt, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<int> get editedAt => $composableBuilder(
+    column: $table.editedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<int> get revision =>
-      $composableBuilder(column: $table.revision, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<int> get revision => $composableBuilder(
+    column: $table.revision,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<bool> get deleted =>
-      $composableBuilder(column: $table.deleted, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<bool> get deleted => $composableBuilder(
+    column: $table.deleted,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get content =>
-      $composableBuilder(column: $table.content, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get content => $composableBuilder(
+    column: $table.content,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get reactions =>
-      $composableBuilder(column: $table.reactions, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get reactions => $composableBuilder(
+    column: $table.reactions,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<int> get status =>
-      $composableBuilder(column: $table.status, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<int> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get replyTo =>
-      $composableBuilder(column: $table.replyTo, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get replyTo => $composableBuilder(
+    column: $table.replyTo,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get reactedBy =>
-      $composableBuilder(column: $table.reactedBy, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get reactedBy => $composableBuilder(
+    column: $table.reactedBy,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get attachments =>
-      $composableBuilder(column: $table.attachments, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get attachments => $composableBuilder(
+    column: $table.attachments,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get error =>
-      $composableBuilder(column: $table.error, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get error => $composableBuilder(
+    column: $table.error,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
-class $$MessagesTableAnnotationComposer extends Composer<_$AppDatabase, $MessagesTable> {
+class $$MessagesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $MessagesTable> {
   $$MessagesTableAnnotationComposer({
     required super.$db,
     required super.$table,
@@ -4262,43 +5191,63 @@ class $$MessagesTableAnnotationComposer extends Composer<_$AppDatabase, $Message
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
-  GeneratedColumn<String> get accountId => $composableBuilder(column: $table.accountId, builder: (column) => column);
+  GeneratedColumn<String> get accountId =>
+      $composableBuilder(column: $table.accountId, builder: (column) => column);
 
-  GeneratedColumn<String> get clientMsgId =>
-      $composableBuilder(column: $table.clientMsgId, builder: (column) => column);
+  GeneratedColumn<String> get clientMsgId => $composableBuilder(
+    column: $table.clientMsgId,
+    builder: (column) => column,
+  );
 
-  GeneratedColumn<String> get id => $composableBuilder(column: $table.id, builder: (column) => column);
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
 
-  GeneratedColumn<String> get chatId => $composableBuilder(column: $table.chatId, builder: (column) => column);
+  GeneratedColumn<String> get chatId =>
+      $composableBuilder(column: $table.chatId, builder: (column) => column);
 
-  GeneratedColumn<int> get chatSeq => $composableBuilder(column: $table.chatSeq, builder: (column) => column);
+  GeneratedColumn<int> get chatSeq =>
+      $composableBuilder(column: $table.chatSeq, builder: (column) => column);
 
-  GeneratedColumn<String> get senderId => $composableBuilder(column: $table.senderId, builder: (column) => column);
+  GeneratedColumn<String> get senderId =>
+      $composableBuilder(column: $table.senderId, builder: (column) => column);
 
-  GeneratedColumn<String> get sender => $composableBuilder(column: $table.sender, builder: (column) => column);
+  GeneratedColumn<String> get sender =>
+      $composableBuilder(column: $table.sender, builder: (column) => column);
 
-  GeneratedColumn<int> get createdAt => $composableBuilder(column: $table.createdAt, builder: (column) => column);
+  GeneratedColumn<int> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
 
-  GeneratedColumn<int> get editedAt => $composableBuilder(column: $table.editedAt, builder: (column) => column);
+  GeneratedColumn<int> get editedAt =>
+      $composableBuilder(column: $table.editedAt, builder: (column) => column);
 
-  GeneratedColumn<int> get revision => $composableBuilder(column: $table.revision, builder: (column) => column);
+  GeneratedColumn<int> get revision =>
+      $composableBuilder(column: $table.revision, builder: (column) => column);
 
-  GeneratedColumn<bool> get deleted => $composableBuilder(column: $table.deleted, builder: (column) => column);
+  GeneratedColumn<bool> get deleted =>
+      $composableBuilder(column: $table.deleted, builder: (column) => column);
 
-  GeneratedColumn<String> get content => $composableBuilder(column: $table.content, builder: (column) => column);
+  GeneratedColumn<String> get content =>
+      $composableBuilder(column: $table.content, builder: (column) => column);
 
-  GeneratedColumn<String> get reactions => $composableBuilder(column: $table.reactions, builder: (column) => column);
+  GeneratedColumn<String> get reactions =>
+      $composableBuilder(column: $table.reactions, builder: (column) => column);
 
-  GeneratedColumn<int> get status => $composableBuilder(column: $table.status, builder: (column) => column);
+  GeneratedColumn<int> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
 
-  GeneratedColumn<String> get replyTo => $composableBuilder(column: $table.replyTo, builder: (column) => column);
+  GeneratedColumn<String> get replyTo =>
+      $composableBuilder(column: $table.replyTo, builder: (column) => column);
 
-  GeneratedColumn<String> get reactedBy => $composableBuilder(column: $table.reactedBy, builder: (column) => column);
+  GeneratedColumn<String> get reactedBy =>
+      $composableBuilder(column: $table.reactedBy, builder: (column) => column);
 
-  GeneratedColumn<String> get attachments =>
-      $composableBuilder(column: $table.attachments, builder: (column) => column);
+  GeneratedColumn<String> get attachments => $composableBuilder(
+    column: $table.attachments,
+    builder: (column) => column,
+  );
 
-  GeneratedColumn<String> get error => $composableBuilder(column: $table.error, builder: (column) => column);
+  GeneratedColumn<String> get error =>
+      $composableBuilder(column: $table.error, builder: (column) => column);
 }
 
 class $$MessagesTableTableManager
@@ -4312,7 +5261,10 @@ class $$MessagesTableTableManager
           $$MessagesTableAnnotationComposer,
           $$MessagesTableCreateCompanionBuilder,
           $$MessagesTableUpdateCompanionBuilder,
-          (MessageRow, BaseReferences<_$AppDatabase, $MessagesTable, MessageRow>),
+          (
+            MessageRow,
+            BaseReferences<_$AppDatabase, $MessagesTable, MessageRow>,
+          ),
           MessageRow,
           PrefetchHooks Function()
         > {
@@ -4321,9 +5273,12 @@ class $$MessagesTableTableManager
         TableManagerState(
           db: db,
           table: table,
-          createFilteringComposer: () => $$MessagesTableFilterComposer($db: db, $table: table),
-          createOrderingComposer: () => $$MessagesTableOrderingComposer($db: db, $table: table),
-          createComputedFieldComposer: () => $$MessagesTableAnnotationComposer($db: db, $table: table),
+          createFilteringComposer: () =>
+              $$MessagesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$MessagesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$MessagesTableAnnotationComposer($db: db, $table: table),
           updateCompanionCallback:
               ({
                 Value<String> accountId = const Value.absent(),
@@ -4412,7 +5367,11 @@ class $$MessagesTableTableManager
               .map(
                 (e) => (
                   e.readTable<$MessagesTable, MessageRow>(table),
-                  BaseReferences<_$AppDatabase, $MessagesTable, MessageRow>(db, table, e),
+                  BaseReferences<_$AppDatabase, $MessagesTable, MessageRow>(
+                    db,
+                    table,
+                    e,
+                  ),
                 ),
               )
               .toList(),
@@ -4456,7 +5415,8 @@ typedef $$OutboxTableUpdateCompanionBuilder = OutboxCompanion Function({
   Value<int> rowid,
 });
 
-class $$OutboxTableFilterComposer extends Composer<_$AppDatabase, $OutboxTable> {
+class $$OutboxTableFilterComposer
+    extends Composer<_$AppDatabase, $OutboxTable> {
   $$OutboxTableFilterComposer({
     required super.$db,
     required super.$table,
@@ -4464,29 +5424,44 @@ class $$OutboxTableFilterComposer extends Composer<_$AppDatabase, $OutboxTable> 
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
-  ColumnFilters<String> get accountId =>
-      $composableBuilder(column: $table.accountId, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get accountId => $composableBuilder(
+    column: $table.accountId,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get clientMsgId =>
-      $composableBuilder(column: $table.clientMsgId, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get clientMsgId => $composableBuilder(
+    column: $table.clientMsgId,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get chatId =>
-      $composableBuilder(column: $table.chatId, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get chatId => $composableBuilder(
+    column: $table.chatId,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get content =>
-      $composableBuilder(column: $table.content, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get content => $composableBuilder(
+    column: $table.content,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get replyTo =>
-      $composableBuilder(column: $table.replyTo, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get replyTo => $composableBuilder(
+    column: $table.replyTo,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<int> get attempts =>
-      $composableBuilder(column: $table.attempts, builder: (column) => ColumnFilters(column));
+  ColumnFilters<int> get attempts => $composableBuilder(
+    column: $table.attempts,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<int> get nextAttemptAt =>
-      $composableBuilder(column: $table.nextAttemptAt, builder: (column) => ColumnFilters(column));
+  ColumnFilters<int> get nextAttemptAt => $composableBuilder(
+    column: $table.nextAttemptAt,
+    builder: (column) => ColumnFilters(column),
+  );
 }
 
-class $$OutboxTableOrderingComposer extends Composer<_$AppDatabase, $OutboxTable> {
+class $$OutboxTableOrderingComposer
+    extends Composer<_$AppDatabase, $OutboxTable> {
   $$OutboxTableOrderingComposer({
     required super.$db,
     required super.$table,
@@ -4494,29 +5469,44 @@ class $$OutboxTableOrderingComposer extends Composer<_$AppDatabase, $OutboxTable
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
-  ColumnOrderings<String> get accountId =>
-      $composableBuilder(column: $table.accountId, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get accountId => $composableBuilder(
+    column: $table.accountId,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get clientMsgId =>
-      $composableBuilder(column: $table.clientMsgId, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get clientMsgId => $composableBuilder(
+    column: $table.clientMsgId,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get chatId =>
-      $composableBuilder(column: $table.chatId, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get chatId => $composableBuilder(
+    column: $table.chatId,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get content =>
-      $composableBuilder(column: $table.content, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get content => $composableBuilder(
+    column: $table.content,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get replyTo =>
-      $composableBuilder(column: $table.replyTo, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get replyTo => $composableBuilder(
+    column: $table.replyTo,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<int> get attempts =>
-      $composableBuilder(column: $table.attempts, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<int> get attempts => $composableBuilder(
+    column: $table.attempts,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<int> get nextAttemptAt =>
-      $composableBuilder(column: $table.nextAttemptAt, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<int> get nextAttemptAt => $composableBuilder(
+    column: $table.nextAttemptAt,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
-class $$OutboxTableAnnotationComposer extends Composer<_$AppDatabase, $OutboxTable> {
+class $$OutboxTableAnnotationComposer
+    extends Composer<_$AppDatabase, $OutboxTable> {
   $$OutboxTableAnnotationComposer({
     required super.$db,
     required super.$table,
@@ -4524,21 +5514,30 @@ class $$OutboxTableAnnotationComposer extends Composer<_$AppDatabase, $OutboxTab
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
-  GeneratedColumn<String> get accountId => $composableBuilder(column: $table.accountId, builder: (column) => column);
+  GeneratedColumn<String> get accountId =>
+      $composableBuilder(column: $table.accountId, builder: (column) => column);
 
-  GeneratedColumn<String> get clientMsgId =>
-      $composableBuilder(column: $table.clientMsgId, builder: (column) => column);
+  GeneratedColumn<String> get clientMsgId => $composableBuilder(
+    column: $table.clientMsgId,
+    builder: (column) => column,
+  );
 
-  GeneratedColumn<String> get chatId => $composableBuilder(column: $table.chatId, builder: (column) => column);
+  GeneratedColumn<String> get chatId =>
+      $composableBuilder(column: $table.chatId, builder: (column) => column);
 
-  GeneratedColumn<String> get content => $composableBuilder(column: $table.content, builder: (column) => column);
+  GeneratedColumn<String> get content =>
+      $composableBuilder(column: $table.content, builder: (column) => column);
 
-  GeneratedColumn<String> get replyTo => $composableBuilder(column: $table.replyTo, builder: (column) => column);
+  GeneratedColumn<String> get replyTo =>
+      $composableBuilder(column: $table.replyTo, builder: (column) => column);
 
-  GeneratedColumn<int> get attempts => $composableBuilder(column: $table.attempts, builder: (column) => column);
+  GeneratedColumn<int> get attempts =>
+      $composableBuilder(column: $table.attempts, builder: (column) => column);
 
-  GeneratedColumn<int> get nextAttemptAt =>
-      $composableBuilder(column: $table.nextAttemptAt, builder: (column) => column);
+  GeneratedColumn<int> get nextAttemptAt => $composableBuilder(
+    column: $table.nextAttemptAt,
+    builder: (column) => column,
+  );
 }
 
 class $$OutboxTableTableManager
@@ -4561,9 +5560,12 @@ class $$OutboxTableTableManager
         TableManagerState(
           db: db,
           table: table,
-          createFilteringComposer: () => $$OutboxTableFilterComposer($db: db, $table: table),
-          createOrderingComposer: () => $$OutboxTableOrderingComposer($db: db, $table: table),
-          createComputedFieldComposer: () => $$OutboxTableAnnotationComposer($db: db, $table: table),
+          createFilteringComposer: () =>
+              $$OutboxTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$OutboxTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$OutboxTableAnnotationComposer($db: db, $table: table),
           updateCompanionCallback:
               ({
                 Value<String> accountId = const Value.absent(),
@@ -4608,7 +5610,11 @@ class $$OutboxTableTableManager
               .map(
                 (e) => (
                   e.readTable<$OutboxTable, OutboxRow>(table),
-                  BaseReferences<_$AppDatabase, $OutboxTable, OutboxRow>(db, table, e),
+                  BaseReferences<_$AppDatabase, $OutboxTable, OutboxRow>(
+                    db,
+                    table,
+                    e,
+                  ),
                 ),
               )
               .toList(),
@@ -4646,7 +5652,8 @@ typedef $$DraftsTableUpdateCompanionBuilder = DraftsCompanion Function({
   Value<int> rowid,
 });
 
-class $$DraftsTableFilterComposer extends Composer<_$AppDatabase, $DraftsTable> {
+class $$DraftsTableFilterComposer
+    extends Composer<_$AppDatabase, $DraftsTable> {
   $$DraftsTableFilterComposer({
     required super.$db,
     required super.$table,
@@ -4654,19 +5661,29 @@ class $$DraftsTableFilterComposer extends Composer<_$AppDatabase, $DraftsTable> 
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
-  ColumnFilters<String> get accountId =>
-      $composableBuilder(column: $table.accountId, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get accountId => $composableBuilder(
+    column: $table.accountId,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get chatId =>
-      $composableBuilder(column: $table.chatId, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get chatId => $composableBuilder(
+    column: $table.chatId,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get body => $composableBuilder(column: $table.body, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get body => $composableBuilder(
+    column: $table.body,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<int> get updatedAt =>
-      $composableBuilder(column: $table.updatedAt, builder: (column) => ColumnFilters(column));
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
 }
 
-class $$DraftsTableOrderingComposer extends Composer<_$AppDatabase, $DraftsTable> {
+class $$DraftsTableOrderingComposer
+    extends Composer<_$AppDatabase, $DraftsTable> {
   $$DraftsTableOrderingComposer({
     required super.$db,
     required super.$table,
@@ -4674,20 +5691,29 @@ class $$DraftsTableOrderingComposer extends Composer<_$AppDatabase, $DraftsTable
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
-  ColumnOrderings<String> get accountId =>
-      $composableBuilder(column: $table.accountId, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get accountId => $composableBuilder(
+    column: $table.accountId,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get chatId =>
-      $composableBuilder(column: $table.chatId, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get chatId => $composableBuilder(
+    column: $table.chatId,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get body =>
-      $composableBuilder(column: $table.body, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get body => $composableBuilder(
+    column: $table.body,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<int> get updatedAt =>
-      $composableBuilder(column: $table.updatedAt, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
-class $$DraftsTableAnnotationComposer extends Composer<_$AppDatabase, $DraftsTable> {
+class $$DraftsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $DraftsTable> {
   $$DraftsTableAnnotationComposer({
     required super.$db,
     required super.$table,
@@ -4695,13 +5721,17 @@ class $$DraftsTableAnnotationComposer extends Composer<_$AppDatabase, $DraftsTab
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
-  GeneratedColumn<String> get accountId => $composableBuilder(column: $table.accountId, builder: (column) => column);
+  GeneratedColumn<String> get accountId =>
+      $composableBuilder(column: $table.accountId, builder: (column) => column);
 
-  GeneratedColumn<String> get chatId => $composableBuilder(column: $table.chatId, builder: (column) => column);
+  GeneratedColumn<String> get chatId =>
+      $composableBuilder(column: $table.chatId, builder: (column) => column);
 
-  GeneratedColumn<String> get body => $composableBuilder(column: $table.body, builder: (column) => column);
+  GeneratedColumn<String> get body =>
+      $composableBuilder(column: $table.body, builder: (column) => column);
 
-  GeneratedColumn<int> get updatedAt => $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
 }
 
 class $$DraftsTableTableManager
@@ -4724,16 +5754,26 @@ class $$DraftsTableTableManager
         TableManagerState(
           db: db,
           table: table,
-          createFilteringComposer: () => $$DraftsTableFilterComposer($db: db, $table: table),
-          createOrderingComposer: () => $$DraftsTableOrderingComposer($db: db, $table: table),
-          createComputedFieldComposer: () => $$DraftsTableAnnotationComposer($db: db, $table: table),
-          updateCompanionCallback: ({
-            Value<String> accountId = const Value.absent(),
-            Value<String> chatId = const Value.absent(),
-            Value<String> body = const Value.absent(),
-            Value<int> updatedAt = const Value.absent(),
-            Value<int> rowid = const Value.absent(),
-          }) => DraftsCompanion(accountId: accountId, chatId: chatId, body: body, updatedAt: updatedAt, rowid: rowid),
+          createFilteringComposer: () =>
+              $$DraftsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$DraftsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$DraftsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> accountId = const Value.absent(),
+                Value<String> chatId = const Value.absent(),
+                Value<String> body = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => DraftsCompanion(
+                accountId: accountId,
+                chatId: chatId,
+                body: body,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
           createCompanionCallback:
               ({
                 required String accountId,
@@ -4752,7 +5792,11 @@ class $$DraftsTableTableManager
               .map(
                 (e) => (
                   e.readTable<$DraftsTable, Draft>(table),
-                  BaseReferences<_$AppDatabase, $DraftsTable, Draft>(db, table, e),
+                  BaseReferences<_$AppDatabase, $DraftsTable, Draft>(
+                    db,
+                    table,
+                    e,
+                  ),
                 ),
               )
               .toList(),
@@ -4794,7 +5838,8 @@ typedef $$KnownUsersTableUpdateCompanionBuilder = KnownUsersCompanion Function({
   Value<int> rowid,
 });
 
-class $$KnownUsersTableFilterComposer extends Composer<_$AppDatabase, $KnownUsersTable> {
+class $$KnownUsersTableFilterComposer
+    extends Composer<_$AppDatabase, $KnownUsersTable> {
   $$KnownUsersTableFilterComposer({
     required super.$db,
     required super.$table,
@@ -4802,24 +5847,39 @@ class $$KnownUsersTableFilterComposer extends Composer<_$AppDatabase, $KnownUser
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
-  ColumnFilters<String> get accountId =>
-      $composableBuilder(column: $table.accountId, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get accountId => $composableBuilder(
+    column: $table.accountId,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get id => $composableBuilder(column: $table.id, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get address =>
-      $composableBuilder(column: $table.address, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get address => $composableBuilder(
+    column: $table.address,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get username =>
-      $composableBuilder(column: $table.username, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get username => $composableBuilder(
+    column: $table.username,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get data => $composableBuilder(column: $table.data, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get data => $composableBuilder(
+    column: $table.data,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<int> get updatedAt =>
-      $composableBuilder(column: $table.updatedAt, builder: (column) => ColumnFilters(column));
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
 }
 
-class $$KnownUsersTableOrderingComposer extends Composer<_$AppDatabase, $KnownUsersTable> {
+class $$KnownUsersTableOrderingComposer
+    extends Composer<_$AppDatabase, $KnownUsersTable> {
   $$KnownUsersTableOrderingComposer({
     required super.$db,
     required super.$table,
@@ -4827,25 +5887,39 @@ class $$KnownUsersTableOrderingComposer extends Composer<_$AppDatabase, $KnownUs
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
-  ColumnOrderings<String> get accountId =>
-      $composableBuilder(column: $table.accountId, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get accountId => $composableBuilder(
+    column: $table.accountId,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get id => $composableBuilder(column: $table.id, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get address =>
-      $composableBuilder(column: $table.address, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get address => $composableBuilder(
+    column: $table.address,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get username =>
-      $composableBuilder(column: $table.username, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get username => $composableBuilder(
+    column: $table.username,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get data =>
-      $composableBuilder(column: $table.data, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get data => $composableBuilder(
+    column: $table.data,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<int> get updatedAt =>
-      $composableBuilder(column: $table.updatedAt, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
-class $$KnownUsersTableAnnotationComposer extends Composer<_$AppDatabase, $KnownUsersTable> {
+class $$KnownUsersTableAnnotationComposer
+    extends Composer<_$AppDatabase, $KnownUsersTable> {
   $$KnownUsersTableAnnotationComposer({
     required super.$db,
     required super.$table,
@@ -4853,17 +5927,23 @@ class $$KnownUsersTableAnnotationComposer extends Composer<_$AppDatabase, $Known
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
-  GeneratedColumn<String> get accountId => $composableBuilder(column: $table.accountId, builder: (column) => column);
+  GeneratedColumn<String> get accountId =>
+      $composableBuilder(column: $table.accountId, builder: (column) => column);
 
-  GeneratedColumn<String> get id => $composableBuilder(column: $table.id, builder: (column) => column);
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
 
-  GeneratedColumn<String> get address => $composableBuilder(column: $table.address, builder: (column) => column);
+  GeneratedColumn<String> get address =>
+      $composableBuilder(column: $table.address, builder: (column) => column);
 
-  GeneratedColumn<String> get username => $composableBuilder(column: $table.username, builder: (column) => column);
+  GeneratedColumn<String> get username =>
+      $composableBuilder(column: $table.username, builder: (column) => column);
 
-  GeneratedColumn<String> get data => $composableBuilder(column: $table.data, builder: (column) => column);
+  GeneratedColumn<String> get data =>
+      $composableBuilder(column: $table.data, builder: (column) => column);
 
-  GeneratedColumn<int> get updatedAt => $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
 }
 
 class $$KnownUsersTableTableManager
@@ -4877,7 +5957,10 @@ class $$KnownUsersTableTableManager
           $$KnownUsersTableAnnotationComposer,
           $$KnownUsersTableCreateCompanionBuilder,
           $$KnownUsersTableUpdateCompanionBuilder,
-          (KnownUserRow, BaseReferences<_$AppDatabase, $KnownUsersTable, KnownUserRow>),
+          (
+            KnownUserRow,
+            BaseReferences<_$AppDatabase, $KnownUsersTable, KnownUserRow>,
+          ),
           KnownUserRow,
           PrefetchHooks Function()
         > {
@@ -4886,9 +5969,12 @@ class $$KnownUsersTableTableManager
         TableManagerState(
           db: db,
           table: table,
-          createFilteringComposer: () => $$KnownUsersTableFilterComposer($db: db, $table: table),
-          createOrderingComposer: () => $$KnownUsersTableOrderingComposer($db: db, $table: table),
-          createComputedFieldComposer: () => $$KnownUsersTableAnnotationComposer($db: db, $table: table),
+          createFilteringComposer: () =>
+              $$KnownUsersTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$KnownUsersTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$KnownUsersTableAnnotationComposer($db: db, $table: table),
           updateCompanionCallback:
               ({
                 Value<String> accountId = const Value.absent(),
@@ -4929,7 +6015,11 @@ class $$KnownUsersTableTableManager
               .map(
                 (e) => (
                   e.readTable<$KnownUsersTable, KnownUserRow>(table),
-                  BaseReferences<_$AppDatabase, $KnownUsersTable, KnownUserRow>(db, table, e),
+                  BaseReferences<_$AppDatabase, $KnownUsersTable, KnownUserRow>(
+                    db,
+                    table,
+                    e,
+                  ),
                 ),
               )
               .toList(),
@@ -4948,26 +6038,32 @@ typedef $$KnownUsersTableProcessedTableManager =
       $$KnownUsersTableAnnotationComposer,
       $$KnownUsersTableCreateCompanionBuilder,
       $$KnownUsersTableUpdateCompanionBuilder,
-      (KnownUserRow, BaseReferences<_$AppDatabase, $KnownUsersTable, KnownUserRow>),
+      (
+        KnownUserRow,
+        BaseReferences<_$AppDatabase, $KnownUsersTable, KnownUserRow>,
+      ),
       KnownUserRow,
       PrefetchHooks Function()
     >;
-typedef $$ChatMembersTableCreateCompanionBuilder = ChatMembersCompanion Function({
-  required String accountId,
-  required String chatId,
-  required String userId,
-  Value<String> role,
-  Value<int> rowid,
-});
-typedef $$ChatMembersTableUpdateCompanionBuilder = ChatMembersCompanion Function({
-  Value<String> accountId,
-  Value<String> chatId,
-  Value<String> userId,
-  Value<String> role,
-  Value<int> rowid,
-});
+typedef $$ChatMembersTableCreateCompanionBuilder =
+    ChatMembersCompanion Function({
+      required String accountId,
+      required String chatId,
+      required String userId,
+      Value<String> role,
+      Value<int> rowid,
+    });
+typedef $$ChatMembersTableUpdateCompanionBuilder =
+    ChatMembersCompanion Function({
+      Value<String> accountId,
+      Value<String> chatId,
+      Value<String> userId,
+      Value<String> role,
+      Value<int> rowid,
+    });
 
-class $$ChatMembersTableFilterComposer extends Composer<_$AppDatabase, $ChatMembersTable> {
+class $$ChatMembersTableFilterComposer
+    extends Composer<_$AppDatabase, $ChatMembersTable> {
   $$ChatMembersTableFilterComposer({
     required super.$db,
     required super.$table,
@@ -4975,19 +6071,29 @@ class $$ChatMembersTableFilterComposer extends Composer<_$AppDatabase, $ChatMemb
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
-  ColumnFilters<String> get accountId =>
-      $composableBuilder(column: $table.accountId, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get accountId => $composableBuilder(
+    column: $table.accountId,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get chatId =>
-      $composableBuilder(column: $table.chatId, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get chatId => $composableBuilder(
+    column: $table.chatId,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get userId =>
-      $composableBuilder(column: $table.userId, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnFilters(column),
+  );
 
-  ColumnFilters<String> get role => $composableBuilder(column: $table.role, builder: (column) => ColumnFilters(column));
+  ColumnFilters<String> get role => $composableBuilder(
+    column: $table.role,
+    builder: (column) => ColumnFilters(column),
+  );
 }
 
-class $$ChatMembersTableOrderingComposer extends Composer<_$AppDatabase, $ChatMembersTable> {
+class $$ChatMembersTableOrderingComposer
+    extends Composer<_$AppDatabase, $ChatMembersTable> {
   $$ChatMembersTableOrderingComposer({
     required super.$db,
     required super.$table,
@@ -4995,20 +6101,29 @@ class $$ChatMembersTableOrderingComposer extends Composer<_$AppDatabase, $ChatMe
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
-  ColumnOrderings<String> get accountId =>
-      $composableBuilder(column: $table.accountId, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get accountId => $composableBuilder(
+    column: $table.accountId,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get chatId =>
-      $composableBuilder(column: $table.chatId, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get chatId => $composableBuilder(
+    column: $table.chatId,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get userId =>
-      $composableBuilder(column: $table.userId, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnOrderings(column),
+  );
 
-  ColumnOrderings<String> get role =>
-      $composableBuilder(column: $table.role, builder: (column) => ColumnOrderings(column));
+  ColumnOrderings<String> get role => $composableBuilder(
+    column: $table.role,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
-class $$ChatMembersTableAnnotationComposer extends Composer<_$AppDatabase, $ChatMembersTable> {
+class $$ChatMembersTableAnnotationComposer
+    extends Composer<_$AppDatabase, $ChatMembersTable> {
   $$ChatMembersTableAnnotationComposer({
     required super.$db,
     required super.$table,
@@ -5016,13 +6131,17 @@ class $$ChatMembersTableAnnotationComposer extends Composer<_$AppDatabase, $Chat
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
-  GeneratedColumn<String> get accountId => $composableBuilder(column: $table.accountId, builder: (column) => column);
+  GeneratedColumn<String> get accountId =>
+      $composableBuilder(column: $table.accountId, builder: (column) => column);
 
-  GeneratedColumn<String> get chatId => $composableBuilder(column: $table.chatId, builder: (column) => column);
+  GeneratedColumn<String> get chatId =>
+      $composableBuilder(column: $table.chatId, builder: (column) => column);
 
-  GeneratedColumn<String> get userId => $composableBuilder(column: $table.userId, builder: (column) => column);
+  GeneratedColumn<String> get userId =>
+      $composableBuilder(column: $table.userId, builder: (column) => column);
 
-  GeneratedColumn<String> get role => $composableBuilder(column: $table.role, builder: (column) => column);
+  GeneratedColumn<String> get role =>
+      $composableBuilder(column: $table.role, builder: (column) => column);
 }
 
 class $$ChatMembersTableTableManager
@@ -5036,7 +6155,10 @@ class $$ChatMembersTableTableManager
           $$ChatMembersTableAnnotationComposer,
           $$ChatMembersTableCreateCompanionBuilder,
           $$ChatMembersTableUpdateCompanionBuilder,
-          (ChatMemberRow, BaseReferences<_$AppDatabase, $ChatMembersTable, ChatMemberRow>),
+          (
+            ChatMemberRow,
+            BaseReferences<_$AppDatabase, $ChatMembersTable, ChatMemberRow>,
+          ),
           ChatMemberRow,
           PrefetchHooks Function()
         > {
@@ -5045,16 +6167,26 @@ class $$ChatMembersTableTableManager
         TableManagerState(
           db: db,
           table: table,
-          createFilteringComposer: () => $$ChatMembersTableFilterComposer($db: db, $table: table),
-          createOrderingComposer: () => $$ChatMembersTableOrderingComposer($db: db, $table: table),
-          createComputedFieldComposer: () => $$ChatMembersTableAnnotationComposer($db: db, $table: table),
-          updateCompanionCallback: ({
-            Value<String> accountId = const Value.absent(),
-            Value<String> chatId = const Value.absent(),
-            Value<String> userId = const Value.absent(),
-            Value<String> role = const Value.absent(),
-            Value<int> rowid = const Value.absent(),
-          }) => ChatMembersCompanion(accountId: accountId, chatId: chatId, userId: userId, role: role, rowid: rowid),
+          createFilteringComposer: () =>
+              $$ChatMembersTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ChatMembersTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ChatMembersTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> accountId = const Value.absent(),
+                Value<String> chatId = const Value.absent(),
+                Value<String> userId = const Value.absent(),
+                Value<String> role = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ChatMembersCompanion(
+                accountId: accountId,
+                chatId: chatId,
+                userId: userId,
+                role: role,
+                rowid: rowid,
+              ),
           createCompanionCallback:
               ({
                 required String accountId,
@@ -5073,7 +6205,11 @@ class $$ChatMembersTableTableManager
               .map(
                 (e) => (
                   e.readTable<$ChatMembersTable, ChatMemberRow>(table),
-                  BaseReferences<_$AppDatabase, $ChatMembersTable, ChatMemberRow>(db, table, e),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $ChatMembersTable,
+                    ChatMemberRow
+                  >(db, table, e),
                 ),
               )
               .toList(),
@@ -5092,7 +6228,10 @@ typedef $$ChatMembersTableProcessedTableManager =
       $$ChatMembersTableAnnotationComposer,
       $$ChatMembersTableCreateCompanionBuilder,
       $$ChatMembersTableUpdateCompanionBuilder,
-      (ChatMemberRow, BaseReferences<_$AppDatabase, $ChatMembersTable, ChatMemberRow>),
+      (
+        ChatMemberRow,
+        BaseReferences<_$AppDatabase, $ChatMembersTable, ChatMemberRow>,
+      ),
       ChatMemberRow,
       PrefetchHooks Function()
     >;
@@ -5100,11 +6239,18 @@ typedef $$ChatMembersTableProcessedTableManager =
 class $AppDatabaseManager {
   final _$AppDatabase _db;
   $AppDatabaseManager(this._db);
-  $$AccountsTableTableManager get accounts => $$AccountsTableTableManager(_db, _db.accounts);
-  $$ChatsTableTableManager get chats => $$ChatsTableTableManager(_db, _db.chats);
-  $$MessagesTableTableManager get messages => $$MessagesTableTableManager(_db, _db.messages);
-  $$OutboxTableTableManager get outbox => $$OutboxTableTableManager(_db, _db.outbox);
-  $$DraftsTableTableManager get drafts => $$DraftsTableTableManager(_db, _db.drafts);
-  $$KnownUsersTableTableManager get knownUsers => $$KnownUsersTableTableManager(_db, _db.knownUsers);
-  $$ChatMembersTableTableManager get chatMembers => $$ChatMembersTableTableManager(_db, _db.chatMembers);
+  $$AccountsTableTableManager get accounts =>
+      $$AccountsTableTableManager(_db, _db.accounts);
+  $$ChatsTableTableManager get chats =>
+      $$ChatsTableTableManager(_db, _db.chats);
+  $$MessagesTableTableManager get messages =>
+      $$MessagesTableTableManager(_db, _db.messages);
+  $$OutboxTableTableManager get outbox =>
+      $$OutboxTableTableManager(_db, _db.outbox);
+  $$DraftsTableTableManager get drafts =>
+      $$DraftsTableTableManager(_db, _db.drafts);
+  $$KnownUsersTableTableManager get knownUsers =>
+      $$KnownUsersTableTableManager(_db, _db.knownUsers);
+  $$ChatMembersTableTableManager get chatMembers =>
+      $$ChatMembersTableTableManager(_db, _db.chatMembers);
 }

@@ -311,17 +311,19 @@ class AppDatabase extends _$AppDatabase {
 
   /// Личный чат с человеком, если он уже есть.
   /// Следующее голосовое в чате после момента [afterCreatedAt] — для очереди воспроизведения.
-  Future<MessageRow?> nextVoice(String accountId, String chatId, int afterCreatedAt) =>
+  /// Следующее голосовое чата после (afterCreatedAt, afterKey): при равном времени — по client_msg_id.
+  Future<MessageRow?> nextVoice(String accountId, String chatId, int afterCreatedAt, [String afterKey = '']) =>
       (select(messages)
             ..where(
               (m) =>
                   m.accountId.equals(accountId) &
                   m.chatId.equals(chatId) &
-                  m.createdAt.isBiggerThanValue(afterCreatedAt) &
+                  (m.createdAt.isBiggerThanValue(afterCreatedAt) |
+                      (m.createdAt.equals(afterCreatedAt) & m.clientMsgId.isBiggerThanValue(afterKey))) &
                   m.deleted.equals(false) &
                   m.content.like('%"type":"voice"%'),
             )
-            ..orderBy([(m) => OrderingTerm.asc(m.createdAt)])
+            ..orderBy([(m) => OrderingTerm.asc(m.createdAt), (m) => OrderingTerm.asc(m.clientMsgId)])
             ..limit(1))
           .getSingleOrNull();
 

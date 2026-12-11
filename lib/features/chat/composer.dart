@@ -39,6 +39,7 @@ class Composer extends StatefulWidget {
     this.saveDraft,
     this.onSendVoice,
     this.onRecording,
+    this.onUploading,
   });
 
   final String chatId;
@@ -68,6 +69,9 @@ class Composer extends StatefulWidget {
 
   /// Идёт запись — собеседник видит «записывает голосовое».
   final VoidCallback? onRecording;
+
+  /// Грузятся файлы — собеседник видит «отправляет файл».
+  final VoidCallback? onUploading;
 
   @override
   State<Composer> createState() => _ComposerState();
@@ -192,7 +196,9 @@ class _ComposerState extends State<Composer> {
   }
 
   void _rebuild() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {});
+    if (_uploads.busy) widget.onUploading?.call();
   }
 
   void _onChanged() {
@@ -315,11 +321,21 @@ class _ComposerState extends State<Composer> {
 
   Future<void> _startVoice() async {
     if (_voiceFailed != null) return;
-    // Лимит длины — с сервера; не узнали — 15 минут, как по умолчанию.
-    try {
-      final lim = await widget.api?.mediaLimits();
-      if (lim != null && lim.voiceSeconds > 0) _recorder.maxSeconds = lim.voiceSeconds;
-    } catch (_) {}
+    // Лимит длины — с сервера, но запись не ждёт ответа: без сети он придёт через
+    // десяток секунд или не придёт вовсе (тогда 15 минут, как по умолчанию).
+    if (!_limitAsked) {
+      _limitAsked = true;
+      unawaited(
+        widget.api?.mediaLimits().then(
+          (lim) {
+            if (lim.voiceSeconds > 0) _recorder.maxSeconds = lim.voiceSeconds;
+          },
+          onError: (_) {
+            _limitAsked = false;
+          },
+        ),
+      );
+    }
     final err = await _recorder.start();
     if (err != null && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
@@ -332,6 +348,8 @@ class _ComposerState extends State<Composer> {
     await _deliverVoice(r);
   }
 
+  bool _limitAsked = false;
+
   Future<void> _deliverVoice(VoiceRecording r) async {
     final send = widget.onSendVoice;
     if (send == null) return;
@@ -342,7 +360,8 @@ class _ComposerState extends State<Composer> {
     });
     final err = await send(r);
     if (!mounted) {
-      if (err == null) unawaited(r.file.delete().then((_) {}, onError: (_) {}));
+      // Повторить уже некому — файл не храним.
+      unawaited(r.file.delete().then((_) {}, onError: (_) {}));
       return;
     }
     setState(() {

@@ -14,47 +14,53 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        launchChat = intent?.let(PushBridge::target)
+        val target = intent?.let(PushBridge::target)
+        // Движок общий и переживает Activity: если Dart уже запущен, он не спросит
+        // launchChat ещё раз — открываем чат сразу.
+        if (target != null && dartReady) PushBridge.openChat(target) else launchChat = target
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PushBridge.CHANNEL)
         PushBridge.channel = ch
+        // Контекст приложения, а не Activity: обработчик живёт вместе с движком, дольше неё.
+        val app = applicationContext
         ch.setMethodCallHandler { call, result ->
             when (call.method) {
-                "available" -> result.success(PushBridge.available(this))
-                "token" -> PushBridge.token(this, result)
+                "available" -> result.success(PushBridge.available(app))
+                "token" -> PushBridge.token(app, result)
                 "key" -> result.success(
-                    PushBridge.key(this, call.argument<String>("server") ?: "", call.argument<String>("user") ?: ""),
+                    PushBridge.key(app, call.argument<String>("server") ?: "", call.argument<String>("user") ?: ""),
                 )
                 "dropAccount" -> {
-                    PushBridge.dropAccount(this, call.argument<String>("server") ?: "", call.argument<String>("user") ?: "")
+                    PushBridge.dropAccount(app, call.argument<String>("server") ?: "", call.argument<String>("user") ?: "")
                     result.success(null)
                 }
                 "forget" -> {
-                    PushBridge.forget(this)
+                    PushBridge.forget(app)
                     result.success(null)
                 }
                 "launchChat" -> {
+                    dartReady = true
                     result.success(launchChat)
                     launchChat = null
                 }
                 "manufacturer" -> result.success(Build.MANUFACTURER ?: "")
                 "setPreview" -> {
-                    PushBridge.setPreview(this, call.argument<Boolean>("on") ?: true)
+                    PushBridge.setPreview(app, call.argument<Boolean>("on") ?: true)
                     result.success(null)
                 }
                 "transfer" -> {
-                    TransferService.update(this, call.argument<String>("text") ?: "Отправка файла", call.argument<Int>("progress") ?: -1)
+                    TransferService.update(app, call.argument<String>("text") ?: "Отправка файла", call.argument<Int>("progress") ?: -1)
                     result.success(null)
                 }
                 "transferDone" -> {
-                    TransferService.stop(this)
+                    TransferService.stop(app)
                     result.success(null)
                 }
                 "clearChat" -> {
-                    PushBridge.clearChat(this, call.argument<String>("chat") ?: "")
+                    PushBridge.clearChat(app, call.argument<String>("chat") ?: "")
                     result.success(null)
                 }
                 else -> result.notImplemented()
@@ -71,6 +77,12 @@ class MainActivity : AudioServiceActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         PushBridge.target(intent)?.let { PushBridge.openChat(it) }
+    }
+
+    companion object {
+        /// Dart уже спросил launchChat — дальше чаты из уведомлений открываются через openChat.
+        @Volatile
+        var dartReady = false
     }
 
     override fun onResume() {

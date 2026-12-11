@@ -48,7 +48,28 @@ class VoiceRecorder extends ChangeNotifier {
 
   /// Начать. Возвращает текст ошибки (нет доступа к микрофону и т.п.) или null.
   Future<String?> start() async {
-    if (recording) return null;
+    // Двойной тап по микрофону: второй запуск ждать не нужно — первый уже идёт.
+    if (recording || _starting || _disposed) return null;
+    _starting = true;
+    _path = null;
+    try {
+      return await _start();
+    } finally {
+      _starting = false;
+      // Пока включали микрофон, ушли из чата — выключаем и стираем.
+      if (_disposed) {
+        final rec = _rec, p = _path;
+        unawaited(
+          (rec?.cancel() ?? Future<void>.value()).then((_) {}, onError: (_) {}).whenComplete(() {
+            if (p != null) unawaited(File(p).delete().then((_) {}, onError: (_) {}));
+            unawaited(rec?.dispose().then((_) {}, onError: (_) {}));
+          }),
+        );
+      }
+    }
+  }
+
+  Future<String?> _start() async {
     final rec = _rec ??= AudioRecorder();
     try {
       if (!await rec.hasPermission()) return 'Нет доступа к микрофону — разрешите его в настройках системы';
@@ -86,6 +107,7 @@ class VoiceRecorder extends ChangeNotifier {
           ? 'Не удалось начать запись. На Linux нужны ffmpeg и pulseaudio-utils (parec)'
           : 'Не удалось начать запись';
     }
+    if (_disposed) return null; // уберёт start()
     recording = true;
     levels.clear();
     elapsed = Duration.zero;
@@ -151,10 +173,25 @@ class VoiceRecorder extends ChangeNotifier {
     notifyListeners();
   }
 
+  bool _starting = false;
+  bool _disposed = false;
+
   @override
   void dispose() {
-    unawaited(cancel());
-    _rec?.dispose();
+    _disposed = true;
+    final rec = _rec;
+    if (recording) {
+      _reset();
+      final p = _path;
+      unawaited(
+        (rec?.cancel() ?? Future<void>.value()).then((_) {}, onError: (_) {}).whenComplete(() {
+          if (p != null) unawaited(File(p).delete().then((_) {}, onError: (_) {}));
+          unawaited(rec?.dispose().then((_) {}, onError: (_) {}));
+        }),
+      );
+    } else if (!_starting) {
+      unawaited(rec?.dispose().then((_) {}, onError: (_) {}));
+    }
     super.dispose();
   }
 }

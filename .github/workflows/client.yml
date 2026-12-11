@@ -85,6 +85,8 @@ jobs:
 
   android:
     needs: prepare
+    # Зависший раннер не держим часами: обычно сборка идёт 5–15 минут.
+    timeout-minutes: 35
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -142,6 +144,8 @@ jobs:
 
   linux:
     needs: prepare
+    # Зависший раннер не держим часами: обычно сборка идёт 5–15 минут.
+    timeout-minutes: 35
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -174,6 +178,8 @@ jobs:
 
   windows:
     needs: prepare
+    # Зависший раннер не держим часами: обычно сборка идёт 5–15 минут.
+    timeout-minutes: 35
     runs-on: windows-latest
     permissions:
       contents: write

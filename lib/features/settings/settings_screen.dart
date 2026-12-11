@@ -78,13 +78,24 @@ class SettingsScreen extends ConsumerWidget {
           if (me?.isAdmin ?? false) ...[
             const SectionLabel('Сервер'),
             Panel(
-              padding: EdgeInsets.zero,
-              child: ListTile(
-                leading: const Icon(Icons.confirmation_number_outlined),
-                title: const Text('Приглашения'),
-                subtitle: const Text('Позвать людей на ваш сервер'),
-                trailing: const Icon(Icons.chevron_right_rounded),
-                onTap: () => context.push('/settings/invites'),
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Column(
+                children: [
+                  ListTile(
+                    leading: const Icon(Icons.dns_outlined),
+                    title: const Text('Управление сервером'),
+                    subtitle: const Text('Регистрация, лимиты, статистика'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => context.push('/settings/server'),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.confirmation_number_outlined),
+                    title: const Text('Приглашения'),
+                    subtitle: const Text('Позвать людей на ваш сервер'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => context.push('/settings/invites'),
+                  ),
+                ],
               ),
             ),
           ],

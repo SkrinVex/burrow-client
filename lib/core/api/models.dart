@@ -120,6 +120,78 @@ class Invite {
   final int? expiresAt;
 }
 
+/// Настройка сервера, которую администратор меняет без перезапуска.
+class ServerSetting {
+  ServerSetting({
+    required this.key,
+    required this.type,
+    required this.value,
+    required this.defaultValue,
+    required this.overridden,
+    required this.title,
+    this.help = '',
+    this.unit = '',
+    this.options = const [],
+    this.min,
+    this.max,
+  });
+
+  factory ServerSetting.fromJson(Map<String, dynamic> j) => ServerSetting(
+    key: j['key'] as String,
+    type: j['type'] as String,
+    value: j['value'],
+    defaultValue: j['default'],
+    overridden: j['overridden'] as bool? ?? false,
+    title: j['title'] as String? ?? j['key'] as String,
+    help: j['help'] as String? ?? '',
+    unit: j['unit'] as String? ?? '',
+    options: [for (final o in (j['options'] as List? ?? const [])) o as String],
+    min: (j['min'] as num?)?.toInt(),
+    max: (j['max'] as num?)?.toInt(),
+  );
+
+  static List<ServerSetting> listFromJson(Map<String, dynamic> j) => [
+    for (final s in (j['settings'] as List? ?? const [])) ServerSetting.fromJson(s as Map<String, dynamic>),
+  ];
+
+  final String key;
+  final String type; // int | bool | enum
+  final Object? value;
+  final Object? defaultValue;
+  final bool overridden;
+  final String title;
+  final String help;
+  final String unit;
+  final List<String> options;
+  final int? min;
+  final int? max;
+}
+
+class ServerStats {
+  ServerStats({
+    required this.users,
+    required this.chats,
+    required this.messages,
+    required this.messagesToday,
+    required this.mediaBytes,
+    required this.databaseBytes,
+  });
+
+  factory ServerStats.fromJson(Map<String, dynamic> j) {
+    int n(String k) => (j[k] as num?)?.toInt() ?? 0;
+    return ServerStats(
+      users: n('users'),
+      chats: n('chats'),
+      messages: n('messages'),
+      messagesToday: n('messages_24h'),
+      mediaBytes: n('media_bytes'),
+      databaseBytes: n('database_bytes'),
+    );
+  }
+
+  final int users, chats, messages, messagesToday, mediaBytes, databaseBytes;
+}
+
 class Entity {
   Entity({required this.type, required this.offset, required this.length, this.url, this.userId, this.address});
 

@@ -283,6 +283,26 @@ class ApiClient implements BurrowApi {
   Future<void> revokeInvite(String code) => _call(() => _dio.delete<void>('$_admin/invites/${_seg(code)}'));
 
   /// Админка живёт рядом с /api/v1: …/api/v1 → …/admin/v1 (абсолютный адрес, мимо baseUrl).
+  Future<ServerStats> serverStats() => _call(() async {
+    final r = await _dio.get<Map<String, dynamic>>('$_admin/stats');
+    return ServerStats.fromJson(r.data!);
+  });
+
+  Future<List<ServerSetting>> serverSettings() => _call(() async {
+    final r = await _dio.get<Map<String, dynamic>>('$_admin/settings');
+    return ServerSetting.listFromJson(r.data!);
+  });
+
+  Future<List<ServerSetting>> setServerSettings(Map<String, Object> changes) => _call(() async {
+    final r = await _dio.patch<Map<String, dynamic>>('$_admin/settings', data: changes);
+    return ServerSetting.listFromJson(r.data!);
+  });
+
+  Future<List<ServerSetting>> resetServerSetting(String key) => _call(() async {
+    final r = await _dio.delete<Map<String, dynamic>>('$_admin/settings/${_seg(key)}');
+    return ServerSetting.listFromJson(r.data!);
+  });
+
   String get _admin => _dio.options.baseUrl.replaceFirst(RegExp(r'/api/v1/?$'), '/admin/v1');
 
   /// Подсказки после «@имя:»: серверы, с которыми есть федерация; сначала те, что уже звучали в чате.

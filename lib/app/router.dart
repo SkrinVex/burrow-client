@@ -14,6 +14,7 @@ import '../features/profile/edit_profile_screen.dart';
 import '../features/profile/user_screen.dart';
 import '../features/settings/help_screen.dart';
 import '../features/settings/invites_screen.dart';
+import '../features/settings/server_admin_screen.dart';
 import '../features/settings/settings_screen.dart';
 import 'providers.dart';
 
@@ -60,6 +61,7 @@ final routerProvider = Provider<GoRouter>((ref) {
             builder: (_, _) => const SettingsScreen(),
             routes: [
               GoRoute(path: 'invites', builder: (_, _) => const InvitesScreen()),
+              GoRoute(path: 'server', builder: (_, _) => const ServerAdminScreen()),
               GoRoute(path: 'help', builder: (_, _) => const HelpScreen()),
             ],
           ),

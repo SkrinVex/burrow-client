@@ -11,6 +11,9 @@ name: client
 #   ANDROID_KEY_PASSWORD       — пароль ключа (часто совпадает с паролем хранилища)
 # Без ключа подписи релиз не публикуется: APK, подписанный отладочным ключом,
 # потом не обновится подписанным.
+#
+# Файлы сразу прикрепляются к черновику релиза (без артефактов Actions: у приватного
+# репозитория на них маленькая квота), черновик публикуется, когда готовы все сборки.
 
 on:
   push:
@@ -41,11 +44,43 @@ jobs:
       - run: flutter analyze
       - run: flutter test
 
-  android:
+  # Черновик релиза v0.1.N — только для пуша в main и если есть ключ подписи.
+  prepare:
     needs: check
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     outputs:
-      signed: ${{ steps.keys.outputs.signed }}
+      publish: ${{ steps.p.outputs.publish }}
+    steps:
+      - id: p
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HAS_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+          IS_MAIN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        run: |
+          if [ "$IS_MAIN" != "true" ]; then echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$HAS_KEY" != "true" ]; then
+            echo "::warning::Нет секрета ANDROID_KEYSTORE_BASE64 — релиз не публикуется"
+            echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          cat > notes.md <<NOTES
+          Сборка из коммита $GITHUB_SHA.
+
+          - **Android** — \`Burrow-$VERSION.apk\`. Ставится поверх прошлой версии.
+          - **Windows** — \`Burrow-$VERSION-windows-x64.zip\`: распаковать и запустить \`burrow.exe\`.
+            Windows может предупредить о неизвестном издателе: «Подробнее → Выполнить в любом случае».
+          - **Linux** — \`Burrow-$VERSION-linux-x64.tar.gz\`: распаковать и запустить \`bundle/burrow\`.
+          NOTES
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft \
+            --target "$GITHUB_SHA" --title "Burrow $VERSION" --notes-file notes.md
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+  android:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -58,7 +93,6 @@ jobs:
           channel: stable
           cache: true
       - name: ключи
-        id: keys
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -72,10 +106,8 @@ jobs:
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d ' \r\n' | base64 -d > "$RUNNER_TEMP/release.jks"
             echo "BURROW_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
-            echo "signed=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::Нет секрета ANDROID_KEYSTORE_BASE64 — APK подписан отладочным ключом, релиза не будет"
-            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Нет секрета ANDROID_KEYSTORE_BASE64 — APK подписан отладочным ключом"
           fi
       - name: сборка APK
         env:
@@ -91,15 +123,17 @@ jobs:
           rm -f "$RUNNER_TEMP/release.jks"
           # Отпечаток ключа — чтобы было видно, чем подписан файл.
           ls "$ANDROID_HOME"/build-tools/*/apksigner | tail -1 | xargs -I{} {} verify --print-certs "dist/Burrow-$VERSION.apk" | grep -i "SHA-256" | head -1 || true
-      - uses: actions/upload-artifact@v4
-        with:
-          name: android
-          path: dist/
-          retention-days: 7
+      - name: в релиз
+        if: needs.prepare.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "v$VERSION" dist/* --repo "$GITHUB_REPOSITORY" --clobber
 
   linux:
-    needs: check
+    needs: prepare
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y ninja-build libgtk-3-dev libsecret-1-dev libjsoncpp-dev
@@ -114,15 +148,17 @@ jobs:
             --dart-define=BURROW_VERSION="$VERSION"
           mkdir -p dist
           tar -C build/linux/x64/release -czf "dist/Burrow-$VERSION-linux-x64.tar.gz" bundle
-      - uses: actions/upload-artifact@v4
-        with:
-          name: linux
-          path: dist/
-          retention-days: 7
+      - name: в релиз
+        if: needs.prepare.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "v$VERSION" dist/* --repo "$GITHUB_REPOSITORY" --clobber
 
   windows:
-    needs: check
+    needs: prepare
     runs-on: windows-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       # setup.sh у flutter-action распаковывает SDK через unzip, а в образе его нет.
@@ -139,35 +175,21 @@ jobs:
             --dart-define=BURROW_VERSION="$env:VERSION"
           New-Item -ItemType Directory -Force dist | Out-Null
           Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath "dist/Burrow-$env:VERSION-windows-x64.zip"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows
-          path: dist/
-          retention-days: 7
+      - name: в релиз
+        if: needs.prepare.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: gh release upload "v$VERSION" dist/* --repo "$GITHUB_REPOSITORY" --clobber
 
+  # Все сборки готовы — черновик становится релизом.
   release:
-    needs: [android, linux, windows]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.android.outputs.signed == 'true'
+    needs: [prepare, android, linux, windows]
+    if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-      - run: ls -la dist
-      - uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ env.VERSION }}
-          target_commitish: ${{ github.sha }}
-          name: Burrow ${{ env.VERSION }}
-          make_latest: true
-          body: |
-            Сборка из коммита ${{ github.sha }}.
-
-            - **Android** — `Burrow-${{ env.VERSION }}.apk`. Ставится поверх прошлой версии.
-            - **Windows** — `Burrow-${{ env.VERSION }}-windows-x64.zip`: распаковать и запустить `burrow.exe`.
-              Windows может предупредить о неизвестном издателе: «Подробнее → Выполнить в любом случае».
-            - **Linux** — `Burrow-${{ env.VERSION }}-linux-x64.tar.gz`: распаковать и запустить `bundle/burrow`.
-          files: dist/*
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest

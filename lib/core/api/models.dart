@@ -77,6 +77,21 @@ class User {
   /// Только в своём профиле.
   final Privacy? privacy;
 
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'username': username,
+    'address': address,
+    'display_name': displayName,
+    'bio': bio,
+    'avatar_media': avatarMedia,
+    'is_bot': isBot,
+    if (isAdmin) 'is_admin': true,
+    'last_seen': lastSeen,
+    'hides_last_seen': hidesLastSeen,
+    if (privacy != null) 'privacy': privacy!.toJson(),
+    if (deleted) 'deleted': true,
+  };
+
   /// Аккаунт удалён администратором: писать ему нельзя, вместо имени — «Удалённый аккаунт».
   final bool deleted;
 

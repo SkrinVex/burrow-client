@@ -13,10 +13,24 @@ import '../../widgets/avatar.dart';
 import '../../widgets/panel.dart';
 
 /// Профиль пользователя: как в Telegram — аватарка, имя, «был в сети», адрес, о себе.
-final userProvider = FutureProvider.autoDispose.family<User, String>((ref, address) async {
+/// Сначала сохранённый профиль (открывается без сети), затем свежий с сервера.
+final userProvider = StreamProvider.autoDispose.family<User, String>((ref, address) async* {
   final api = ref.watch(apiProvider);
-  if (api == null) throw ApiException(0, 'network', 'Нет связи с сервером');
-  return api.user(address);
+  final s = ref.watch(sessionProvider).value;
+  final db = ref.watch(databaseProvider);
+  final cached = s == null ? null : await db.knownUser(s.id, address);
+  if (cached != null) yield cached;
+  if (api == null) {
+    if (cached == null) throw ApiException(0, 'network', 'Нет связи с сервером');
+    return;
+  }
+  try {
+    final u = await api.user(address);
+    if (s != null) await db.saveUsers(s.id, [u]);
+    yield u;
+  } on ApiException {
+    if (cached == null) rethrow;
+  }
 });
 
 class UserScreen extends ConsumerWidget {
@@ -143,11 +157,21 @@ class UserScreen extends ConsumerWidget {
   }
 
   Future<void> _write(BuildContext context, WidgetRef ref, User u) async {
+    // Чат уже есть — открываем его сразу, без сервера (и без сети).
+    // go, а не push: если пришли в профиль из этого же чата, второй копии в стеке не будет.
+    final s = ref.read(sessionProvider).value;
+    if (s != null) {
+      final existing = await ref.read(databaseProvider).directChatWith(s.id, u.id);
+      if (existing != null) {
+        if (context.mounted) context.go('/chat/${existing.id}');
+        return;
+      }
+    }
     final api = ref.read(apiProvider);
     if (api == null) return;
     try {
       final chat = await api.openDirect(u.address);
-      if (context.mounted) unawaited(context.push('/chat/${chat.id}'));
+      if (context.mounted) context.go('/chat/${chat.id}');
     } on ApiException catch (e) {
       if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
     }

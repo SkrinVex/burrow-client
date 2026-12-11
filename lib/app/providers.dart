@@ -264,19 +264,47 @@ final presenceProvider = StreamProvider.autoDispose.family<PresenceInfo?, String
 });
 
 /// Свой профиль (имя, «о себе», аватарка, приватность). Для экрана настроек.
-final meProvider = FutureProvider<User?>((ref) async {
+/// Сначала сохранённый (работает без сети), затем свежий с сервера.
+final meProvider = StreamProvider<User?>((ref) async* {
   final api = ref.watch(apiProvider);
-  return api?.me();
+  final s = ref.watch(sessionProvider).value;
+  if (api == null || s == null) {
+    yield null;
+    return;
+  }
+  final db = ref.watch(databaseProvider);
+  final cached = await db.knownUser(s.id, s.userId);
+  if (cached != null) yield cached;
+  try {
+    final me = await api.me();
+    await db.saveUsers(s.id, [me]);
+    yield me;
+  } on ApiException {
+    if (cached == null) rethrow;
+  }
 });
 
 /// Участники чата (user_id → участник): имена и аватарки в ленте, реакции, экран группы.
-/// Не в локальной базе: при ошибке сети подписи откатываются к адресу. Ошибка не
-/// кешируется навсегда — провайдер живёт, пока открыт экран.
-final membersProvider = FutureProvider.autoDispose.family<Map<String, Member>, String>((ref, chatId) async {
+/// Сначала последний известный состав из базы (без сети тоже), затем свежий с сервера.
+final membersProvider = StreamProvider.autoDispose.family<Map<String, Member>, String>((ref, chatId) async* {
   final api = ref.watch(apiProvider);
-  if (api == null) return const {};
-  final list = await api.memberList(chatId);
-  return {for (final m in list) m.user.id: m};
+  final s = ref.watch(sessionProvider).value;
+  if (api == null || s == null) {
+    yield const {};
+    return;
+  }
+  final db = ref.watch(databaseProvider);
+  final sub = ref.watch(engineProvider)?.memberChanges.where((id) => id == chatId).listen((_) => ref.invalidateSelf());
+  ref.onDispose(() => sub?.cancel());
+  final cached = await db.knownMembers(s.id, chatId);
+  if (cached.isNotEmpty) yield {for (final m in cached) m.user.id: m};
+  try {
+    final list = await api.memberList(chatId);
+    await db.replaceMembers(s.id, chatId, list);
+    yield {for (final m in list) m.user.id: m};
+  } on ApiException {
+    if (cached.isEmpty) rethrow;
+  }
 });
 
 /// Имена участников группы (user_id → имя) для подписи над чужими сообщениями.

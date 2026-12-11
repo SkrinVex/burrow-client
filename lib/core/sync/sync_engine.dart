@@ -103,6 +103,10 @@ class SyncEngine {
   final _presenceChanges = StreamController<String>.broadcast();
   Stream<String> get presenceChanges => _presenceChanges.stream;
 
+  /// Состав чата изменился (кто-то пришёл, ушёл, сменил роль).
+  final _memberChanges = StreamController<String>.broadcast();
+  Stream<String> get memberChanges => _memberChanges.stream;
+
   // Прочтения, которые не удалось отправить: досылаются при подключении.
   final _pendingReads = <String, int>{};
   Timer? _outboxTimer;
@@ -372,12 +376,32 @@ class SyncEngine {
         if (e.type == 'chat.member_left' && e.data['user_id'] == account.userId) {
           // Меня исключили или я вышел (в том числе с другого устройства) — чата больше нет.
           await _dropChat(chatId);
-        } else if (e.data['member_count'] is num) {
-          await (db.update(db.chats)..where((c) => c.accountId.equals(_acc) & c.id.equals(chatId))).write(
-            ChatsCompanion(memberCount: Value((e.data['member_count'] as num).toInt())),
-          );
+        } else {
+          if (e.type == 'chat.member_left' && e.data['user_id'] is String) {
+            final uid = e.data['user_id'] as String;
+            await (db.delete(
+              db.chatMembers,
+            )..where((m) => m.accountId.equals(_acc) & m.chatId.equals(chatId) & m.userId.equals(uid))).go();
+          }
+          if (e.data['member_count'] is num) {
+            await (db.update(db.chats)..where((c) => c.accountId.equals(_acc) & c.id.equals(chatId))).write(
+              ChatsCompanion(memberCount: Value((e.data['member_count'] as num).toInt())),
+            );
+          }
+          // Экраны с составом перечитают его с сервера (новый участник — с профилем).
+          if (!_memberChanges.isClosed) _memberChanges.add(chatId);
         }
       case 'chat.member_role':
+        if (e.data['user_id'] is String && e.data['role'] is String) {
+          await (db.update(db.chatMembers)..where(
+                (m) =>
+                    m.accountId.equals(_acc) &
+                    m.chatId.equals(e.data['chat_id'] as String) &
+                    m.userId.equals(e.data['user_id'] as String),
+              ))
+              .write(ChatMembersCompanion(role: Value(e.data['role'] as String)));
+          if (!_memberChanges.isClosed) _memberChanges.add(e.data['chat_id'] as String);
+        }
         if (e.data['user_id'] == account.userId) {
           await (db.update(db.chats)..where((c) => c.accountId.equals(_acc) & c.id.equals(e.data['chat_id'] as String)))
               .write(ChatsCompanion(role: Value(e.data['role'] as String)));
@@ -398,6 +422,7 @@ class SyncEngine {
         await _peerRead(e.data['chat_id'] as String, (e.data['up_to'] as num).toInt());
       case 'user.updated':
         final u = User.fromJson(e.data);
+        await db.saveUsers(_acc, [u]);
         await (db.update(db.chats)..where((c) => c.accountId.equals(_acc) & c.peerId.equals(u.id))).write(
           ChatsCompanion(peerName: Value(u.title), peerAddress: Value(u.address), peerAvatar: Value(u.avatarMedia)),
         );
@@ -637,6 +662,7 @@ class SyncEngine {
   }
 
   Future<void> _upsertChat(Chat c) async {
+    if (c.peer != null) await db.saveUsers(_acc, [c.peer!]);
     await db
         .into(db.chats)
         .insert(
@@ -988,5 +1014,6 @@ class SyncEngine {
     await _ephemeral.close();
     await _incoming.close();
     await _presenceChanges.close();
+    await _memberChanges.close();
   }
 }

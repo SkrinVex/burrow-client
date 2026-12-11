@@ -1,8 +1,12 @@
 // Локальная база — единственный источник правды для интерфейса (docs/10-message-state.md).
 // Экран читает отсюда Stream'ы; писать сюда может только SyncEngine.
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 import 'package:path_provider/path_provider.dart';
+
+import '../api/models.dart';
 
 part 'database.g.dart';
 
@@ -114,7 +118,34 @@ class Drafts extends Table {
   Set<Column> get primaryKey => {accountId, chatId};
 }
 
-@DriftDatabase(tables: [Accounts, Chats, Messages, Outbox, Drafts])
+/// Профили людей, которых уже видели: чтобы профиль, имена в группах и аватарки
+/// показывались без сети. data — профиль как его отдал сервер (JSON).
+@DataClassName('KnownUserRow')
+class KnownUsers extends Table {
+  TextColumn get accountId => text()();
+  TextColumn get id => text()();
+  TextColumn get address => text()();
+  TextColumn get username => text()();
+  TextColumn get data => text()();
+  IntColumn get updatedAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => {accountId, id};
+}
+
+/// Участники групп и каналов (последний известный состав).
+@DataClassName('ChatMemberRow')
+class ChatMembers extends Table {
+  TextColumn get accountId => text()();
+  TextColumn get chatId => text()();
+  TextColumn get userId => text()();
+  TextColumn get role => text().withDefault(const Constant('member'))();
+
+  @override
+  Set<Column> get primaryKey => {accountId, chatId, userId};
+}
+
+@DriftDatabase(tables: [Accounts, Chats, Messages, Outbox, Drafts, KnownUsers, ChatMembers])
 class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor])
     : super(
@@ -128,7 +159,7 @@ class AppDatabase extends _$AppDatabase {
       );
 
   @override
-  int get schemaVersion => 6;
+  int get schemaVersion => 7;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -163,6 +194,10 @@ class AppDatabase extends _$AppDatabase {
         await m.addColumn(messages, messages.error);
       }
       if (from < 6) await m.createTable(drafts);
+      if (from < 7) {
+        await m.createTable(knownUsers);
+        await m.createTable(chatMembers);
+      }
     },
   );
 
@@ -173,6 +208,8 @@ class AppDatabase extends _$AppDatabase {
     await (delete(outbox)..where((o) => o.accountId.equals(accountId))).go();
     await (delete(chats)..where((c) => c.accountId.equals(accountId))).go();
     await (delete(drafts)..where((d) => d.accountId.equals(accountId))).go();
+    await (delete(knownUsers)..where((u) => u.accountId.equals(accountId))).go();
+    await (delete(chatMembers)..where((m) => m.accountId.equals(accountId))).go();
     await (delete(accounts)..where((a) => a.id.equals(accountId))).go();
   });
 
@@ -223,4 +260,87 @@ class AppDatabase extends _$AppDatabase {
       ),
     );
   }
+
+  // ───────────────────────── люди ─────────────────────────
+
+  /// Запомнить профили (из профиля, списка участников, события user.updated).
+  Future<void> saveUsers(String accountId, Iterable<User> users) => batch((b) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    for (final u in users) {
+      b.insert(
+        knownUsers,
+        KnownUsersCompanion.insert(
+          accountId: accountId,
+          id: u.id,
+          address: u.address,
+          username: u.username,
+          data: jsonEncode(u.toJson()),
+          updatedAt: now,
+        ),
+        mode: InsertMode.insertOrReplace,
+      );
+    }
+  });
+
+  /// Профиль по адресу (@имя:домен, @имя или имя) или id.
+  Future<User?> knownUser(String accountId, String key) async {
+    final k = key.trim();
+    final bare = k.startsWith('@') ? k.substring(1) : k;
+    final row =
+        await (select(knownUsers)
+              ..where(
+                (u) =>
+                    u.accountId.equals(accountId) &
+                    (u.id.equals(k) |
+                        u.address.equals(k) |
+                        u.address.equals('@$bare') |
+                        (u.username.equals(bare) & u.address.like('@$bare:%'))),
+              )
+              ..limit(1))
+            .getSingleOrNull();
+    return row == null ? null : _user(row);
+  }
+
+  User? _user(KnownUserRow row) {
+    try {
+      return User.fromJson(jsonDecode(row.data) as Map<String, dynamic>);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Личный чат с человеком, если он уже есть.
+  Future<ChatRow?> directChatWith(String accountId, String userId) =>
+      (select(chats)
+            ..where((c) => c.accountId.equals(accountId) & c.type.equals('direct') & c.peerId.equals(userId))
+            ..limit(1))
+          .getSingleOrNull();
+
+  /// Последний известный состав чата.
+  Future<List<Member>> knownMembers(String accountId, String chatId) async {
+    final q = select(chatMembers).join([
+      innerJoin(
+        knownUsers,
+        knownUsers.accountId.equalsExp(chatMembers.accountId) & knownUsers.id.equalsExp(chatMembers.userId),
+      ),
+    ])..where(chatMembers.accountId.equals(accountId) & chatMembers.chatId.equals(chatId));
+    return [
+      for (final r in await q.get())
+        if (_user(r.readTable(knownUsers)) case final u?) Member(user: u, role: r.readTable(chatMembers).role),
+    ];
+  }
+
+  /// Заменить состав чата свежим с сервера.
+  Future<void> replaceMembers(String accountId, String chatId, List<Member> members) => transaction(() async {
+    await saveUsers(accountId, members.map((m) => m.user));
+    await (delete(chatMembers)..where((m) => m.accountId.equals(accountId) & m.chatId.equals(chatId))).go();
+    await batch((b) {
+      for (final m in members) {
+        b.insert(
+          chatMembers,
+          ChatMembersCompanion.insert(accountId: accountId, chatId: chatId, userId: m.user.id, role: Value(m.role)),
+        );
+      }
+    });
+  });
 }

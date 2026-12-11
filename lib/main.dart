@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'app/providers.dart';
+import 'core/api/models.dart';
 import 'app/router.dart';
 import 'app/theme.dart';
 import 'core/push/fcm.dart';
@@ -19,7 +20,15 @@ Future<void> main() async {
   await initializeDateFormatting('ru');
   await Notifications.init();
   await PushService.init();
-  runApp(const ProviderScope(child: BurrowApp()));
+  runApp(ProviderScope(retry: _retry, child: const BurrowApp()));
+}
+
+/// Повторять только сетевые сбои и недолго: отказ сервера (не найдено, нет прав)
+/// повтором не исправить, а бесконечные попытки превращают ошибку в вечную загрузку.
+Duration? _retry(int count, Object error) {
+  if (error is ApiException && error.status != 0) return null;
+  if (count >= 2) return null;
+  return Duration(seconds: 1 << count);
 }
 
 class BurrowApp extends ConsumerStatefulWidget {

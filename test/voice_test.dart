@@ -80,6 +80,7 @@ class _FakeRecorder extends Fake implements AudioRecorder {
   int cancelCalls = 0;
   int disposeCalls = 0;
   String? lastPath;
+  final configs = <RecordConfig>[];
 
   @override
   Future<bool> hasPermission({bool request = true}) async => allowPermission;
@@ -91,6 +92,7 @@ class _FakeRecorder extends Fake implements AudioRecorder {
   Future<void> start(RecordConfig config, {required String path}) async {
     startCalls++;
     lastPath = path;
+    configs.add(config);
     await File(path).writeAsBytes(const [1, 2, 3, 4]);
   }
 
@@ -292,6 +294,16 @@ void main() {
       expect(res!.mime, 'audio/mp4');
       expect(created.single.stopCalls, 1);
       expect(created.single.disposeCalls, 1);
+      final cfg = created.single.configs.single;
+      expect(cfg.encoder, AudioEncoder.aacLc);
+      expect(cfg.bitRate, 128000);
+      expect(cfg.sampleRate, 48000);
+      expect(cfg.numChannels, 1);
+      expect(cfg.autoGain, isFalse);
+      expect(cfg.echoCancel, isFalse);
+      expect(cfg.noiseSuppress, isFalse);
+      expect(cfg.androidConfig.manageBluetooth, isFalse);
+      expect(cfg.androidConfig.audioSource, AndroidAudioSource.mic);
 
       expect(await vr.start(), isNull);
       await vr.cancel();
@@ -313,6 +325,78 @@ void main() {
       expect(await noPerm.start(), isNotNull);
       expect(noPerm.recording, isFalse);
       expect(denied.single.disposeCalls, 1);
+    });
+
+    test('на Android использует MediaRecorder и откатывается на AudioRecord при сбое', () async {
+      final tmp = await Directory.systemTemp.createTemp('burrow_rec_fb_');
+      addTearDown(() async {
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+      });
+
+      final directConfigs = <RecordConfig>[];
+      var seq = 0;
+      await startVoiceRecorderWithFallback(
+        start: (config, path) async => directConfigs.add(config),
+        encoder: AudioEncoder.aacLc,
+        nextPath: () => '${tmp.path}/direct-${seq++}.m4a',
+        isAndroid: true,
+      );
+      expect(directConfigs, hasLength(1));
+      expect(directConfigs.single.androidConfig.useLegacy, isTrue);
+      expect(directConfigs.single.androidConfig.manageBluetooth, isFalse);
+      expect(directConfigs.single.androidConfig.audioSource, AndroidAudioSource.mic);
+      expect(directConfigs.single.bitRate, 128000);
+      expect(directConfigs.single.sampleRate, 48000);
+
+      final fbConfigs = <RecordConfig>[];
+      final fbPaths = <String>[];
+      final deleted = <String>[];
+      await startVoiceRecorderWithFallback(
+        start: (config, path) async {
+          fbConfigs.add(config);
+          fbPaths.add(path);
+          await File(path).writeAsBytes(const [9, 8]);
+          if (fbConfigs.length == 1) {
+            throw StateError('MediaRecorder failed');
+          }
+        },
+        encoder: AudioEncoder.aacLc,
+        nextPath: () => '${tmp.path}/fb-${seq++}.m4a',
+        isAndroid: true,
+        deleteFile: (path) async {
+          deleted.add(path);
+          await File(path).delete();
+        },
+      );
+      expect(fbConfigs, hasLength(2));
+      expect(fbConfigs[0].androidConfig.useLegacy, isTrue);
+      expect(fbConfigs[1].androidConfig.useLegacy, isFalse);
+      expect(fbConfigs[1].androidConfig.manageBluetooth, isFalse);
+      expect(fbConfigs[1].androidConfig.audioSource, AndroidAudioSource.mic);
+      expect(fbConfigs[1].bitRate, 128000);
+      expect(fbConfigs[1].sampleRate, 48000);
+      expect(fbPaths[0], isNot(fbPaths[1]));
+      expect(deleted, [fbPaths[0]]);
+      expect(await File(fbPaths[0]).exists(), isFalse);
+      expect(await File(fbPaths[1]).exists(), isTrue);
+
+      var aborted = false;
+      var abortStarts = 0;
+      await expectLater(
+        () => startVoiceRecorderWithFallback(
+          start: (config, path) async {
+            abortStarts++;
+            aborted = true;
+            throw StateError('MediaRecorder aborted');
+          },
+          encoder: AudioEncoder.aacLc,
+          nextPath: () => '${tmp.path}/abort-${seq++}.m4a',
+          isAndroid: true,
+          isAborted: () => aborted,
+        ),
+        throwsStateError,
+      );
+      expect(abortStarts, 1);
     });
   });
 }

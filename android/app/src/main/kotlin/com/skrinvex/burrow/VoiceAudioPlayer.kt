@@ -120,7 +120,7 @@ object VoiceAudioPlayer {
         val ctx = checkNotNull(appContext) { "VoiceAudioPlayer is not attached" }
         val attrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
-            .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
         return ExoPlayer.Builder(ctx)
             .setAudioAttributes(attrs, /* handleAudioFocus = */ true)

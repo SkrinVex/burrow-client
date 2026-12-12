@@ -162,7 +162,10 @@ class _NewGroupScreenState extends ConsumerState<NewGroupScreen> {
             ),
           ),
           const SizedBox(height: 20),
-          FilledButton(onPressed: _busy ? null : _create, child: Text(_busy ? 'Создаём…' : 'Создать $what')),
+          FilledButton(
+            onPressed: _busy || _avatarBusy ? null : _create,
+            child: Text(_busy ? 'Создаём…' : 'Создать $what'),
+          ),
         ],
       ),
     );

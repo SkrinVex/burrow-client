@@ -190,12 +190,12 @@ class MessageBubble extends StatelessWidget {
     final width = ((MediaQuery.sizeOf(context).width * 0.78).clamp(0.0, 560.0) - 28).clamp(160.0, 320.0);
     if (atts.isEmpty) {
       final preview = content.type == 'text' ? content.shownPreview : null;
-      Widget withCard(Widget? card) => card == null
+      Widget withCard(Widget? card, [Widget? second]) => card == null && second == null
           ? text
           : Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
-              children: [text, card],
+              children: [text, ?card, ?second],
             );
       final ogCard = preview == null || preview.isEmpty
           ? null
@@ -207,7 +207,10 @@ class MessageBubble extends StatelessWidget {
           final sessions = ref.watch(sessionsProvider).value;
           final found = findBurrowLink(content.text, sessions, sessions?.activeId);
           if (found == null) return withCard(ogCard);
+          // Превью относится к другой ссылке текста — показываем и его.
+          final other = preview != null && Uri.tryParse(preview.url) != found.uri ? ogCard : null;
           return withCard(
+            other,
             BurrowLinkCard(
               uri: found.uri,
               link: found.link,

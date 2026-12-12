@@ -25,18 +25,12 @@ import 'message_text.dart' show openLink;
     final link = uri == null ? null : parseBurrowLink(uri);
     if (uri == null || link == null) continue;
     for (final a in accounts) {
-      if (sameServer(link.domain, a.domain) || sameServer(link.domain, _apiHost(a.apiBase))) {
+      if (sameServer(link.domain, a.domain) || sameServer(link.domain, apiHostOf(a.apiBase) ?? '')) {
         return (uri: uri, link: link, account: a);
       }
     }
   }
   return null;
-}
-
-String _apiHost(String apiBase) {
-  final u = Uri.tryParse(apiBase);
-  if (u == null) return '';
-  return u.hasPort ? '${u.host}:${u.port}' : u.host;
 }
 
 /// Что известно о ссылке: аватарка, название, подпись и кнопка.
@@ -62,70 +56,91 @@ class _Info {
   final bool dead;
 }
 
-/// Ответы сервера по ссылкам — на 5 минут, чтобы прокрутка чата не упиралась в лимит запросов.
+/// Ответы сервера по ссылкам — на 5 минут, чтобы прокрутка чата не упиралась в лимит запросов
+/// (карточки ходят в тот же лимит, что и поиск людей по имени).
 final _cache = <String, (DateTime, Future<_Info?>)>{};
 const _ttl = Duration(minutes: 5);
 
+/// Сервер ответил «слишком часто» — до этого времени карточки его аккаунта не спрашивают,
+/// а показывают имя из ссылки. Иначе чат с десятками ссылок держал бы лимит занятым.
+final _pausedUntil = <String, DateTime>{};
+const _pause = Duration(minutes: 1);
+
+/// Нет связи — та же ссылка не спрашивается снова раньше этого времени.
+const _retryAfter = Duration(seconds: 30);
+
 Future<_Info?> _resolve(ApiClient api, String account, BurrowLink link) {
+  final paused = _pausedUntil[account];
+  if (paused != null && DateTime.now().isBefore(paused)) return Future.value(null);
   final key = '$account|${link.kind.name}|${link.value}';
   final hit = _cache[key];
   if (hit != null && DateTime.now().difference(hit.$1) < _ttl) return hit.$2;
-  final f = _load(api, link);
-  _cache[key] = (DateTime.now(), f);
-  // Ошибка связи не запоминается: в следующий раз спросим снова.
-  f.then((v) {
-    if (v == null) _cache.remove(key);
+  final f = _load(api, link).then((r) {
+    if (r.limited) _pausedUntil[account] = DateTime.now().add(_pause);
+    if (r.info == null) {
+      // Неудача помнится недолго: через полминуты карточка спросит снова.
+      _cache[key] = (DateTime.now().subtract(_ttl - _retryAfter), Future.value(null));
+    }
+    return r.info;
   });
+  _cache[key] = (DateTime.now(), f);
   if (_cache.length > 300) _cache.remove(_cache.keys.first);
   return f;
 }
 
-Future<_Info?> _load(ApiClient api, BurrowLink link) async {
+Future<({_Info? info, bool limited})> _load(ApiClient api, BurrowLink link) async {
   try {
-    switch (link.kind) {
-      case BurrowLinkKind.user:
-        final u = await api.user(link.value);
-        return _Info(
-          title: u.title,
-          subtitle: u.isBot ? 'бот' : '@${link.value}',
-          action: 'Открыть профиль',
-          avatar: u.avatarMedia,
-          seed: u.id,
-        );
-      case BurrowLinkKind.chat:
-        return _chat(await api.publicChat(link.value), invite: false);
-      case BurrowLinkKind.join:
-        return _chat(await api.linkInfo(link.value), invite: true);
-    }
-  } on ApiException catch (e) {
-    if (e.code == 'network' || e.code == 'rate_limited' || e.status == 429 || e.status >= 500) return null;
-    return switch (link.kind) {
-      BurrowLinkKind.user => const _Info(
-        title: 'Пользователь не найден',
-        subtitle: 'Профиль удалён или в ссылке ошибка',
-        action: '',
-        icon: Icons.person_off_outlined,
-        dead: true,
-      ),
-      BurrowLinkKind.chat => const _Info(
-        title: 'Чат не найден',
-        subtitle: 'Его удалили или сделали закрытым',
-        action: '',
-        icon: Icons.group_off_outlined,
-        dead: true,
-      ),
-      BurrowLinkKind.join => const _Info(
-        title: 'Приглашение недействительно',
-        subtitle: 'Его отозвали, у него истёк срок или кончились места',
-        action: '',
-        icon: Icons.link_off_rounded,
-        dead: true,
-      ),
+    final info = switch (link.kind) {
+      BurrowLinkKind.user =>
+        await api
+            .user(link.value)
+            .then(
+              (u) => _Info(
+                title: u.title,
+                subtitle: u.isBot ? 'бот' : '@${link.value}',
+                action: 'Открыть профиль',
+                avatar: u.avatarMedia,
+                seed: u.id,
+              ),
+            ),
+      BurrowLinkKind.chat => _chat(await api.publicChat(link.value), invite: false),
+      BurrowLinkKind.join => _chat(await api.linkInfo(link.value), invite: true),
     };
+    return (info: info, limited: false);
+  } on ApiException catch (e) {
+    // «Не найдено» — только когда сервер так и сказал; вход истёк, лимит, сбой — не повод
+    // объявлять рабочую ссылку мёртвой.
+    final missing = e.status == 404 || e.code == 'not_found' || e.code == 'link_invalid';
+    if (!missing) return (info: null, limited: e.status == 429 || e.code == 'rate_limited');
+    return (info: _dead(link.kind), limited: false);
   } catch (_) {
-    return null;
+    return (info: null, limited: false);
   }
 }
+
+_Info _dead(BurrowLinkKind kind) => switch (kind) {
+  BurrowLinkKind.user => const _Info(
+    title: 'Пользователь не найден',
+    subtitle: 'Профиль удалён или в ссылке ошибка',
+    action: '',
+    icon: Icons.person_off_outlined,
+    dead: true,
+  ),
+  BurrowLinkKind.chat => const _Info(
+    title: 'Чат не найден',
+    subtitle: 'Его удалили или сделали закрытым',
+    action: '',
+    icon: Icons.group_off_outlined,
+    dead: true,
+  ),
+  BurrowLinkKind.join => const _Info(
+    title: 'Приглашение недействительно',
+    subtitle: 'Его отозвали, у него истёк срок или кончились места',
+    action: '',
+    icon: Icons.link_off_rounded,
+    dead: true,
+  ),
+};
 
 _Info _chat(LinkChatPreview c, {required bool invite}) {
   final channel = c.type == 'channel';

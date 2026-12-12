@@ -39,9 +39,10 @@ List<FoundLink> findLinks(String text) {
 }
 
 /// Первая ссылка в тексте, годная для превью: стоит в тексте целиком ([containsWholeLink]).
-String? firstLink(String text) {
+/// [skip] — какие ссылки пропустить.
+String? firstLink(String text, {bool Function(String url)? skip}) {
   for (final l in findLinks(text)) {
-    if (containsWholeLink(text, l.url)) return l.url;
+    if (containsWholeLink(text, l.url) && !(skip?.call(l.url) ?? false)) return l.url;
   }
   return null;
 }

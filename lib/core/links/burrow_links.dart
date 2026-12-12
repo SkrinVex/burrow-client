@@ -120,6 +120,14 @@ bool sameServer(String linkDomain, String serverDomain) {
   return false;
 }
 
+/// Хост API (с портом, если он есть): сайт сервера бывает на поддомене домена адресов.
+/// null — адрес не разобрать.
+String? apiHostOf(String apiBase) {
+  final u = Uri.tryParse(apiBase);
+  if (u == null || u.host.isEmpty) return null;
+  return u.hasPort ? '${u.host}:${u.port}' : u.host;
+}
+
 /// Ссылка ведёт на один из серверов, где есть аккаунт, и это профиль, чат или приглашение.
 /// [domains] — домены аккаунтов на устройстве (у локального сервера бывает порт: 127.0.0.1:8080).
 bool isBurrowLink(Uri u, Iterable<String> domains) {

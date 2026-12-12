@@ -959,7 +959,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                   muted: muted,
                   onTap: () {
                     final api = ref.read(apiProvider);
-                    if (api != null) _run(() => api.chatPrefs(widget.chatId, mutedUntil: muted ? 0 : -1));
+                    if (api != null) unawaited(_run(() => api.chatPrefs(widget.chatId, mutedUntil: muted ? 0 : -1)));
                   },
                 ),
             ],

@@ -368,7 +368,7 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
               Expanded(
                 child: _ActionButton(
                   icon: muted ? Icons.notifications_off_outlined : Icons.notifications_none_rounded,
-                  label: muted ? 'Включить звук' : 'Без звука',
+                  label: muted ? 'Вкл. звук' : 'Без звука',
                   onTap: () => _mute(chat),
                 ),
               ),

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:burrow/core/api/api_client.dart';
 import 'package:burrow/core/api/models.dart';
+import 'package:burrow/core/app_version.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -98,5 +99,33 @@ void main() {
     for (final h in ['nora.su', '8.8.8.8', '172.32.0.1', '[2a00::1]']) {
       expect(ApiClient.isLocalHost(h), isFalse, reason: h);
     }
+  });
+
+  test('сервер требует версию новее — понятная ошибка и ссылка ещё до входа', () async {
+    String wk(Map<String, Object> client) =>
+        jsonEncode({'server': 'nora.su', 'api': 'https://nora.su/api/v1', 'client': client});
+    const mine = AppVersion(0, 1, 54);
+    try {
+      await ApiClient.discover(
+        'nora.su',
+        dio: _dio(_Adapter(wk({'min_version': '0.1.60', 'download_url': 'https://nora.su/get'}))),
+        mine: mine,
+      );
+      fail('должна быть ошибка');
+    } on ClientOutdatedException catch (e) {
+      expect(e.code, 'client_outdated');
+      expect(e.message, contains('0.1.60'));
+      expect(e.message, contains('0.1.54'));
+      expect(e.downloadUrl, 'https://nora.su/get');
+    }
+    // Порог не выше нашей версии и только «последняя версия» — входить можно.
+    final ok = await ApiClient.discover(
+      'nora.su',
+      dio: _dio(_Adapter(wk({'min_version': '0.1.54', 'latest_version': '0.2.0'}))),
+      mine: mine,
+    );
+    expect(ok.latestClientVersion, '0.2.0');
+    // Сборка разработчика проходит всегда.
+    expect((await ApiClient.discover('nora.su', dio: _dio(_Adapter(wk({'min_version': '9.9.9'}))))).server, 'nora.su');
   });
 }

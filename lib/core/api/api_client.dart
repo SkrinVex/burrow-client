@@ -2,8 +2,9 @@ import 'dart:convert' show jsonDecode;
 import 'dart:io' show File, InternetAddress, InternetAddressType;
 
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart' show kReleaseMode;
+import 'package:flutter/foundation.dart' show kReleaseMode, visibleForTesting;
 
+import '../app_version.dart';
 import 'models.dart';
 import 'server_features.dart';
 import '../text/links.dart' show containsWholeLink;
@@ -23,17 +24,19 @@ abstract interface class BurrowApi {
 
 class ApiClient implements BurrowApi {
   ApiClient({required String apiBase, String? token, Dio? dio})
-    : _dio =
+    : _apiBase = apiBase,
+      _dio =
           dio ??
           Dio(
             BaseOptions(
               baseUrl: apiBase,
               connectTimeout: const Duration(seconds: 10),
               receiveTimeout: const Duration(seconds: 30),
-              headers: {if (token != null) 'Authorization': 'Bearer $token'},
+              headers: {clientHeaderName: clientHeader, if (token != null) 'Authorization': 'Bearer $token'},
             ),
           );
 
+  final String _apiBase;
   final Dio _dio;
 
   /// Находит API по домену: `GET https://{domain}/.well-known/burrow`.
@@ -43,7 +46,7 @@ class ApiClient implements BurrowApi {
   /// Ответу сервера верим не во всём: введённый адрес и API должны быть его доменом
   /// или поддоменами этого домена, API — только по https.
   /// Иначе подменённый ответ увёл бы пароль на чужой хост.
-  static Future<ServerInfo> discover(String input, {Dio? dio}) async {
+  static Future<ServerInfo> discover(String input, {Dio? dio, @visibleForTesting AppVersion? mine}) async {
     var s = input.trim();
     if (s.isEmpty) throw ApiException(0, 'empty_domain', 'Введите адрес сервера');
     final explicitHttp = s.startsWith('http://');
@@ -94,7 +97,10 @@ class ApiClient implements BurrowApi {
         version: info.version,
         registration: info.registration,
         maxFileMb: info.maxFileMb,
-      );
+        minClientVersion: info.minClientVersion,
+        latestClientVersion: info.latestClientVersion,
+        downloadUrl: info.downloadUrl,
+      )._checkClient(mine);
     }
     // Домен адресов может быть короче адреса сервера: адреса @имя:example.com,
     // а сервер живёт на burrow.example.com. Поэтому введённый хост и хост API
@@ -111,7 +117,7 @@ class ApiClient implements BurrowApi {
         !within(apiHost)) {
       throw ApiException(0, 'server_mismatch', 'Сервер по адресу $host представился иначе — подключение отменено');
     }
-    return info;
+    return info._checkClient(mine);
   }
 
   /// Свой компьютер или локальная сеть: localhost, 127/8, 10/8, 172.16/12, 192.168/16, ::1, *.local.
@@ -133,8 +139,15 @@ class ApiClient implements BurrowApi {
 
   Future<T> _call<T>(Future<T> Function() f) async {
     try {
-      return await f();
+      final r = await f();
+      // Сервер снова пускает (порог сняли) — экран обновления больше не нужен.
+      if (ClientOutdated.of(_apiBase) != null) ClientOutdated.clear(_apiBase);
+      return r;
     } on DioException catch (e) {
+      final err = e.response?.data is Map ? (e.response!.data as Map)['error'] : null;
+      if (e.response?.statusCode == 426 && err is Map && err['code'] == 'client_outdated') {
+        ClientOutdated.report(_apiBase, OutdatedInfo.fromError(err));
+      }
       throw _wrap(e);
     }
   }
@@ -770,4 +783,22 @@ class ApiClient implements BurrowApi {
 
   Future<void> unbanMember(String chatId, String userId) =>
       _call(() => _dio.delete<void>('/chats/${_seg(chatId)}/bans/${_seg(userId)}'));
+}
+
+extension on ServerInfo {
+  /// Сервер не пустит эту версию — говорим об этом до ввода пароля.
+  ServerInfo _checkClient(AppVersion? mine) {
+    if (!olderThan(minClientVersion, mine: mine)) return this;
+    throw ClientOutdatedException(
+      'Сервер $server работает с Burrow $minClientVersion и новее, у вас ${mine ?? appVersion}. Обновите приложение.',
+      downloadUrl: downloadUrl != null && safeDownloadUrl(downloadUrl!) ? downloadUrl! : defaultDownloadUrl,
+    );
+  }
+}
+
+/// Сервер не пустит эту версию приложения (узнали ещё до входа).
+class ClientOutdatedException extends ApiException {
+  ClientOutdatedException(String message, {required this.downloadUrl}) : super(426, 'client_outdated', message);
+
+  final String downloadUrl;
 }

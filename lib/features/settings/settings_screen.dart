@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
 import '../../app/server_features.dart';
+import '../../core/app_version.dart';
 import '../../core/media/media_cache.dart';
 import '../../core/push/fcm.dart';
 import '../../core/push/notifications.dart';
@@ -18,9 +19,6 @@ import '../../widgets/pill_switch.dart';
 import 'about.dart';
 import 'accounts.dart';
 import 'push_settings.dart';
-
-/// Версия сборки: CI передаёт её при сборке релиза.
-const appVersion = String.fromEnvironment('BURROW_VERSION', defaultValue: '0.1-dev');
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});

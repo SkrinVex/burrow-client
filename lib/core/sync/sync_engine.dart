@@ -20,6 +20,7 @@ import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../api/api_client.dart';
+import '../app_version.dart';
 import '../api/models.dart';
 import '../db/database.dart';
 
@@ -200,7 +201,18 @@ class SyncEngine {
   void start() {
     if (_running) return;
     _running = true;
+    _outdated = false;
     unawaited(_loop(++_gen));
+  }
+
+  bool _outdated = false;
+
+  /// Остановлен, потому что сервер не пускает эту версию приложения (`426 client_outdated`).
+  bool get outdated => _outdated;
+
+  /// Снова попробовать после отказа по версии (порог на сервере могли снять).
+  void retryOutdated() {
+    if (_outdated) start();
   }
 
   Future<void> stop() async {
@@ -231,6 +243,7 @@ class SyncEngine {
       _setState(ConnState.connecting);
       int? closeCode;
       var unauthorized = false;
+      var outdated = false;
       try {
         _setState(ConnState.syncing);
         await ensureAccount();
@@ -245,7 +258,7 @@ class SyncEngine {
           path: '${Uri.parse(account.apiBase).path}/ws',
           queryParameters: {'since': '$since', if (_away) 'away': '1'},
         );
-        final ws = _connect(uri, {'Authorization': 'Bearer ${account.token}'});
+        final ws = _connect(uri, {'Authorization': 'Bearer ${account.token}', clientHeaderName: clientHeader});
         _ws = ws;
         await ws.ready;
         if (gen != _gen) {
@@ -268,6 +281,9 @@ class SyncEngine {
       } on ApiException catch (e) {
         // 401 — сеанс отозвали, пока устройство было офлайн: сокет об этом уже не скажет.
         unauthorized = e.isUnauthorized;
+        // Сервер не пускает эту версию приложения: стучаться бессмысленно до обновления
+        // или до «Проверить снова» ([retryOutdated]).
+        outdated = e.code == 'client_outdated';
       } catch (e) {
         // Сеть, таймаут, сервер перезапускается — просто переподключимся.
         unauthorized = '$e'.contains('status code: 401');
@@ -279,6 +295,11 @@ class SyncEngine {
       if (closeCode == closeSessionRevoked || unauthorized) {
         _running = false;
         onSessionRevoked?.call();
+        return;
+      }
+      if (outdated) {
+        _running = false;
+        _outdated = true;
         return;
       }
       if (!_running) return;
@@ -1025,6 +1046,8 @@ class SyncEngine {
           onSessionRevoked?.call();
           return;
         }
+        // Версия устарела — сообщение не ошибочное: отправится после обновления.
+        if (e.code == 'client_outdated') return;
         // Нет сети и «слишком часто» — не ошибка сообщения: ждём и повторяем.
         final patient = e.status == 0 || e.status == 429;
         final attempts = patient ? next.attempts : next.attempts + 1;

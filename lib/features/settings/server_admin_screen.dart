@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
 import '../../core/api/models.dart';
+import '../../core/app_version.dart';
 import '../../widgets/panel.dart';
 import '../../widgets/pill_switch.dart';
 import '../chat/attachments.dart' show formatSize;
@@ -86,42 +87,15 @@ class _ServerScreenState extends ConsumerState<ServerAdminScreen> {
     return null;
   }
 
-  Future<void> _editNumber(ServerSetting s) async {
-    final ctl = TextEditingController(text: '${s.value}');
-    final result = await showDialog<Object>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(s.title),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            TextField(
-              controller: ctl,
-              autofocus: true,
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              decoration: InputDecoration(suffixText: s.unit, helperText: s.help.isEmpty ? null : s.help),
-              onSubmitted: (v) => Navigator.pop(context, int.tryParse(v)),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              'По умолчанию: ${s.defaultValue} ${s.unit}'.trim(),
-              style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
-            ),
-          ],
-        ),
-        actions: [
-          if (s.overridden) TextButton(onPressed: () => Navigator.pop(context, 'reset'), child: const Text('Сбросить')),
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Отмена')),
-          FilledButton(onPressed: () => Navigator.pop(context, int.tryParse(ctl.text)), child: const Text('Сохранить')),
-        ],
-      ),
-    );
-    ctl.dispose();
+  /// Число, версия или ссылка. Диалог сам владеет полем ввода: контроллер живёт,
+  /// пока диалог не доиграет анимацию закрытия.
+  Future<void> _edit(ServerSetting s) async {
+    final result = await showDialog<Object>(context: context, builder: (_) => _EditDialog(s));
     if (result == 'reset') {
       _reset(s);
     } else if (result is int && result != s.value) {
+      _set(s, result);
+    } else if (result is String && s.type != 'int' && result != (s.value ?? '')) {
       _set(s, result);
     }
   }
@@ -145,6 +119,7 @@ class _ServerScreenState extends ConsumerState<ServerAdminScreen> {
     ),
     ('Устройства', ['limits.max_sessions', 'limits.session_idle_days']),
     ('Хранение', ['retention.messages_days', 'retention.events_days', 'retention.unsent_file_hours']),
+    ('Приложение', ['client.min_version', 'client.latest_version', 'client.download_url']),
   ];
 
   @override
@@ -238,8 +213,7 @@ class _ServerScreenState extends ConsumerState<ServerAdminScreen> {
                     child: Column(
                       children: [
                         for (final k in keys)
-                          if (_find(k) case final s?)
-                            _NumberTile(s, busy: _saving.contains(k), onTap: () => _editNumber(s)),
+                          if (_find(k) case final s?) _NumberTile(s, busy: _saving.contains(k), onTap: () => _edit(s)),
                       ],
                     ),
                   ),
@@ -261,6 +235,11 @@ class _NumberTile extends StatelessWidget {
 
   String get _value {
     final v = s.value;
+    if (s.type != 'int') {
+      final text = '${v ?? ''}';
+      if (text.isEmpty) return 'не задано';
+      return s.type == 'url' ? (Uri.tryParse(text)?.host ?? text) : text;
+    }
     if (v == 0 && s.help.contains('0 —')) {
       return s.help.substring(s.help.indexOf('0 —') + 4).split(';').first.trim();
     }
@@ -332,6 +311,74 @@ class _StatsCard extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _EditDialog extends StatefulWidget {
+  const _EditDialog(this.s);
+
+  final ServerSetting s;
+
+  @override
+  State<_EditDialog> createState() => _EditDialogState();
+}
+
+class _EditDialogState extends State<_EditDialog> {
+  late final _ctl = TextEditingController(text: '${widget.s.value ?? ''}');
+
+  ServerSetting get s => widget.s;
+  bool get _number => s.type == 'int';
+  bool get _version => s.type == 'version';
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  void _save() => Navigator.pop(context, _number ? int.tryParse(_ctl.text) : _ctl.text.trim());
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant);
+    final mine = currentVersion?.toString();
+    return AlertDialog(
+      title: Text(s.title),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: _ctl,
+            autofocus: true,
+            keyboardType: _number || _version ? TextInputType.number : TextInputType.url,
+            inputFormatters: _number
+                ? [FilteringTextInputFormatter.digitsOnly]
+                : _version
+                ? [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))]
+                : null,
+            decoration: InputDecoration(
+              suffixText: _number ? s.unit : null,
+              hintText: _version ? '0.1.60' : (_number ? null : 'https://…'),
+              helperText: s.help.isEmpty ? null : s.help,
+              helperMaxLines: 3,
+            ),
+            onSubmitted: (_) => _save(),
+          ),
+          const SizedBox(height: 12),
+          if (_number)
+            Text('По умолчанию: ${s.defaultValue} ${s.unit}'.trim(), style: muted)
+          else if (_version)
+            Text('У вас $appVersion', style: muted),
+        ],
+      ),
+      actions: [
+        if (_version && mine != null) TextButton(onPressed: () => _ctl.text = mine, child: const Text('Моя версия')),
+        if (s.overridden) TextButton(onPressed: () => Navigator.pop(context, 'reset'), child: const Text('Сбросить')),
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Отмена')),
+        FilledButton(onPressed: _save, child: const Text('Сохранить')),
+      ],
     );
   }
 }

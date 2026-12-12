@@ -18,6 +18,7 @@ import 'app/theme.dart';
 import 'core/push/fcm.dart';
 import 'core/push/notifications.dart';
 import 'core/push/push_service.dart';
+import 'features/update/update_required.dart';
 import 'features/voice/player.dart';
 import 'features/voice/voice_widgets.dart';
 import 'core/sync/sync_engine.dart' show AccountInfo;
@@ -198,9 +199,11 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
       themeMode: ref.watch(themeModeProvider),
       routerConfig: ref.watch(routerProvider),
       // Плашка голосового сверху, над любым экраном, как в Telegram.
-      builder: (context, child) => _WithPlayerBar(
-        onOpen: (t) => _openChat(OpenChat(t.chatId, account: t.accountId)),
-        child: child ?? const SizedBox.shrink(),
+      builder: (context, child) => UpdateGate(
+        child: _WithPlayerBar(
+          onOpen: (t) => _openChat(OpenChat(t.chatId, account: t.accountId)),
+          child: child ?? const SizedBox.shrink(),
+        ),
       ),
       // Системные подписи (Копировать, Вставить, Назад, выбор даты) — по-русски.
       locale: const Locale('ru'),

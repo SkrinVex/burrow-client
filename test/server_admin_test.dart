@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 class _FakeServer extends Interceptor {
   final patches = <Object?>[];
   var registration = 'invite_only';
+  var minVersion = '';
 
   Map<String, dynamic> get settings => {
     'settings': [
@@ -34,6 +35,14 @@ class _FakeServer extends Interceptor {
         'max': 1048576,
       },
       {'key': 'push.preview', 'type': 'bool', 'value': true, 'default': true, 'overridden': false, 'title': 'Текст'},
+      {
+        'key': 'client.min_version',
+        'type': 'version',
+        'value': minVersion,
+        'default': '',
+        'overridden': minVersion.isNotEmpty,
+        'title': 'Минимальная версия приложения',
+      },
     ],
   };
 
@@ -46,6 +55,7 @@ class _FakeServer extends Interceptor {
     if (o.method == 'PATCH') {
       patches.add(o.data);
       registration = (o.data as Map)['registration'] as String? ?? registration;
+      minVersion = (o.data as Map)['client.min_version'] as String? ?? minVersion;
     }
     h.resolve(Response(requestOptions: o, statusCode: 200, data: settings));
   }
@@ -77,5 +87,34 @@ void main() {
       {'registration': 'closed'},
     ]);
     expect(find.textContaining('Новые аккаунты не создаются'), findsOneWidget);
+  });
+
+  testWidgets('минимальная версия приложения: ввод строкой, Enter сохраняет без ошибок', (tester) async {
+    tester.view.physicalSize = const Size(800, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final server = _FakeServer();
+    final dio = Dio(BaseOptions(baseUrl: 'https://chat.example.org/api/v1'))..interceptors.add(server);
+    final api = ApiClient(apiBase: 'https://chat.example.org/api/v1', dio: dio);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [apiProvider.overrideWithValue(api)],
+        child: const MaterialApp(home: ServerAdminScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Приложение'), findsOneWidget);
+    expect(find.text('не задано'), findsOneWidget);
+
+    await tester.tap(find.text('Минимальная версия приложения'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '0.1.60');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(server.patches, [
+      {'client.min_version': '0.1.60'},
+    ]);
+    expect(find.text('0.1.60'), findsOneWidget);
   });
 }

@@ -10,21 +10,37 @@ class ServerInfo {
     required this.version,
     required this.registration,
     required this.maxFileMb,
+    this.minClientVersion,
+    this.latestClientVersion,
+    this.downloadUrl,
   });
 
-  factory ServerInfo.fromJson(Map<String, dynamic> j) => ServerInfo(
-    server: j['server'] as String,
-    api: j['api'] as String,
-    version: j['version'] as String? ?? '',
-    registration: j['registration'] as String? ?? 'invite_only',
-    maxFileMb: (j['limits']?['max_file_mb'] as num?)?.toInt() ?? 0,
-  );
+  factory ServerInfo.fromJson(Map<String, dynamic> j) {
+    final client = j['client'] is Map ? j['client'] as Map : const {};
+    String? str(String k) => client[k] is String && (client[k] as String).isNotEmpty ? client[k] as String : null;
+    return ServerInfo(
+      server: j['server'] as String,
+      api: j['api'] as String,
+      version: j['version'] as String? ?? '',
+      registration: j['registration'] as String? ?? 'invite_only',
+      maxFileMb: (j['limits']?['max_file_mb'] as num?)?.toInt() ?? 0,
+      minClientVersion: str('min_version'),
+      latestClientVersion: str('latest_version'),
+      downloadUrl: str('download_url'),
+    );
+  }
 
   final String server;
   final String api;
   final String version;
   final String registration; // invite_only | open | closed
   final int maxFileMb;
+
+  /// Раздел `client`: старее [minClientVersion] сервер не пускает, [latestClientVersion] —
+  /// свежая версия (предложить обновиться), [downloadUrl] — где скачать.
+  final String? minClientVersion;
+  final String? latestClientVersion;
+  final String? downloadUrl;
 }
 
 class User {

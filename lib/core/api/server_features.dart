@@ -11,7 +11,7 @@ import 'dart:convert' show jsonDecode;
 import 'package:dio/dio.dart';
 
 class ServerFeatures {
-  const ServerFeatures([this.names = const {}]);
+  const ServerFeatures([this.names = const {}, this.minClientVersion, this.latestClientVersion, this.downloadUrl]);
 
   /// Ответ `/.well-known/burrow` (JSON-объект или его текст). Чужое — пустой список.
   factory ServerFeatures.fromWellKnown(Object? json) {
@@ -24,7 +24,14 @@ class ServerFeatures {
       }
     }
     final list = j is Map ? j['features'] : null;
-    return ServerFeatures({if (list is List) ...list.whereType<String>()});
+    final client = j is Map && j['client'] is Map ? j['client'] as Map : const {};
+    String? str(String k) => client[k] is String && (client[k] as String).isNotEmpty ? client[k] as String : null;
+    return ServerFeatures(
+      {if (list is List) ...list.whereType<String>()},
+      str('min_version'),
+      str('latest_version'),
+      str('download_url'),
+    );
   }
 
   /// Поле `content.preview` у сообщений.
@@ -52,6 +59,11 @@ class ServerFeatures {
   static const none = ServerFeatures();
 
   final Set<String> names;
+
+  /// Раздел `client` из того же ответа: порог версии, свежая версия, где скачать.
+  final String? minClientVersion;
+  final String? latestClientVersion;
+  final String? downloadUrl;
 
   bool has(String feature) => names.contains(feature);
 

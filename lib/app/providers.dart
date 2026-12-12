@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../core/api/api_client.dart';
 import '../core/api/models.dart';
+import '../core/app_version.dart';
 import '../core/auth/session_store.dart';
 import '../core/db/database.dart';
 import '../core/media/media_cache.dart';
@@ -261,7 +262,14 @@ final engineForProvider = Provider.family<SyncEngine?, String>((ref, id) {
   final sub = Connectivity().onConnectivityChanged.listen((r) {
     if (!r.contains(ConnectivityResult.none)) engine.reconnectNow(dropSocket: true);
   }, onError: (Object _) {});
+  // Сервер снова пускает эту версию («Проверить снова» или порог сняли) — продолжаем синхронизацию.
+  void resume() {
+    if (engine.outdated && ClientOutdated.of(s.apiBase) == null) engine.retryOutdated();
+  }
+
+  ClientOutdated.notifier.addListener(resume);
   ref.onDispose(() {
+    ClientOutdated.notifier.removeListener(resume);
     sub.cancel();
     incoming.cancel();
     joins.cancel();

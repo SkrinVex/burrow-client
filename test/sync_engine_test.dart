@@ -41,9 +41,18 @@ class FakeApi implements BurrowApi {
     return e;
   }
 
+  Object? syncError; // ответ на /sync и /chats
+
   @override
-  Future<SyncPage> sync(int since) async =>
-      SyncPage(events: log.where((e) => e.seq > since).toList(), nextSince: log.length, hasMore: false, reset: false);
+  Future<SyncPage> sync(int since) async {
+    if (syncError != null) throw syncError!;
+    return SyncPage(
+      events: log.where((e) => e.seq > since).toList(),
+      nextSince: log.length,
+      hasMore: false,
+      reset: false,
+    );
+  }
 
   @override
   Future<Message> send(String chatId, String clientMsgId, Content content, {String? replyTo}) async {
@@ -62,7 +71,11 @@ class FakeApi implements BurrowApi {
 
   List<Chat> serverChats = [];
   @override
-  Future<List<Chat>> chats() async => serverChats;
+  Future<List<Chat>> chats() async {
+    if (syncError != null) throw syncError!;
+    return serverChats;
+  }
+
   @override
   Future<List<Message>> history(String chatId, {int? before, int limit = 50}) async => [];
   @override
@@ -218,6 +231,29 @@ void main() {
     expect(r, hasLength(1));
     expect(r.single.clientMsgId, id);
     expect(r.single.status, MsgStatus.sent);
+  });
+
+  test('сервер не пускает эту версию: сообщение ждёт в очереди, не становится ошибкой', () async {
+    api.sendError = ApiException(426, 'client_outdated', 'Обновите приложение');
+    await engine.sendText(chatId, 'после обновления');
+    await engine.pumpOutbox();
+    expect((await rows()).single.status, MsgStatus.sending);
+    expect((await db.select(db.outbox).get()).single.attempts, 0);
+  });
+
+  test('сервер не пускает эту версию: движок не стучится снова, пока не попросят', () async {
+    api.syncError = ApiException(426, 'client_outdated', 'Обновите приложение');
+    engine.start();
+    for (var i = 0; i < 50 && !engine.outdated; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(engine.outdated, isTrue);
+
+    // Порог сняли — «Проверить снова» запускает синхронизацию заново.
+    api.syncError = null;
+    engine.retryOutdated();
+    expect(engine.outdated, isFalse);
+    await engine.stop();
   });
 
   test('превью ссылки уходит через очередь и переживает отсутствие сети', () async {

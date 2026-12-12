@@ -1,5 +1,6 @@
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/api/models.dart';
@@ -23,6 +24,9 @@ class _ServerScreenState extends State<ServerScreen> {
   String? _error;
   bool _busy = false;
 
+  /// Сервер требует версию новее — где её скачать.
+  String? _download;
+
   Future<void> _official() async {
     _domain.text = officialServer;
     await _next();
@@ -32,10 +36,18 @@ class _ServerScreenState extends State<ServerScreen> {
     setState(() {
       _busy = true;
       _error = null;
+      _download = null;
     });
     try {
       final info = await ApiClient.discover(_domain.text);
       if (mounted) context.push(_adding ? '/login?add=1' : '/login', extra: info);
+    } on ClientOutdatedException catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e.message;
+          _download = e.downloadUrl;
+        });
+      }
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } catch (e) {
@@ -111,6 +123,7 @@ class _ServerScreenState extends State<ServerScreen> {
                           hintText: 'chat.example.com',
                           prefixIcon: const Icon(Icons.dns_outlined),
                           errorText: _error,
+                          errorMaxLines: 4,
                         ),
                       ),
                       const SizedBox(height: 16),
@@ -120,6 +133,15 @@ class _ServerScreenState extends State<ServerScreen> {
                             ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5))
                             : const Text('Дальше'),
                       ),
+                      if (_download case final url?) ...[
+                        const SizedBox(height: 8),
+                        OutlinedButton.icon(
+                          onPressed: () =>
+                              launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication).catchError((_) => false),
+                          icon: const Icon(Icons.download),
+                          label: const Text('Скачать обновление'),
+                        ),
+                      ],
                     ],
                   ),
                 ),

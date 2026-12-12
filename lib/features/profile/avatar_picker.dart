@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/api/models.dart';
+import '../../core/media/media_picker.dart';
 
 /// Сторона готовой аватарки: хватает и для профиля во весь экран, а весит ~50 КБ.
 const avatarSide = 512;
@@ -17,15 +18,14 @@ const avatarSide = 512;
 /// Выбрать картинку, обрезать по кругу, сжать и загрузить. Возвращает media_id
 /// или null, если пользователь передумал.
 Future<String?> pickAvatar(BuildContext context, ApiClient api) async {
-  final List<PlatformFile> picked;
+  final PlatformFile? pf;
   try {
-    picked = await FilePicker.pickFiles(type: FileType.image);
+    pf = await pickOneImage();
   } catch (e) {
     debugPrint('avatar picker: $e');
     return null;
   }
-  if (picked.isEmpty || !context.mounted) return null;
-  final pf = picked.first;
+  if (pf == null || !context.mounted) return null;
   final tmp = await getTemporaryDirectory();
   var path = pf.path;
   if (path == null) {

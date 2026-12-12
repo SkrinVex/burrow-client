@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/api/models.dart';
+import '../../core/media/media_picker.dart';
 import '../../core/media/prepare.dart';
 import 'attachments.dart' show formatSize, iconFor;
 
@@ -95,9 +96,12 @@ class Uploads extends ChangeNotifier {
 
   /// Выбрать и начать грузить. [media] — фото/видео (фото пережимаются), иначе любые файлы как есть.
   Future<void> pick({required bool media}) async {
+    if (items.length >= 10) return;
     final List<PlatformFile> files;
     try {
-      files = await FilePicker.pickFiles(type: media ? FileType.media : FileType.any);
+      files = media
+          ? await pickPhotosAndVideos(limit: 10 - items.length)
+          : await FilePicker.pickFiles(type: FileType.any);
     } catch (e) {
       debugPrint('picker: $e');
       return;

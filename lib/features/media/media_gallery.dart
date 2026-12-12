@@ -11,6 +11,23 @@ import '../../core/db/shared_media.dart';
 import '../../core/media/media_cache.dart';
 import '../chat/attachments.dart';
 
+/// Элемент галереи: вложение и необязательный контекст сообщения.
+class GalleryItem {
+  const GalleryItem({required this.attachment, this.message, this.caption = '', this.createdAt});
+
+  factory GalleryItem.fromShared(SharedItem item) => GalleryItem(
+    attachment: item.attachment!,
+    message: item.message,
+    caption: item.content?.text ?? '',
+    createdAt: item.message.createdAt,
+  );
+
+  final Attachment attachment;
+  final MessageRow? message;
+  final String caption;
+  final int? createdAt;
+}
+
 /// Полноэкранный просмотр всех фото и видео чата: листание вбок, масштаб жестами.
 /// [loadMore] догружает более старые, когда долистали до конца.
 Future<void> openGallery(
@@ -20,17 +37,46 @@ Future<void> openGallery(
   required MediaCache? cache,
   Future<List<SharedItem>> Function()? loadMore,
   void Function(MessageRow m)? onShowInChat,
+}) => _pushGallery(
+  context,
+  items: [for (final item in items) GalleryItem.fromShared(item)],
+  index: index,
+  cache: cache,
+  loadMore: loadMore == null ? null : () async => [for (final item in await loadMore()) GalleryItem.fromShared(item)],
+  onShowInChat: onShowInChat,
+);
+
+/// Полноэкранный просмотр списка вложений без контекста сообщений.
+Future<void> openAttachmentsGallery(
+  BuildContext context, {
+  required List<Attachment> items,
+  required int index,
+  required MediaCache? cache,
+}) => _pushGallery(
+  context,
+  items: [for (final a in items) GalleryItem(attachment: a)],
+  index: index,
+  cache: cache,
+);
+
+Future<void> _pushGallery(
+  BuildContext context, {
+  required List<GalleryItem> items,
+  required int index,
+  required MediaCache? cache,
+  Future<List<GalleryItem>> Function()? loadMore,
+  void Function(MessageRow m)? onShowInChat,
 }) => Navigator.of(context).push(
   PageRouteBuilder<void>(
     opaque: false,
     barrierColor: Colors.black,
     pageBuilder: (_, _, _) =>
-        MediaGallery(items: items, index: index, cache: cache, loadMore: loadMore, onShowInChat: onShowInChat),
+        _GalleryView(items: items, index: index, cache: cache, loadMore: loadMore, onShowInChat: onShowInChat),
     transitionsBuilder: (_, anim, _, child) => FadeTransition(opacity: anim, child: child),
   ),
 );
 
-class MediaGallery extends StatefulWidget {
+class MediaGallery extends StatelessWidget {
   const MediaGallery({
     super.key,
     required this.items,
@@ -47,11 +93,32 @@ class MediaGallery extends StatefulWidget {
   final void Function(MessageRow m)? onShowInChat;
 
   @override
-  State<MediaGallery> createState() => _MediaGalleryState();
+  Widget build(BuildContext context) => _GalleryView(
+    items: [for (final item in items) GalleryItem.fromShared(item)],
+    index: index,
+    cache: cache,
+    loadMore: loadMore == null
+        ? null
+        : () async => [for (final item in await loadMore!()) GalleryItem.fromShared(item)],
+    onShowInChat: onShowInChat,
+  );
 }
 
-class _MediaGalleryState extends State<MediaGallery> {
-  late final List<SharedItem> _items = [...widget.items];
+class _GalleryView extends StatefulWidget {
+  const _GalleryView({required this.items, required this.index, required this.cache, this.loadMore, this.onShowInChat});
+
+  final List<GalleryItem> items;
+  final int index;
+  final MediaCache? cache;
+  final Future<List<GalleryItem>> Function()? loadMore;
+  final void Function(MessageRow m)? onShowInChat;
+
+  @override
+  State<_GalleryView> createState() => _GalleryViewState();
+}
+
+class _GalleryViewState extends State<_GalleryView> {
+  late final List<GalleryItem> _items = [...widget.items];
   late final PageController _pages = PageController(initialPage: widget.index);
   late int _index = widget.index;
   bool _zoomed = false; // пока фото увеличено, листать нельзя — двигается само фото
@@ -89,9 +156,14 @@ class _MediaGalleryState extends State<MediaGallery> {
   @override
   Widget build(BuildContext context) {
     final item = _items[_index];
-    final a = item.attachment!;
-    final when = DateTime.fromMillisecondsSinceEpoch(item.message.createdAt);
-    // Список идёт от новых к старым: «вправо» — к более старым, как в ленте снизу вверх.
+    final a = item.attachment;
+    final caption = item.caption.trim();
+    final wide = MediaQuery.sizeOf(context).width >= 600;
+    final count = _end || widget.loadMore == null ? '${_index + 1} из ${_items.length}' : '${_index + 1}';
+    final sub = item.createdAt != null
+        ? DateFormat('d MMMM y, HH:mm', 'ru').format(DateTime.fromMillisecondsSinceEpoch(item.createdAt!))
+        : a.name;
+
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.arrowRight): () => _go(1),
@@ -108,21 +180,15 @@ class _MediaGalleryState extends State<MediaGallery> {
             title: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  _end || widget.loadMore == null ? '${_index + 1} из ${_items.length}' : '${_index + 1}',
-                  style: const TextStyle(fontSize: 16),
-                ),
-                Text(
-                  DateFormat('d MMMM y, HH:mm', 'ru').format(when),
-                  style: const TextStyle(fontSize: 12, color: Colors.white70),
-                ),
+                Text(count, style: const TextStyle(fontSize: 16)),
+                if (sub.isNotEmpty) Text(sub, style: const TextStyle(fontSize: 12, color: Colors.white70)),
               ],
             ),
             actions: [
-              if (widget.onShowInChat != null)
+              if (widget.onShowInChat != null && item.message != null)
                 IconButton(
                   tooltip: 'Показать в чате',
-                  onPressed: () => widget.onShowInChat!(item.message),
+                  onPressed: () => widget.onShowInChat!(item.message!),
                   icon: const Icon(Icons.chat_outlined),
                 ),
               IconButton(
@@ -132,25 +198,76 @@ class _MediaGalleryState extends State<MediaGallery> {
               ),
             ],
           ),
-          body: PageView.builder(
-            controller: _pages,
-            physics: _zoomed ? const NeverScrollableScrollPhysics() : null,
-            itemCount: _items.length,
-            onPageChanged: (i) {
-              setState(() {
-                _index = i;
-                _zoomed = false;
-              });
-              if (i >= _items.length - 5) unawaited(_more());
-            },
-            itemBuilder: (_, i) => _Page(
-              key: ValueKey('${_items[i].message.clientMsgId}/${_items[i].attachment!.id}'),
-              a: _items[i].attachment!,
-              cache: widget.cache,
-              onZoom: (z) {
-                if (z != _zoomed) setState(() => _zoomed = z);
-              },
-            ),
+          body: Stack(
+            children: [
+              PageView.builder(
+                controller: _pages,
+                physics: _zoomed ? const NeverScrollableScrollPhysics() : null,
+                itemCount: _items.length,
+                onPageChanged: (i) {
+                  setState(() {
+                    _index = i;
+                    _zoomed = false;
+                  });
+                  if (i >= _items.length - 5) unawaited(_more());
+                },
+                itemBuilder: (_, i) => _Page(
+                  key: ValueKey('${_items[i].message?.clientMsgId ?? i}/${_items[i].attachment.id}'),
+                  a: _items[i].attachment,
+                  cache: widget.cache,
+                  onZoom: (z) {
+                    if (i == _index && z != _zoomed) setState(() => _zoomed = z);
+                  },
+                ),
+              ),
+              if (wide && !_zoomed && _index > 0)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 12),
+                    child: IconButton.filledTonal(
+                      style: IconButton.styleFrom(backgroundColor: Colors.black54, foregroundColor: Colors.white),
+                      tooltip: 'Предыдущее',
+                      onPressed: () => _go(-1),
+                      icon: const Icon(Icons.chevron_left_rounded, size: 28),
+                    ),
+                  ),
+                ),
+              if (wide && !_zoomed && _index < _items.length - 1)
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 12),
+                    child: IconButton.filledTonal(
+                      style: IconButton.styleFrom(backgroundColor: Colors.black54, foregroundColor: Colors.white),
+                      tooltip: 'Следующее',
+                      onPressed: () => _go(1),
+                      icon: const Icon(Icons.chevron_right_rounded, size: 28),
+                    ),
+                  ),
+                ),
+              if (caption.isNotEmpty)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: IgnorePointer(
+                    child: Container(
+                      color: Colors.black54,
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+                      child: SafeArea(
+                        top: false,
+                        child: Text(
+                          caption,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: Colors.white, fontSize: 14),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           ),
         ),
       ),
@@ -171,6 +288,7 @@ class _Page extends StatefulWidget {
 
 class _PageState extends State<_Page> {
   final _zoom = TransformationController();
+  TapDownDetails? _doubleTap;
   File? _file;
   double? _progress; // null — не качается
   bool _failed = false;
@@ -194,6 +312,18 @@ class _PageState extends State<_Page> {
   void dispose() {
     _zoom.dispose();
     super.dispose();
+  }
+
+  void _toggleZoom() {
+    if (_zoom.value.getMaxScaleOnAxis() > 1.05) {
+      _zoom.value = Matrix4.identity();
+      return;
+    }
+    final pos = _doubleTap?.localPosition;
+    if (pos == null) return;
+    const factor = 2.5;
+    _zoom.value = Matrix4.diagonal3Values(factor, factor, 1)
+      ..setTranslationRaw(-pos.dx * (factor - 1), -pos.dy * (factor - 1), 0);
   }
 
   Future<File?> _load() async {
@@ -230,14 +360,18 @@ class _PageState extends State<_Page> {
     final f = _file;
     final p = _progress;
     if (widget.a.isImage && f != null) {
-      return InteractiveViewer(
-        transformationController: _zoom,
-        maxScale: 6,
-        child: Center(
-          child: Image.file(
-            f,
-            fit: BoxFit.contain,
-            errorBuilder: (_, _, _) => const Icon(Icons.broken_image_rounded, color: Colors.white54, size: 48),
+      return GestureDetector(
+        onDoubleTapDown: (d) => _doubleTap = d,
+        onDoubleTap: _toggleZoom,
+        child: InteractiveViewer(
+          transformationController: _zoom,
+          maxScale: 6,
+          child: Center(
+            child: Image.file(
+              f,
+              fit: BoxFit.contain,
+              errorBuilder: (_, _, _) => const Icon(Icons.broken_image_rounded, color: Colors.white54, size: 48),
+            ),
           ),
         ),
       );

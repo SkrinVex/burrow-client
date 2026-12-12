@@ -530,6 +530,7 @@ class Message {
     required this.reactions,
     this.reactedBy = const {},
     this.attachments = const [],
+    this.voiceListened = false,
     this.editedAt,
     this.replyTo,
   });
@@ -552,6 +553,7 @@ class Message {
     },
     reactedBy: parseReactedBy(j['reacted_by']),
     attachments: Attachment.listFromJson(j['attachments']),
+    voiceListened: j['voice_listened'] == true,
   );
 
   final String id;
@@ -569,6 +571,7 @@ class Message {
   final Map<String, int> reactions;
   final Map<String, List<String>> reactedBy; // эмодзи → кто поставил (до 100)
   final List<Attachment> attachments;
+  final bool voiceListened;
 }
 
 class Chat {

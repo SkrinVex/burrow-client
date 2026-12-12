@@ -212,6 +212,10 @@ class PushService {
     final acc = (await SessionStore().loadAll()).byId(instance);
     if (acc == null || acc.domain != p.server || p.to.isNotEmpty && p.to != acc.userId) return;
     await Notifications.init();
+    if (p.read) {
+      await Notifications.cancelChat(p.chatId, server: acc.domain, userId: acc.userId);
+      return;
+    }
     if (p.security) {
       await Notifications.showSecurity(
         key: Notifications.securityKey(acc.domain, acc.userId),

@@ -72,14 +72,18 @@ class VoiceMessageView extends StatelessWidget {
     required this.color,
     required this.background,
     this.mine = false,
+    this.listened = false,
+    this.showOutgoingDot = false,
     this.enabled = true,
   });
 
   /// Цвет пузыря — им рисуется значок на круглой кнопке.
   final Color background;
 
-  /// Своё голосовое: точки «не прослушано» нет.
+  /// Своё голосовое: точка означает «собеседник ещё не прослушал».
   final bool mine;
+  final bool listened;
+  final bool showOutgoingDot;
 
   final VoiceTrack track;
   final List<double> levels;
@@ -103,6 +107,9 @@ class VoiceMessageView extends StatelessWidget {
         final time = current && (player.playing || player.position > Duration.zero)
             ? formatDuration(player.position.inMilliseconds)
             : formatDuration(track.durationMs);
+        final unlistened = mine
+            ? (showOutgoingDot && !listened)
+            : (!listened && !current && !player.heard.contains(track.messageKey));
         return SizedBox(
           width: 240,
           child: Row(
@@ -159,7 +166,7 @@ class VoiceMessageView extends StatelessWidget {
                     Row(
                       children: [
                         Text(time, style: TextStyle(color: color.withValues(alpha: 0.8), fontSize: 12)),
-                        if (!mine && !current && !player.heard.contains(track.messageKey)) ...[
+                        if (unlistened) ...[
                           const SizedBox(width: 6),
                           Container(
                             width: 6,

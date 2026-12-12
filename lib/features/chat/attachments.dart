@@ -8,6 +8,7 @@ import 'package:open_filex/open_filex.dart';
 
 import '../../core/api/models.dart';
 import '../../core/media/media_cache.dart';
+import '../media/media_gallery.dart' show openAttachmentsGallery;
 import 'video_screen.dart';
 
 String formatSize(int b) {
@@ -32,11 +33,18 @@ const autoDownloadBytes = 15 << 20;
 
 /// Вложения сообщения: фото — превью, остальное — плашки файлов.
 class AttachmentsView extends StatelessWidget {
-  const AttachmentsView({super.key, required this.items, required this.cache, required this.maxWidth});
+  const AttachmentsView({
+    super.key,
+    required this.items,
+    required this.cache,
+    required this.maxWidth,
+    this.onOpenImage,
+  });
 
   final List<Attachment> items;
   final MediaCache? cache;
   final double maxWidth;
+  final void Function(Attachment a)? onOpenImage;
 
   @override
   Widget build(BuildContext context) {
@@ -61,7 +69,7 @@ class AttachmentsView extends StatelessWidget {
                 SizedBox(
                   width: images.length == 1 ? maxWidth : (maxWidth - 4) / 2,
                   height: images.length == 1 ? maxWidth * 0.75 : (maxWidth - 4) / 2,
-                  child: _ImageTile(a: a, cache: cache, gallery: images),
+                  child: _ImageTile(a: a, cache: cache, gallery: images, onOpen: onOpenImage),
                 ),
             ],
           ),
@@ -72,11 +80,12 @@ class AttachmentsView extends StatelessWidget {
 }
 
 class _ImageTile extends StatefulWidget {
-  const _ImageTile({required this.a, required this.cache, required this.gallery});
+  const _ImageTile({required this.a, required this.cache, required this.gallery, this.onOpen});
 
   final Attachment a;
   final MediaCache? cache;
   final List<Attachment> gallery;
+  final void Function(Attachment a)? onOpen;
 
   @override
   State<_ImageTile> createState() => _ImageTileState();
@@ -132,12 +141,21 @@ class _ImageTileState extends State<_ImageTile> {
   Widget build(BuildContext context) {
     final t = Theme.of(context);
     final f = _file;
+    void open() {
+      if (widget.onOpen != null) {
+        widget.onOpen!(widget.a);
+        return;
+      }
+      final idx = widget.gallery.indexWhere((x) => x.id == widget.a.id);
+      unawaited(openAttachmentsGallery(context, items: widget.gallery, index: idx < 0 ? 0 : idx, cache: widget.cache));
+    }
+
     return ClipRRect(
       borderRadius: BorderRadius.circular(12),
       child: Material(
         color: t.colorScheme.surfaceContainerHighest,
         child: InkWell(
-          onTap: f != null ? () => openViewer(context, widget.a, f, widget.cache) : _load,
+          onTap: f != null ? open : _load,
           child: f != null
               ? Image.file(
                   f,
@@ -327,32 +345,6 @@ Future<void> saveAs(BuildContext context, Attachment a, MediaCache? cache, {File
   }
 }
 
-/// Полноэкранный просмотр фото: масштаб жестами, сохранение.
-void openViewer(BuildContext context, Attachment a, File f, MediaCache? cache) {
-  Navigator.of(context).push(
-    PageRouteBuilder<void>(
-      opaque: false,
-      barrierColor: Colors.black,
-      pageBuilder: (context, _, _) => Scaffold(
-        backgroundColor: Colors.black,
-        appBar: AppBar(
-          backgroundColor: Colors.black,
-          foregroundColor: Colors.white,
-          title: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16)),
-          actions: [
-            IconButton(
-              tooltip: 'Сохранить',
-              onPressed: () => saveAs(context, a, cache, file: f),
-              icon: const Icon(Icons.download_rounded),
-            ),
-          ],
-        ),
-        body: InteractiveViewer(
-          maxScale: 6,
-          child: Center(child: Image.file(f, fit: BoxFit.contain)),
-        ),
-      ),
-      transitionsBuilder: (_, anim, _, child) => FadeTransition(opacity: anim, child: child),
-    ),
-  );
-}
+/// Полноэкранный просмотр одного фото через общую галерею.
+void openViewer(BuildContext context, Attachment a, File f, MediaCache? cache) =>
+    unawaited(openAttachmentsGallery(context, items: [a], index: 0, cache: cache));

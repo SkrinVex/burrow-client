@@ -307,7 +307,8 @@ object PushBridge {
         val text = if (p.sender.isNotEmpty()) "${p.sender} хочет вступить" else "Откройте, чтобы одобрить или отклонить"
         @Suppress("DEPRECATION")
         val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(ctx, channelId) else Notification.Builder(ctx)
-        b.setSmallIcon(R.mipmap.ic_launcher)
+        b.setSmallIcon(R.drawable.ic_stat_burrow)
+            .setColor(0xFFFF8A3D.toInt())
             .setContentTitle(title)
             .setContentText(text)
             .setWhen(System.currentTimeMillis())
@@ -345,7 +346,8 @@ object PushBridge {
         val text = p.text.ifEmpty { "Проверьте безопасность аккаунта" }
         @Suppress("DEPRECATION")
         val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(ctx, channelId) else Notification.Builder(ctx)
-        b.setSmallIcon(R.mipmap.ic_launcher)
+        b.setSmallIcon(R.drawable.ic_stat_burrow)
+            .setColor(0xFFFF8A3D.toInt())
             .setContentTitle("Безопасность аккаунта")
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
@@ -366,8 +368,14 @@ object PushBridge {
 
     fun show(ctx: Context, p: Payload) {
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (p.type == "read") {
+            clearChat(ctx, p.key)
+            nm.cancel(notificationId(p.key))
+            return
+        }
         if (p.security) return showSecurity(ctx, nm, p)
         if (p.joinRequest) return showJoinRequest(ctx, nm, p)
+        if (p.type != "message") return
         val channelId = if (p.mention) "mentions" else "messages"
         if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(channelId) == null) {
             nm.createNotificationChannel(
@@ -432,7 +440,8 @@ object PushBridge {
             }
         }
         if (avatar != null) b.setLargeIcon(avatar)
-        b.setSmallIcon(R.mipmap.ic_launcher)
+        b.setSmallIcon(R.drawable.ic_stat_burrow)
+            .setColor(0xFFFF8A3D.toInt())
             .setContentTitle(title)
             .setWhen(System.currentTimeMillis())
             .setShowWhen(true)

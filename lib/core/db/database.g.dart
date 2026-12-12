@@ -1848,6 +1848,21 @@ class $MessagesTable extends Messages
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _voiceListenedMeta = const VerificationMeta(
+    'voiceListened',
+  );
+  @override
+  late final GeneratedColumn<bool> voiceListened = GeneratedColumn<bool>(
+    'voice_listened',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("voice_listened" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     accountId,
@@ -1868,6 +1883,7 @@ class $MessagesTable extends Messages
     reactedBy,
     attachments,
     error,
+    voiceListened,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -2006,6 +2022,15 @@ class $MessagesTable extends Messages
         error.isAcceptableOrUnknown(data['error']!, _errorMeta),
       );
     }
+    if (data.containsKey('voice_listened')) {
+      context.handle(
+        _voiceListenedMeta,
+        voiceListened.isAcceptableOrUnknown(
+          data['voice_listened']!,
+          _voiceListenedMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -2087,6 +2112,10 @@ class $MessagesTable extends Messages
         DriftSqlType.string,
         data['${effectivePrefix}error'],
       ),
+      voiceListened: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}voice_listened'],
+      )!,
     );
   }
 
@@ -2115,6 +2144,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
   final String reactedBy;
   final String attachments;
   final String? error;
+  final bool voiceListened;
   const MessageRow({
     required this.accountId,
     required this.clientMsgId,
@@ -2134,6 +2164,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
     required this.reactedBy,
     required this.attachments,
     this.error,
+    required this.voiceListened,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -2166,6 +2197,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
     if (!nullToAbsent || error != null) {
       map['error'] = Variable<String>(error);
     }
+    map['voice_listened'] = Variable<bool>(voiceListened);
     return map;
   }
 
@@ -2197,6 +2229,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
       error: error == null && nullToAbsent
           ? const Value.absent()
           : Value(error),
+      voiceListened: Value(voiceListened),
     );
   }
 
@@ -2224,6 +2257,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
       reactedBy: serializer.fromJson<String>(json['reactedBy']),
       attachments: serializer.fromJson<String>(json['attachments']),
       error: serializer.fromJson<String?>(json['error']),
+      voiceListened: serializer.fromJson<bool>(json['voiceListened']),
     );
   }
   @override
@@ -2248,6 +2282,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
       'reactedBy': serializer.toJson<String>(reactedBy),
       'attachments': serializer.toJson<String>(attachments),
       'error': serializer.toJson<String?>(error),
+      'voiceListened': serializer.toJson<bool>(voiceListened),
     };
   }
 
@@ -2270,6 +2305,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
     String? reactedBy,
     String? attachments,
     Value<String?> error = const Value.absent(),
+    bool? voiceListened,
   }) => MessageRow(
     accountId: accountId ?? this.accountId,
     clientMsgId: clientMsgId ?? this.clientMsgId,
@@ -2289,6 +2325,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
     reactedBy: reactedBy ?? this.reactedBy,
     attachments: attachments ?? this.attachments,
     error: error.present ? error.value : this.error,
+    voiceListened: voiceListened ?? this.voiceListened,
   );
   MessageRow copyWithCompanion(MessagesCompanion data) {
     return MessageRow(
@@ -2314,6 +2351,9 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
           ? data.attachments.value
           : this.attachments,
       error: data.error.present ? data.error.value : this.error,
+      voiceListened: data.voiceListened.present
+          ? data.voiceListened.value
+          : this.voiceListened,
     );
   }
 
@@ -2337,7 +2377,8 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
           ..write('replyTo: $replyTo, ')
           ..write('reactedBy: $reactedBy, ')
           ..write('attachments: $attachments, ')
-          ..write('error: $error')
+          ..write('error: $error, ')
+          ..write('voiceListened: $voiceListened')
           ..write(')'))
         .toString();
   }
@@ -2362,6 +2403,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
     reactedBy,
     attachments,
     error,
+    voiceListened,
   );
   @override
   bool operator ==(Object other) =>
@@ -2384,7 +2426,8 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
           other.replyTo == this.replyTo &&
           other.reactedBy == this.reactedBy &&
           other.attachments == this.attachments &&
-          other.error == this.error);
+          other.error == this.error &&
+          other.voiceListened == this.voiceListened);
 }
 
 class MessagesCompanion extends UpdateCompanion<MessageRow> {
@@ -2406,6 +2449,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
   final Value<String> reactedBy;
   final Value<String> attachments;
   final Value<String?> error;
+  final Value<bool> voiceListened;
   final Value<int> rowid;
   const MessagesCompanion({
     this.accountId = const Value.absent(),
@@ -2426,6 +2470,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     this.reactedBy = const Value.absent(),
     this.attachments = const Value.absent(),
     this.error = const Value.absent(),
+    this.voiceListened = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   MessagesCompanion.insert({
@@ -2447,6 +2492,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     this.reactedBy = const Value.absent(),
     this.attachments = const Value.absent(),
     this.error = const Value.absent(),
+    this.voiceListened = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : accountId = Value(accountId),
        clientMsgId = Value(clientMsgId),
@@ -2474,6 +2520,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     Expression<String>? reactedBy,
     Expression<String>? attachments,
     Expression<String>? error,
+    Expression<bool>? voiceListened,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -2495,6 +2542,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
       if (reactedBy != null) 'reacted_by': reactedBy,
       if (attachments != null) 'attachments': attachments,
       if (error != null) 'error': error,
+      if (voiceListened != null) 'voice_listened': voiceListened,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -2518,6 +2566,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     Value<String>? reactedBy,
     Value<String>? attachments,
     Value<String?>? error,
+    Value<bool>? voiceListened,
     Value<int>? rowid,
   }) {
     return MessagesCompanion(
@@ -2539,6 +2588,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
       reactedBy: reactedBy ?? this.reactedBy,
       attachments: attachments ?? this.attachments,
       error: error ?? this.error,
+      voiceListened: voiceListened ?? this.voiceListened,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -2600,6 +2650,9 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     if (error.present) {
       map['error'] = Variable<String>(error.value);
     }
+    if (voiceListened.present) {
+      map['voice_listened'] = Variable<bool>(voiceListened.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -2627,6 +2680,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
           ..write('reactedBy: $reactedBy, ')
           ..write('attachments: $attachments, ')
           ..write('error: $error, ')
+          ..write('voiceListened: $voiceListened, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -4958,6 +5012,7 @@ typedef $$MessagesTableCreateCompanionBuilder = MessagesCompanion Function({
   Value<String> reactedBy,
   Value<String> attachments,
   Value<String?> error,
+  Value<bool> voiceListened,
   Value<int> rowid,
 });
 typedef $$MessagesTableUpdateCompanionBuilder = MessagesCompanion Function({
@@ -4979,6 +5034,7 @@ typedef $$MessagesTableUpdateCompanionBuilder = MessagesCompanion Function({
   Value<String> reactedBy,
   Value<String> attachments,
   Value<String?> error,
+  Value<bool> voiceListened,
   Value<int> rowid,
 });
 
@@ -5078,6 +5134,11 @@ class $$MessagesTableFilterComposer
 
   ColumnFilters<String> get error => $composableBuilder(
     column: $table.error,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get voiceListened => $composableBuilder(
+    column: $table.voiceListened,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -5180,6 +5241,11 @@ class $$MessagesTableOrderingComposer
     column: $table.error,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<bool> get voiceListened => $composableBuilder(
+    column: $table.voiceListened,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$MessagesTableAnnotationComposer
@@ -5248,6 +5314,11 @@ class $$MessagesTableAnnotationComposer
 
   GeneratedColumn<String> get error =>
       $composableBuilder(column: $table.error, builder: (column) => column);
+
+  GeneratedColumn<bool> get voiceListened => $composableBuilder(
+    column: $table.voiceListened,
+    builder: (column) => column,
+  );
 }
 
 class $$MessagesTableTableManager
@@ -5299,6 +5370,7 @@ class $$MessagesTableTableManager
                 Value<String> reactedBy = const Value.absent(),
                 Value<String> attachments = const Value.absent(),
                 Value<String?> error = const Value.absent(),
+                Value<bool> voiceListened = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => MessagesCompanion(
                 accountId: accountId,
@@ -5319,6 +5391,7 @@ class $$MessagesTableTableManager
                 reactedBy: reactedBy,
                 attachments: attachments,
                 error: error,
+                voiceListened: voiceListened,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -5341,6 +5414,7 @@ class $$MessagesTableTableManager
                 Value<String> reactedBy = const Value.absent(),
                 Value<String> attachments = const Value.absent(),
                 Value<String?> error = const Value.absent(),
+                Value<bool> voiceListened = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => MessagesCompanion.insert(
                 accountId: accountId,
@@ -5361,6 +5435,7 @@ class $$MessagesTableTableManager
                 reactedBy: reactedBy,
                 attachments: attachments,
                 error: error,
+                voiceListened: voiceListened,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

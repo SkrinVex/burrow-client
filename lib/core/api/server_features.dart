@@ -49,6 +49,12 @@ class ServerFeatures {
   /// Соединение «в фоне» (`away`).
   static const presenceAway = 'presence_away';
 
+  /// Открытый сейчас чат в presence (для подавления лишних пушей).
+  static const presenceChat = 'presence_chat';
+
+  /// Статус прослушивания голосовых сообщений.
+  static const voiceListened = 'voice_listened';
+
   /// Баны в группах и каналах: `?ban=1` при исключении, `/chats/{id}/bans`.
   static const chatBans = 'chat_bans';
 

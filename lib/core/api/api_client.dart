@@ -20,6 +20,8 @@ abstract interface class BurrowApi {
   Future<Message> edit(String messageId, String text, {LinkPreview? preview});
   Future<void> deleteMessage(String messageId, {required bool forAll});
   Future<Message> react(String messageId, String emoji, {required bool on});
+  Future<void> markVoiceListened(String messageId);
+  Future<bool> supports(String feature);
 }
 
 class ApiClient implements BurrowApi {
@@ -479,6 +481,10 @@ class ApiClient implements BurrowApi {
     return Message.fromJson(r.data!);
   });
 
+  @override
+  Future<void> markVoiceListened(String messageId) =>
+      _call(() => _dio.post<void>('/messages/${_seg(messageId)}/listened'));
+
   /// Подписка этого устройства на Web Push / UnifiedPush.
   Future<void> setWebPush(String deviceId, {required String endpoint, required String p256dh, required String auth}) =>
       _call(
@@ -588,6 +594,7 @@ class ApiClient implements BurrowApi {
   Future<ServerFeatures> features() => ServerFeatures.of(origin, dio: _dio);
 
   /// Сервер умеет [feature] ([ServerFeatures.linkPreview], [ServerFeatures.profileLinks], …).
+  @override
   Future<bool> supports(String feature) async => (await features()).has(feature);
 
   /// Превью ссылки уходит, только если сервер его понимает: старый ответил бы 400 на всё сообщение.

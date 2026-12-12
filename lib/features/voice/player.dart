@@ -17,6 +17,8 @@ class VoiceTrack {
     required this.mediaId,
     required this.createdAt,
     required this.durationMs,
+    this.messageId,
+    this.mine = false,
     this.title = '',
     this.subtitle = '',
   });
@@ -26,6 +28,8 @@ class VoiceTrack {
 
   /// client_msg_id: есть у сообщения и до отправки, и после.
   final String messageKey;
+  final String? messageId;
+  final bool mine;
   final String mediaId;
   final int createdAt;
   final int durationMs;
@@ -284,6 +288,9 @@ class VoicePlayer extends ChangeNotifier {
   /// Следующее голосовое после [t] (null — очередь кончилась). Задаёт приложение.
   Future<VoiceTrack?> Function(VoiceTrack t)? nextTrack;
 
+  /// Чужое голосовое начали слушать: отметить на сервере и обновить точку.
+  void Function(VoiceTrack t)? onHeard;
+
   VoiceBackend? _backend;
   _Handler? _handler;
 
@@ -313,6 +320,7 @@ class VoicePlayer extends ChangeNotifier {
     _backend = null;
     resolveFile = null;
     nextTrack = null;
+    onHeard = null;
     current = null;
     playing = false;
     loading = false;
@@ -421,7 +429,7 @@ class VoicePlayer extends ChangeNotifier {
         config: const AudioServiceConfig(
           androidNotificationChannelId: 'com.skrinvex.burrow.voice',
           androidNotificationChannelName: 'Голосовые сообщения',
-          androidNotificationIcon: 'mipmap/ic_launcher',
+          androidNotificationIcon: 'drawable/ic_stat_burrow',
           // На паузе и между голосовыми служба остаётся «на переднем плане»: Android 12+
           // не даёт снова запустить её из фона, и очередь в свёрнутом приложении встала бы.
           androidStopForegroundOnPause: false,
@@ -478,7 +486,10 @@ class VoicePlayer extends ChangeNotifier {
       if (g != _gen || error != null) return;
       loading = false;
       playing = started;
-      if (started) _markHeard(t.messageKey);
+      if (started && !t.mine) {
+        _markHeard(t.messageKey);
+        onHeard?.call(t);
+      }
     } catch (e) {
       if (g != _gen) return;
       debugPrint('voice play: $e');
@@ -550,7 +561,10 @@ class VoicePlayer extends ChangeNotifier {
     final g = _gen;
     final done = current;
     if (done == null) return;
-    _markHeard(done.messageKey);
+    if (!done.mine) {
+      _markHeard(done.messageKey);
+      onHeard?.call(done);
+    }
     VoiceTrack? next;
     try {
       next = await nextTrack?.call(done);

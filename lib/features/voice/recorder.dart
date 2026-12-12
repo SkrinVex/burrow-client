@@ -6,6 +6,50 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
+/// Параметры записи без Bluetooth SCO и системных голосовых DSP-фильтров Android.
+RecordConfig voiceRecordConfig(AudioEncoder encoder, {required bool androidLegacy}) => RecordConfig(
+  encoder: encoder,
+  bitRate: 128000,
+  sampleRate: 48000,
+  numChannels: 1,
+  autoGain: false,
+  echoCancel: false,
+  noiseSuppress: false,
+  androidConfig: AndroidRecordConfig(
+    useLegacy: androidLegacy,
+    manageBluetooth: false,
+    audioSource: AndroidAudioSource.mic,
+  ),
+);
+
+/// Запускает нативный MediaRecorder на Android с откатом на AudioRecord при сбое.
+Future<void> startVoiceRecorderWithFallback({
+  required Future<void> Function(RecordConfig config, String path) start,
+  required AudioEncoder encoder,
+  required String Function() nextPath,
+  required bool isAndroid,
+  Future<void> Function(String path)? deleteFile,
+  bool Function()? isAborted,
+}) async {
+  var path = nextPath();
+  if (!isAndroid) {
+    await start(voiceRecordConfig(encoder, androidLegacy: false), path);
+    return;
+  }
+  try {
+    await start(voiceRecordConfig(encoder, androidLegacy: true), path);
+  } catch (_) {
+    if (deleteFile != null) {
+      try {
+        await deleteFile(path);
+      } catch (_) {}
+    }
+    if (isAborted?.call() ?? false) rethrow;
+    path = nextPath();
+    await start(voiceRecordConfig(encoder, androidLegacy: false), path);
+  }
+}
+
 /// Готовая запись: файл, длительность и форма волны (до 64 уровней 0–255).
 class VoiceRecording {
   const VoiceRecording({required this.file, required this.mime, required this.durationMs, required this.waveform});
@@ -139,17 +183,16 @@ class VoiceRecorder extends ChangeNotifier {
         await _disposeRec(rec);
         return null;
       }
-      _path = '${dir.path}/voice-${DateTime.now().microsecondsSinceEpoch}.$ext';
-      await rec.start(
-        RecordConfig(
-          encoder: encoder,
-          bitRate: 64000,
-          sampleRate: 44100,
-          numChannels: 1,
-          autoGain: true,
-          noiseSuppress: true,
-        ),
-        path: _path!,
+      var attempt = 0;
+      await startVoiceRecorderWithFallback(
+        start: (config, path) => rec.start(config, path: path),
+        encoder: encoder,
+        nextPath: () => _path = attempt++ == 0
+            ? '${dir.path}/voice-${DateTime.now().microsecondsSinceEpoch}.$ext'
+            : '${dir.path}/voice-${DateTime.now().microsecondsSinceEpoch}-$attempt.$ext',
+        isAndroid: Platform.isAndroid,
+        deleteFile: (path) => File(path).delete(),
+        isAborted: () => _disposed || !identical(_rec, rec),
       );
     } catch (e) {
       debugPrint('record: $e');

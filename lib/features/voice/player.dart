@@ -170,7 +170,7 @@ class _AudioplayersBackend implements VoiceBackend {
       await p.setAudioContext(
         ap.AudioContext(
           android: const ap.AudioContextAndroid(
-            contentType: ap.AndroidContentType.speech,
+            contentType: ap.AndroidContentType.music,
             usageType: ap.AndroidUsageType.media,
             audioFocus: ap.AndroidAudioFocus.gain,
           ),

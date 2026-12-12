@@ -844,6 +844,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                 mine: mine,
                                 highlighted: _highlight == m.clientMsgId,
                                 readByPeer: m.chatSeq != null && m.chatSeq! <= (chat?.peerReadUpTo ?? 0),
+                                // В канале реакции анонимны, как в Telegram: числа без лиц.
+                                faces: chat?.type != 'channel',
                                 // В канале пишет сам канал: имя админа над постом не нужно.
                                 senderName: group && !mine && chat?.type != 'channel'
                                     ? names[m.senderId] ?? displayAddress(m.sender, session?.domain ?? '')

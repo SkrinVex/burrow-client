@@ -50,6 +50,7 @@ class MessageBubble extends StatelessWidget {
     this.onReact,
     this.cache,
     this.people = const {},
+    this.faces = true,
     this.voiceAccount,
     this.voiceTitle = '',
     this.voiceChat = '',
@@ -78,6 +79,9 @@ class MessageBubble extends StatelessWidget {
 
   /// Сколько реакций на сообщении, пока вместо чисел показываем лица (как в Telegram).
   static const facesUpTo = 3;
+
+  /// Показывать лица тех, кто поставил реакцию. В канале реакции анонимны — только числа.
+  final bool faces;
 
   @override
   Widget build(BuildContext context) {
@@ -243,7 +247,7 @@ class MessageBubble extends StatelessWidget {
     final accent = mine ? context.burrow.linkOnBubbleOut : context.burrow.link;
     // Пока реакций мало и известно, чьи они, — показываем лица; дальше — числа.
     final total = counts.values.fold(0, (a, b) => a + b);
-    final faces = total <= facesUpTo && counts.entries.every((e) => (by[e.key]?.length ?? 0) == e.value);
+    final faces = this.faces && total <= facesUpTo && counts.entries.every((e) => (by[e.key]?.length ?? 0) == e.value);
     return [
       const SizedBox(height: 6),
       Wrap(

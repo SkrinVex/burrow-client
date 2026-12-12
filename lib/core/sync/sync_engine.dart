@@ -470,7 +470,11 @@ class SyncEngine {
     switch (e.type) {
       case 'message.new':
       case 'message.edited':
-        await _upsertMessage(Message.fromJson(e.data), fromEvent: e.type == 'message.new');
+        await _upsertMessage(
+          Message.fromJson(e.data),
+          fromEvent: e.type == 'message.new',
+          keepReactions: e.type == 'message.edited',
+        );
       case 'message.deleted':
         await _deleteMessage(e.data);
       case 'message.reactions':
@@ -646,7 +650,9 @@ class SyncEngine {
   // ───────────────────────── сообщения ─────────────────────────
 
   /// Главная функция: одна для ответа на POST, события и истории.
-  Future<void> _upsertMessage(Message m, {bool fromEvent = false}) async {
+  /// [keepReactions] — правка: реакции у нас уже свежие (их несут события message.reactions),
+  /// а в правке поста канала сервер не передаёт, кто их поставил, — не затираем свою отметку.
+  Future<void> _upsertMessage(Message m, {bool fromEvent = false, bool keepReactions = false}) async {
     final existing = await (db.select(
       db.messages,
     )..where((r) => r.accountId.equals(_acc) & r.clientMsgId.equals(m.clientMsgId))).getSingleOrNull();
@@ -654,6 +660,7 @@ class SyncEngine {
     // Правило 4: опоздавшая старая версия не перетирает новую.
     final stale = existing != null && existing.chatSeq != null && existing.revision > m.revision;
     final status = max(existing?.status ?? MsgStatus.sent, MsgStatus.sent);
+    final keep = keepReactions && existing != null;
 
     await db
         .into(db.messages)
@@ -671,10 +678,10 @@ class SyncEngine {
             revision: Value(stale ? existing.revision : m.revision),
             deleted: Value(stale ? existing.deleted : m.deleted),
             content: stale ? existing.content : jsonEncode(m.content.toJson()),
-            reactions: Value(jsonEncode(m.reactions)),
+            reactions: keep ? Value(existing.reactions) : Value(jsonEncode(m.reactions)),
             status: Value(status),
             replyTo: Value(m.replyTo),
-            reactedBy: Value(jsonEncode(m.reactedBy)),
+            reactedBy: keep ? Value(existing.reactedBy) : Value(jsonEncode(m.reactedBy)),
             attachments: Value(jsonEncode([for (final a in m.attachments) a.toJson()])),
           ),
         );
@@ -1115,7 +1122,7 @@ class SyncEngine {
   /// [preview] — прежнее превью, если его ссылка осталась в тексте.
   Future<void> edit(String messageId, String text, {LinkPreview? preview}) async {
     final m = await api.edit(messageId, text, preview: preview);
-    await _lock.synchronized(() => db.transaction(() => _upsertMessage(m)));
+    await _lock.synchronized(() => db.transaction(() => _upsertMessage(m, keepReactions: true)));
   }
 
   Future<void> deleteMessage(String messageId, {required bool forAll}) async {

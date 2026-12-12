@@ -212,6 +212,31 @@ void main() {
     expect(r.revision, 2);
   });
 
+  test('правка поста канала не стирает мою реакцию (в правке сервер не пишет, кто реагировал)', () async {
+    await engine.applyEvents([
+      api.push('message.new', api.msgJson('p1', peer, 'пост', seq: 1)),
+      api.push('message.reactions', {
+        'id': 'srv-p1',
+        'chat_id': chatId,
+        'reactions': {'👍': 2},
+        'reacted_by': {
+          '👍': [me],
+        },
+      }),
+      api.push('message.edited', {
+        ...api.msgJson('p1', peer, 'пост (правка)', seq: 1, revision: 1),
+        'reactions': {'👍': 2},
+        'reacted_by': <String, dynamic>{},
+      }),
+    ]);
+    final r = (await rows()).single;
+    expect(r.content, contains('правка'));
+    expect(jsonDecode(r.reactions), {'👍': 2});
+    expect(jsonDecode(r.reactedBy), {
+      '👍': [me],
+    });
+  });
+
   test('нет сети → сообщение остаётся в очереди; отказ сервера → FAILED и повтор с тем же id', () async {
     api.sendError = ApiException(0, 'network', 'нет сети');
     final id = await engine.sendText(chatId, 'в метро');

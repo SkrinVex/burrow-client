@@ -55,6 +55,9 @@ class ServerFeatures {
   /// Поиск публичных групп и каналов: `GET /public/chats?q=`.
   static const chatSearch = 'chat_search';
 
+  /// Удаление группы или канала целиком (создатель, админ сервера) и модерация сообщений админом сервера.
+  static const chatDelete = 'chat_delete';
+
   /// Ничего нового сервер не умеет (или мы этого пока не знаем).
   static const none = ServerFeatures();
 

@@ -18,6 +18,11 @@ subprojects {
 subprojects {
     project.evaluationDependsOn(":app")
 }
+// Release-сборка гоняет lintVital и по коду плагинов; на image_picker_android сам lint падает
+// с внутренней ошибкой (NoSuchMethodError в JavaDocParser). Чужой код мы не проверяем.
+subprojects {
+    tasks.matching { it.name.startsWith("lintVital") }.configureEach { enabled = false }
+}
 
 tasks.register<Delete>("clean") {
     delete(rootProject.layout.buildDirectory)

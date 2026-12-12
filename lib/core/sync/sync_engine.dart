@@ -525,6 +525,9 @@ class SyncEngine {
           // Экраны с составом перечитают его с сервера (новый участник — с профилем).
           if (!_memberChanges.isClosed) _memberChanges.add(chatId);
         }
+      case 'chat.deleted':
+        // Группу или канал удалили целиком (создатель или администратор сервера).
+        if (e.data['chat_id'] is String) await _dropChat(e.data['chat_id'] as String);
       case 'chat.member_role':
         if (e.data['user_id'] is String && e.data['role'] is String) {
           await (db.update(db.chatMembers)..where(

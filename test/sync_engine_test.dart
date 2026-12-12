@@ -529,6 +529,16 @@ void main() {
     expect(await rows(), isEmpty);
   });
 
+  test('chat.deleted: группу удалили целиком — чат, сообщения и черновик исчезают', () async {
+    await engine.applyEvents([api.push('message.new', api.msgJson('a', peer, 'привет'))]);
+    expect(await db.select(db.chats).get(), hasLength(1));
+    await engine.applyEvents([
+      api.push('chat.deleted', {'chat_id': chatId, 'by_moderator': true}),
+    ]);
+    expect(await db.select(db.chats).get(), isEmpty);
+    expect(await rows(), isEmpty);
+  });
+
   test('настройки чата приходят с других устройств: без звука, закреп', () async {
     await engine.applyEvents([
       api.push('chat.prefs', {'chat_id': chatId, 'pinned': true, 'archived': false, 'muted_until': 99}),

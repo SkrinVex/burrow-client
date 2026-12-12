@@ -18,6 +18,7 @@ import '../media/shared_media_screen.dart';
 import '../profile/avatar_picker.dart';
 import 'chat_access_screen.dart' show chatAccessLabel;
 import 'people_picker.dart';
+import 'delete_chat.dart';
 
 /// Информация о группе или канале: участники, приглашение, выход.
 class GroupInfoScreen extends ConsumerStatefulWidget {
@@ -268,6 +269,22 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
     }
   }
 
+  /// Удалить группу или канал у всех: создатель — свой, администратор сервера — любой.
+  Future<void> _delete(ChatRow chat, {required bool moderator}) async {
+    final api = ref.read(apiProvider);
+    if (api == null) return;
+    final ok = await confirmDeleteChat(
+      context,
+      channel: chat.type == 'channel',
+      moderator: moderator,
+      public: ref.read(chatInfoProvider(widget.chatId)).value?.publicName != null,
+    );
+    if (ok != true) return;
+    if (await _run(() => api.deleteChat(widget.chatId, moderator: moderator))) {
+      if (mounted) context.go('/');
+    }
+  }
+
   /// Публичный чат — ссылка /c/{имя} с QR-кодом; приватный — к пригласительным ссылкам.
   void _share(ChatRow chat, Chat info) {
     final api = ref.read(apiProvider);
@@ -316,6 +333,9 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
     final info = links ? ref.watch(chatInfoProvider(widget.chatId)).value : null;
     // Публичным чатом делится любой участник; приватным — тот, кто создаёт приглашения.
     final canShare = info != null && (info.publicName != null || admin);
+    final canDelete =
+        ref.watch(activeSupportsProvider(ServerFeatures.chatDelete)) &&
+        (chat.role == 'owner' || (ref.watch(meProvider).value?.isAdmin ?? false));
     final members = ref.watch(membersProvider(widget.chatId));
     final list = [...(members.value?.values ?? const <Member>[])]
       ..sort((a, b) {
@@ -436,6 +456,22 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
                     ),
             ),
           ],
+          if (canDelete)
+            Padding(
+              padding: const EdgeInsets.only(top: 12, bottom: 8),
+              child: Panel(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: ListTile(
+                  leading: Icon(Icons.delete_forever_outlined, color: t.colorScheme.error),
+                  title: Text(
+                    channel ? 'Удалить канал' : 'Удалить группу',
+                    style: TextStyle(color: t.colorScheme.error),
+                  ),
+                  subtitle: chat.role == 'owner' ? null : const Text('Как администратор сервера'),
+                  onTap: () => _delete(chat, moderator: chat.role != 'owner'),
+                ),
+              ),
+            ),
         ],
       ),
     );

@@ -9,9 +9,11 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../../app/server_features.dart';
 import '../../app/theme.dart';
 import '../../core/push/notifications.dart';
 import '../../core/api/models.dart';
+import '../../core/api/server_features.dart';
 import '../../core/db/database.dart';
 import '../../core/db/shared_media.dart';
 import '../../core/links/link_previewer.dart';
@@ -433,6 +435,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final unsent = m.status != MsgStatus.sent;
     final admin = chat?.role == 'owner' || chat?.role == 'admin';
     final canPost = chat == null || chat.type != 'channel' || admin;
+    // Администратор сервера удаляет у всех что угодно в группах и каналах (модерация).
+    final moderator =
+        (chat?.type == 'group' || chat?.type == 'channel') &&
+        (ref.read(meProvider).value?.isAdmin ?? false) &&
+        ref.read(activeSupportsProvider(ServerFeatures.chatDelete));
     final mineReactions = parseReactedBy(jsonDecode(m.reactedBy)).entries
         .where((e) => e.value.contains(myId))
         .map((e) => e.key)
@@ -548,7 +555,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
           ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Текст скопирован')));
         }
       case 'delete':
-        final forAll = await _confirmDelete(canForAll: mine || admin, direct: chat?.type == 'direct');
+        final forAll = await _confirmDelete(canForAll: mine || admin || moderator, direct: chat?.type == 'direct');
         if (forAll == null || engine == null) return;
         await _run(() => engine.deleteMessage(m.id!, forAll: forAll));
     }

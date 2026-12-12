@@ -92,6 +92,8 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
     final api = ref.read(apiProvider);
     final acc = ref.read(sessionProvider).value;
     if (api == null || acc == null) return;
+    final moderator =
+        (ref.read(meProvider).value?.isAdmin ?? false) && ref.read(activeSupportsProvider(ServerFeatures.chatDelete));
     final chatId = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
@@ -101,10 +103,14 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
         link: BurrowLink(BurrowLinkKind.chat, acc.domain, name),
         account: acc.id,
         origin: originOf(acc.apiBase),
+        moderator: moderator,
       ),
     );
     if (chatId != null && chatId.isNotEmpty && mounted) {
       context.pushReplacement('/chat/${Uri.encodeComponent(chatId)}');
+    } else if (mounted && _foundFor.isNotEmpty) {
+      // Чат могли удалить из карточки (администратор сервера) — выдача устарела.
+      unawaited(_search(_foundFor));
     }
   }
 

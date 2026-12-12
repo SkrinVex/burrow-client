@@ -7,6 +7,7 @@ import '../../core/api/models.dart';
 import '../../core/links/burrow_links.dart';
 import '../../core/text/last_seen.dart';
 import '../../widgets/avatar.dart';
+import '../group/delete_chat.dart';
 import 'share_links.dart';
 
 /// Понятный текст ошибки по ссылке на чат.
@@ -32,7 +33,14 @@ String _cooldown(Duration? d) {
 /// Карточка чата по ссылке /c/{имя} или /join/{код}: аватарка, название, описание, участники
 /// и кнопка. Вступает только по нажатию. Закрывается с id чата, когда его пора открыть.
 class JoinChatSheet extends StatefulWidget {
-  const JoinChatSheet({super.key, required this.api, required this.link, required this.account, this.origin});
+  const JoinChatSheet({
+    super.key,
+    required this.api,
+    required this.link,
+    required this.account,
+    this.origin,
+    this.moderator = false,
+  });
 
   final ApiClient api;
   final BurrowLink link;
@@ -42,6 +50,9 @@ class JoinChatSheet extends StatefulWidget {
 
   /// Сайт сервера для «Поделиться» публичным чатом; null — кнопки нет.
   final String? origin;
+
+  /// Открыл администратор сервера: можно удалить чат, не вступая (модерация).
+  final bool moderator;
 
   @override
   State<JoinChatSheet> createState() => _JoinChatSheetState();
@@ -112,6 +123,20 @@ class _JoinChatSheetState extends State<JoinChatSheet> {
     await widget.api.cancelMyJoinRequest(c.id);
     if (mounted) setState(() => _chat = c.copyWith(requestPending: false));
   });
+
+  Future<void> _delete() async {
+    final c = _chat;
+    if (c == null || _busy) return;
+    final ok = await confirmDeleteChat(context, channel: c.isChannel, moderator: true, public: c.publicName != null);
+    if (ok != true || !mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    await _act((c) async {
+      await widget.api.deleteChat(c.id, moderator: true);
+      if (!mounted) return;
+      Navigator.pop(context);
+      messenger?.showSnackBar(SnackBar(content: Text(c.isChannel ? 'Канал удалён' : 'Группа удалена')));
+    });
+  }
 
   void _share(LinkChatPreview c) {
     final origin = widget.origin;
@@ -214,6 +239,15 @@ class _JoinChatSheetState extends State<JoinChatSheet> {
           ],
           const SizedBox(height: 20),
           ..._actions(c, t),
+          if (widget.moderator) ...[
+            const SizedBox(height: 4),
+            TextButton.icon(
+              style: TextButton.styleFrom(foregroundColor: t.colorScheme.error),
+              onPressed: _busy ? null : _delete,
+              icon: const Icon(Icons.delete_forever_outlined),
+              label: Text(c.isChannel ? 'Удалить канал (админ сервера)' : 'Удалить группу (админ сервера)'),
+            ),
+          ],
           if (_actionError != null) ...[
             const SizedBox(height: 12),
             Row(

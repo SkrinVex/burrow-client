@@ -275,6 +275,10 @@ class ApiClient implements BurrowApi {
   Future<void> removeMember(String chatId, [String? userId]) =>
       _call(() => _dio.delete<void>('/chats/${_seg(chatId)}/members/${_seg(userId ?? 'me')}'));
 
+  /// Удалить группу или канал у всех. [moderator] — от имени администратора сервера (любой чат).
+  Future<void> deleteChat(String chatId, {bool moderator = false}) =>
+      _call(() => _dio.delete<void>(moderator ? '$_admin/chats/${_seg(chatId)}' : '/chats/${_seg(chatId)}'));
+
   Future<void> setRole(String chatId, String userId, String role) =>
       _call(() => _dio.put<void>('/chats/${_seg(chatId)}/members/${_seg(userId)}/role', data: {'role': role}));
 

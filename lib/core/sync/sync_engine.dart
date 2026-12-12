@@ -22,6 +22,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 import '../api/api_client.dart';
 import '../app_version.dart';
 import '../api/models.dart';
+import '../api/server_features.dart';
 import '../db/database.dart';
 
 /// DISCONNECTED → CONNECTING → SYNCING → LIVE (машина состояний из docs/10).
@@ -91,6 +92,10 @@ class SyncEngine {
   /// Новые чужие сообщения, которых я ещё не видел: для системных уведомлений.
   Stream<Message> get incoming => _incoming.stream;
   final _incoming = StreamController<Message>.broadcast();
+
+  /// Чаты, в которых все сообщения отмечены прочитанными (для снятия уведомлений).
+  Stream<String> get readChats => _readChats.stream;
+  final _readChats = StreamController<String>.broadcast();
   Stream<SyncEvent> get ephemeral => _ephemeral.stream;
 
   bool _running = false;
@@ -98,6 +103,8 @@ class SyncEngine {
   // пока первый ещё ждёт сеть.
   int _gen = 0;
   WebSocketChannel? _ws;
+  List<Message>? _txIncoming;
+  Set<String>? _txReadChats;
 
   /// Кто в сети: user_id → статус. Обновляется событиями presence.
   final presence = <String, PresenceInfo>{};
@@ -266,6 +273,7 @@ class SyncEngine {
           return;
         }
         _setState(ConnState.live);
+        _sendPresence();
         _attempt = 0;
         await for (final raw in ws.stream) {
           final SyncEvent ev;
@@ -338,20 +346,32 @@ class SyncEngine {
   }
 
   bool _away = false;
+  String? _activeChat;
 
   /// Аккаунт сейчас не открыт (на устройстве выбран другой): события идут,
   /// но собеседники не видят его «в сети». Переключается без переподключения.
   void setAway(bool away) {
     if (_away == away) return;
     _away = away;
-    if (_current == ConnState.live) {
-      _ws?.sink.add(
-        jsonEncode({
-          'type': 'presence',
-          'data': {'away': away},
-        }),
-      );
-    }
+    _sendPresence();
+  }
+
+  /// Какой чат сейчас открыт на экране в этом аккаунте (null — никакой).
+  void setActiveChat(String? chatId) {
+    final next = (chatId == null || chatId.isEmpty) ? null : chatId;
+    if (_activeChat == next) return;
+    _activeChat = next;
+    _sendPresence();
+  }
+
+  void _sendPresence() {
+    if (_current != ConnState.live) return;
+    _ws?.sink.add(
+      jsonEncode({
+        'type': 'presence',
+        'data': {'away': _away, 'active_chat': _away ? '' : (_activeChat ?? '')},
+      }),
+    );
   }
 
   /// «Печатает…»: не чаще раза в 3 секунды.
@@ -386,6 +406,34 @@ class SyncEngine {
     }
   }
 
+  Future<void> _runInTx(Future<void> Function() body) async {
+    final incoming = <Message>[];
+    final readChats = <String>{};
+    await _lock.synchronized(() async {
+      _txIncoming = incoming;
+      _txReadChats = readChats;
+      try {
+        await db.transaction(body);
+      } finally {
+        _txIncoming = null;
+        _txReadChats = null;
+      }
+      for (final cid in readChats) {
+        if (!_readChats.isClosed) _readChats.add(cid);
+      }
+      if (incoming.isNotEmpty) {
+        final chats = <String, ChatRow?>{};
+        for (final m in incoming) {
+          chats[m.chatId] ??= await _chat(m.chatId);
+          final c = chats[m.chatId];
+          if ((c == null || m.chatSeq > c.readUpTo) && !_incoming.isClosed) {
+            _incoming.add(m);
+          }
+        }
+      }
+    });
+  }
+
   Future<void> _catchUp() async {
     while (true) {
       final page = await api.sync(await _lastSeq());
@@ -393,24 +441,20 @@ class SyncEngine {
         await _reset(page.nextSince);
         return;
       }
-      await _lock.synchronized(
-        () => db.transaction(() async {
-          for (final e in page.events) {
-            await _applyInTx(e);
-          }
-        }),
-      );
+      await _runInTx(() async {
+        for (final e in page.events) {
+          await _applyInTx(e);
+        }
+      });
       if (!page.hasMore) break;
     }
     // Живые события, пришедшие во время догрузки, — применяем по порядку.
-    await _lock.synchronized(
-      () => db.transaction(() async {
-        final keys = _buffer.keys.toList()..sort();
-        for (final k in keys) {
-          await _applyInTx(_buffer.remove(k)!);
-        }
-      }),
-    );
+    await _runInTx(() async {
+      final keys = _buffer.keys.toList()..sort();
+      for (final k in keys) {
+        await _applyInTx(_buffer.remove(k)!);
+      }
+    });
   }
 
   /// Событие из WebSocket. Летучие — наружу, остальные — строго по seq.
@@ -431,27 +475,26 @@ class SyncEngine {
       _ephemeral.add(e);
       return;
     }
-    final gap = await _lock.synchronized(() async {
+    var gap = false;
+    await _runInTx(() async {
       final last = await _lastSeq();
-      if (e.seq <= last) return false; // уже применено — пропускаем
+      if (e.seq <= last) return; // уже применено — пропускаем
       if (e.seq > last + 1) {
         _buffer[e.seq] = e; // дыра: что-то пропустили
-        return true;
+        gap = true;
+        return;
       }
-      await db.transaction(() => _applyInTx(e));
-      return false;
+      await _applyInTx(e);
     });
     if (gap) await catchUp();
   }
 
   /// Применение событий — для тестов и для /sync.
-  Future<void> applyEvents(List<SyncEvent> events) => _lock.synchronized(
-    () => db.transaction(() async {
-      for (final e in events) {
-        await _applyInTx(e);
-      }
-    }),
-  );
+  Future<void> applyEvents(List<SyncEvent> events) => _runInTx(() async {
+    for (final e in events) {
+      await _applyInTx(e);
+    }
+  });
 
   Future<void> _applyInTx(SyncEvent e) async {
     final last = await _lastSeq();
@@ -486,6 +529,13 @@ class SyncEngine {
             reactedBy: Value(jsonEncode(parseReactedBy(e.data['reacted_by']))),
           ),
         );
+      case 'message.listened':
+        final mid = e.data['id'];
+        if (mid is String) {
+          await (db.update(db.messages)..where((m) => m.accountId.equals(_acc) & m.id.equals(mid))).write(
+            const MessagesCompanion(voiceListened: Value(true)),
+          );
+        }
       case 'chat.new':
         await _upsertChat(Chat.fromJson(e.data));
       case 'chat.updated':
@@ -686,6 +736,7 @@ class SyncEngine {
             replyTo: Value(m.replyTo),
             reactedBy: keep ? Value(existing.reactedBy) : Value(jsonEncode(m.reactedBy)),
             attachments: Value(jsonEncode([for (final a in m.attachments) a.toJson()])),
+            voiceListened: Value((existing?.voiceListened ?? false) || m.voiceListened),
           ),
         );
 
@@ -718,7 +769,13 @@ class SyncEngine {
         unreadMentions: isNewForMe && mentionsMe ? Value(chat.unreadMentions + 1) : const Value.absent(),
       ),
     );
-    if (isNewForMe && !_incoming.isClosed) _incoming.add(m);
+    if (isNewForMe) {
+      if (_txIncoming != null) {
+        _txIncoming!.add(m);
+      } else if (!_incoming.isClosed) {
+        _incoming.add(m);
+      }
+    }
     // Собеседник написал = он прочитал всё до своего сообщения (сервер считает так же,
     // но отдельного chat.read_receipt не шлёт, чтобы не удваивать журнал).
     if (m.senderId != account.userId && chat.type != 'channel') await _peerRead(m.chatId, m.chatSeq - 1);
@@ -883,6 +940,13 @@ class SyncEngine {
         unreadMentions: left == 0 ? const Value(0) : const Value.absent(),
       ),
     );
+    if (left == 0) {
+      if (_txReadChats != null) {
+        _txReadChats!.add(chatId);
+      } else if (!_readChats.isClosed) {
+        _readChats.add(chatId);
+      }
+    }
   }
 
   Future<void> _peerRead(String chatId, int upTo) async {
@@ -1153,6 +1217,25 @@ class SyncEngine {
     return list.length;
   }
 
+  Future<void> markVoiceListened(String messageId) async {
+    final shouldSend = await _lock.synchronized(() async {
+      final row = await (db.select(
+        db.messages,
+      )..where((m) => m.accountId.equals(_acc) & m.id.equals(messageId))).getSingleOrNull();
+      if (row == null || row.senderId == account.userId || row.voiceListened) return false;
+      await (db.update(db.messages)..where((m) => m.accountId.equals(_acc) & m.id.equals(messageId))).write(
+        const MessagesCompanion(voiceListened: Value(true)),
+      );
+      return true;
+    });
+    if (!shouldSend) return;
+    try {
+      if (await api.supports(ServerFeatures.voiceListened)) {
+        await api.markVoiceListened(messageId);
+      }
+    } catch (_) {}
+  }
+
   Future<void> markRead(String chatId, int upTo) async {
     await _lock.synchronized(() => db.transaction(() => _myRead(chatId, upTo)));
     try {
@@ -1182,6 +1265,7 @@ class SyncEngine {
     await _state.close();
     await _ephemeral.close();
     await _incoming.close();
+    await _readChats.close();
     await _presenceChanges.close();
     await _memberChanges.close();
     await _requestChanges.close();

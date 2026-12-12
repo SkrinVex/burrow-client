@@ -266,6 +266,43 @@ void main() {
       expect(p.playing, isFalse);
       expect(backend.playCalls, hasLength(1));
     });
+
+    test('onHeard и heard срабатывают только для чужих голосовых', () async {
+      final p = VoicePlayer.instance;
+      final heardTracks = <String>[];
+      p.onHeard = (t) => heardTracks.add(t.messageKey);
+
+      const outgoing = VoiceTrack(
+        accountId: 'a',
+        chatId: 'c1',
+        messageKey: 'own-key',
+        messageId: 'srv-own',
+        mine: true,
+        mediaId: 'm_k1',
+        createdAt: 1000,
+        durationMs: 3000,
+      );
+      const incoming = VoiceTrack(
+        accountId: 'a',
+        chatId: 'c1',
+        messageKey: 'peer-key',
+        messageId: 'srv-peer',
+        mine: false,
+        mediaId: 'm_k2',
+        createdAt: 2000,
+        durationMs: 4000,
+      );
+
+      await p.play(outgoing);
+      backend.onComplete?.call();
+      await pumpEventQueue();
+      expect(heardTracks, isEmpty);
+      expect(p.heard, isNot(contains('own-key')));
+
+      await p.play(incoming);
+      expect(heardTracks, ['peer-key']);
+      expect(p.heard, contains('peer-key'));
+    });
   });
 
   group('VoiceRecorder', () {

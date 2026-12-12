@@ -73,7 +73,9 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
     _wireLinks();
     // Android: в фоне дольше 30 секунд — закрываем сокет, дальше работают пуши.
     _lifecycle = AppLifecycleListener(
+      onInactive: _clearActiveChats,
       onHide: () {
+        _clearActiveChats();
         if (!Platform.isAndroid) return;
         _background = Timer(const Duration(seconds: 30), () {
           for (final e in allEngines) {
@@ -90,6 +92,12 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
         }
       },
     );
+  }
+
+  void _clearActiveChats() {
+    for (final e in allEngines) {
+      e.setActiveChat(null);
+    }
   }
 
   /// Ссылки burrow://… от системы (запуск по ссылке и пока приложение открыто)
@@ -119,6 +127,10 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
   void _wireVoice() {
     final player = VoicePlayer.instance;
     player.resolveFile = (t) async => ref.read(mediaCacheForProvider(t.accountId))?.get(t.mediaId);
+    player.onHeard = (t) {
+      if (t.mine || t.messageId == null) return;
+      unawaited(engineById(t.accountId)?.markVoiceListened(t.messageId!));
+    };
     player.nextTrack = (t) async {
       final db = ref.read(databaseProvider);
       var at = t.createdAt;
@@ -137,8 +149,9 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
       if (row == null || atts.isEmpty) return null;
       final c = Content.fromJson(jsonDecode(row.content) as Map<String, dynamic>);
       final acc = ref.read(sessionsProvider).value?.byId(t.accountId);
+      final mine = acc != null && row.senderId == acc.userId;
       var title = row.sender.split(':').first.replaceFirst('@', '');
-      if (acc != null && row.senderId == acc.userId) {
+      if (mine) {
         title = 'Вы';
       } else {
         final u = await ref.read(databaseProvider).knownUser(t.accountId, row.senderId);
@@ -148,6 +161,8 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
         accountId: t.accountId,
         chatId: t.chatId,
         messageKey: row.clientMsgId,
+        messageId: row.id,
+        mine: mine,
         mediaId: atts.first.id,
         createdAt: row.createdAt,
         durationMs: c.duration,

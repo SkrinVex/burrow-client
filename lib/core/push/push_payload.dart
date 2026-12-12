@@ -32,12 +32,15 @@ class PushPayload {
   final String text;
 
   /// message — новое сообщение; join_request — заявка на вступление (админам чата);
-  /// security — тревога о безопасности аккаунта (текст в [text], чата нет).
+  /// security — тревога о безопасности аккаунта (текст в [text], чата нет);
+  /// read — чат прочитан на другом устройстве, убрать уведомление.
   final String type;
 
   bool get joinRequest => type == 'join_request';
 
   bool get security => type == 'security';
+
+  bool get read => type == 'read';
 
   /// Группа: перед текстом — имя автора. В канале пишет сам канал, заголовок — его название.
   bool get group => chatType == 'group';
@@ -48,9 +51,9 @@ class PushPayload {
       final j = jsonDecode(utf8.decode(content));
       if (j is! Map<String, dynamic>) return null;
       final type = j['type'];
-      if (type != 'message' && type != 'join_request' && type != 'security') return null;
+      if (type != 'message' && type != 'join_request' && type != 'security' && type != 'read') return null;
       final server = j['server'];
-      // У заявки и тревоги нет сообщения — message_id пустой; у тревоги нет и чата.
+      // У заявки, прочтения и тревоги нет сообщения — message_id пустой; у тревоги нет и чата.
       final chat = j['chat_id'] ?? (type == 'security' ? '' : null);
       final id = j['message_id'] ?? (type == 'message' ? null : '');
       if (chat is! String || server is! String || id is! String) return null;

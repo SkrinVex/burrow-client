@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:material_ui/material_ui.dart' show debugPrint;
+import 'package:material_ui/material_ui.dart' show Color, debugPrint;
 
 import 'fcm.dart';
 
@@ -30,7 +30,7 @@ class Notifications {
     try {
       await _plugin.initialize(
         settings: const InitializationSettings(
-          android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+          android: AndroidInitializationSettings('@drawable/ic_stat_burrow'),
           linux: LinuxInitializationSettings(defaultActionName: 'Открыть'),
           windows: WindowsInitializationSettings(
             appName: 'Burrow',
@@ -133,6 +133,7 @@ class Notifications {
             importance: Importance.high,
             priority: Priority.high,
             visibility: NotificationVisibility.private,
+            color: Color(0xFFFF8A3D),
           ),
           linux: LinuxNotificationDetails(category: LinuxNotificationCategory.imReceived),
         ),
@@ -168,6 +169,7 @@ class Notifications {
             priority: Priority.high,
             category: AndroidNotificationCategory.status,
             visibility: NotificationVisibility.private,
+            color: Color(0xFFFF8A3D),
           ),
           linux: LinuxNotificationDetails(urgency: LinuxNotificationUrgency.critical),
         ),
@@ -201,6 +203,7 @@ class Notifications {
             category: AndroidNotificationCategory.message,
             // На заблокированном экране — без текста.
             visibility: NotificationVisibility.private,
+            color: const Color(0xFFFF8A3D),
           ),
           linux: const LinuxNotificationDetails(category: LinuxNotificationCategory.imReceived),
         ),
@@ -219,7 +222,12 @@ class Notifications {
       title: 'Burrow',
       body: 'Уведомления работают',
       notificationDetails: const NotificationDetails(
-        android: AndroidNotificationDetails('messages', 'Сообщения', importance: Importance.high),
+        android: AndroidNotificationDetails(
+          'messages',
+          'Сообщения',
+          importance: Importance.high,
+          color: Color(0xFFFF8A3D),
+        ),
         linux: LinuxNotificationDetails(category: LinuxNotificationCategory.imReceived),
       ),
     );

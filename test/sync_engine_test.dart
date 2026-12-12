@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:burrow/app/providers.dart' show shouldShowChatNotification;
 import 'package:burrow/core/api/api_client.dart';
 import 'package:burrow/core/api/models.dart';
 import 'package:burrow/core/db/database.dart';
@@ -9,6 +10,7 @@ import 'package:burrow/core/sync/sync_engine.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
 
 const me = 'user-me';
 const peer = 'user-peer';
@@ -96,6 +98,14 @@ class FakeApi implements BurrowApi {
 
   @override
   Future<void> deleteMessage(String messageId, {required bool forAll}) async {}
+
+  final listenedMessages = <String>[];
+  @override
+  Future<void> markVoiceListened(String messageId) async => listenedMessages.add(messageId);
+
+  final supportedFeatures = <String>{'voice_listened', 'presence_chat'};
+  @override
+  Future<bool> supports(String feature) async => supportedFeatures.contains(feature);
 
   final reacted = <String, Set<String>>{};
   @override
@@ -552,4 +562,132 @@ void main() {
     await engine.handleLive(SyncEvent(seq: 0, type: 'presence', data: {'user_id': peer, 'online': true, 'at': 5}));
     expect(engine.presence[peer]?.online, isTrue);
   });
+
+  test('голосовые: message.listened и markVoiceListened не перетираются и не шлют за свои', () async {
+    await engine.applyEvents([
+      api.push('message.new', api.msgJson('v_own', me, '')..['content'] = {'type': 'voice', 'duration': 2000}),
+      api.push('message.new', api.msgJson('v_peer', peer, '')..['content'] = {'type': 'voice', 'duration': 3000}),
+    ]);
+
+    // За своё голосовое markVoiceListened запрос на сервер не уходит.
+    await engine.markVoiceListened('srv-v_own');
+    expect(api.listenedMessages, isEmpty);
+
+    // Чужое голосовое помечается и отправляется на сервер ровно один раз.
+    await engine.markVoiceListened('srv-v_peer');
+    await engine.markVoiceListened('srv-v_peer');
+    expect(api.listenedMessages, ['srv-v_peer']);
+
+    // Событие message.listened помечает своё сообщение прослушанным, и повторный upsert это не затирает.
+    await engine.applyEvents([
+      api.push('message.listened', {'id': 'srv-v_own', 'chat_id': chatId, 'user_id': peer}),
+      api.push(
+        'message.edited',
+        api.msgJson('v_own', me, '', seq: 1, revision: 1)..['content'] = {'type': 'voice', 'duration': 2000},
+      ),
+    ]);
+    final all = {for (final m in await rows()) m.clientMsgId: m};
+    expect(all['v_own']?.voiceListened, isTrue);
+    expect(all['v_peer']?.voiceListened, isTrue);
+  });
+
+  test('пачка событий [message.new, chat.read] не шлёт incoming и публикует readChats', () async {
+    final inc = <Message>[];
+    final reads = <String>[];
+    final sub1 = engine.incoming.listen(inc.add);
+    final sub2 = engine.readChats.listen(reads.add);
+    addTearDown(() async {
+      await sub1.cancel();
+      await sub2.cancel();
+    });
+
+    await engine.applyEvents([
+      api.push('message.new', api.msgJson('read_in_batch', peer, 'прочитано на ПК', seq: 1)),
+      api.push('chat.read', {'chat_id': chatId, 'user_id': me, 'up_to': 1}),
+    ]);
+    await pumpEventQueue();
+    expect(inc, isEmpty);
+    expect(reads, [chatId]);
+
+    final chat = await db.select(db.chats).getSingle();
+    expect(shouldShowChatNotification(chat, 1, mention: true, nowMs: 0), isFalse);
+    expect(shouldShowChatNotification(chat, 2, mention: false, nowMs: 0), isTrue);
+  });
+
+  test('setActiveChat отправляет active_chat в кадрах presence при подключении и смене', () async {
+    final sent = <Map<String, dynamic>>[];
+    final ws = _FakeWsChannel(sent.add);
+    final liveEngine = SyncEngine(
+      db: db,
+      api: api,
+      account: const AccountInfo(
+        id: acc,
+        userId: me,
+        username: 'me',
+        domain: 'test.local',
+        apiBase: 'http://x/api/v1',
+        token: 't',
+        deviceId: 'd',
+      ),
+      connect: (_, _) => ws,
+    );
+    liveEngine.setActiveChat(chatId);
+    liveEngine.start();
+    await liveEngine.states.firstWhere((s) => s == ConnState.live);
+    liveEngine.setAway(false);
+    liveEngine.setActiveChat('chat-2');
+    liveEngine.setAway(true);
+    await liveEngine.dispose();
+    await ws.closeAll();
+
+    expect(
+      sent,
+      containsAllInOrder([
+        {
+          'type': 'presence',
+          'data': {'away': false, 'active_chat': chatId},
+        },
+        {
+          'type': 'presence',
+          'data': {'away': false, 'active_chat': 'chat-2'},
+        },
+        {
+          'type': 'presence',
+          'data': {'away': true, 'active_chat': ''},
+        },
+      ]),
+    );
+  });
+}
+
+class _FakeWsSink extends Fake implements WebSocketSink {
+  _FakeWsSink(this.onJson);
+
+  final void Function(Map<String, dynamic>) onJson;
+
+  @override
+  void add(dynamic data) => onJson(jsonDecode(data as String) as Map<String, dynamic>);
+
+  @override
+  Future<void> close([int? closeCode, String? closeReason]) async {}
+}
+
+class _FakeWsChannel extends Fake implements WebSocketChannel {
+  _FakeWsChannel(void Function(Map<String, dynamic>) onJson) : sink = _FakeWsSink(onJson);
+
+  final _stream = StreamController<dynamic>();
+
+  @override
+  final WebSocketSink sink;
+
+  @override
+  Stream<dynamic> get stream => _stream.stream;
+
+  @override
+  Future<void> get ready async {}
+
+  @override
+  int? get closeCode => 1000;
+
+  Future<void> closeAll() => _stream.close();
 }

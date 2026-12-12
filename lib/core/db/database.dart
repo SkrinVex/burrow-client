@@ -86,6 +86,8 @@ class Messages extends Table {
   TextColumn get attachments => text().withDefault(const Constant('[]'))(); // JSON: [{id, mime, size, name}]
   // v5: почему не отправилось (текст от сервера) — показываем под сообщением.
   TextColumn get error => text().nullable()();
+  // v8: прослушано ли голосовое получателем (или мной для чужих).
+  BoolColumn get voiceListened => boolean().withDefault(const Constant(false))();
 
   @override
   Set<Column> get primaryKey => {accountId, clientMsgId};
@@ -159,7 +161,7 @@ class AppDatabase extends _$AppDatabase {
       );
 
   @override
-  int get schemaVersion => 7;
+  int get schemaVersion => 8;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -198,6 +200,7 @@ class AppDatabase extends _$AppDatabase {
         await m.createTable(knownUsers);
         await m.createTable(chatMembers);
       }
+      if (from < 8) await m.addColumn(messages, messages.voiceListened);
     },
   );
 

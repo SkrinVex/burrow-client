@@ -22,6 +22,7 @@ MessageRow _row() => MessageRow(
   reactedBy: '{"👍":["me"]}',
   status: 2,
   attachments: '[]',
+  voiceListened: false,
 );
 
 void main() {

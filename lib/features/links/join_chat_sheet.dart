@@ -141,7 +141,15 @@ class _JoinChatSheetState extends State<JoinChatSheet> {
   void _share(LinkChatPreview c) {
     final origin = widget.origin;
     if (origin == null) return;
-    unawaited(sharePublicChat(context, origin: origin, publicName: c.publicName ?? widget.link.value, title: c.title));
+    unawaited(
+      sharePublicChat(
+        context,
+        origin: origin,
+        publicName: c.publicName ?? widget.link.value,
+        title: c.title.isEmpty ? 'Без названия' : c.title,
+        avatar: Avatar(title: c.title, seed: c.id, mediaId: c.avatarMedia, account: widget.account, size: 72),
+      ),
+    );
   }
 
   @override
@@ -200,7 +208,7 @@ class _JoinChatSheetState extends State<JoinChatSheet> {
               seed: c.id,
               mediaId: c.avatarMedia,
               account: widget.account,
-              icon: c.isChannel ? Icons.campaign_rounded : Icons.group_rounded,
+              icon: c.avatarMedia == null ? (c.isChannel ? Icons.campaign_rounded : Icons.group_rounded) : null,
               size: 88,
             ),
           ),

@@ -3,7 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
-import 'package:audioplayers/audioplayers.dart';
+import 'package:audioplayers/audioplayers.dart' as ap;
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -36,6 +37,239 @@ class VoiceTrack {
   bool same(VoiceTrack? o) => o != null && o.accountId == accountId && o.messageKey == messageKey;
 }
 
+/// Движок воспроизведения голосовых под конкретную платформу.
+abstract class VoiceBackend {
+  void Function(Duration)? onPosition;
+  void Function(Duration)? onDuration;
+  void Function(bool playing)? onPlaying;
+  void Function()? onComplete;
+  void Function(String message)? onError;
+
+  bool get ready;
+
+  Future<bool> play(File file, {required Duration from, required double speed});
+  Future<void> pause();
+  Future<void> resume();
+  Future<void> seek(Duration position);
+  Future<void> setSpeed(double speed);
+  Future<void> stop();
+}
+
+/// Android: воспроизведение через нативный Media3 ExoPlayer по каналу `burrow/voice`.
+class _AndroidVoiceBackend implements VoiceBackend {
+  _AndroidVoiceBackend() {
+    _ch.setMethodCallHandler(_onCall);
+  }
+
+  static const _ch = MethodChannel('burrow/voice');
+
+  @override
+  void Function(Duration)? onPosition;
+
+  @override
+  void Function(Duration)? onDuration;
+
+  @override
+  void Function(bool playing)? onPlaying;
+
+  @override
+  void Function()? onComplete;
+
+  @override
+  void Function(String message)? onError;
+
+  bool _ready = false;
+
+  @override
+  bool get ready => _ready;
+
+  Future<void> _onCall(MethodCall call) async {
+    final arg = call.arguments;
+    switch (call.method) {
+      case 'position' when arg is num:
+        onPosition?.call(Duration(milliseconds: arg.round()));
+      case 'duration' when arg is num:
+        onDuration?.call(Duration(milliseconds: arg.round()));
+      case 'state' when arg is bool:
+        onPlaying?.call(arg);
+      case 'complete':
+        _ready = false;
+        onComplete?.call();
+      case 'error':
+        _ready = false;
+        onError?.call(arg?.toString() ?? 'playback error');
+    }
+  }
+
+  @override
+  Future<bool> play(File file, {required Duration from, required double speed}) async {
+    final ok =
+        await _ch.invokeMethod<bool>('play', <String, Object>{
+          'path': file.path,
+          'positionMs': from.inMilliseconds,
+          'speed': speed,
+        }) ??
+        true;
+    _ready = true;
+    return ok;
+  }
+
+  @override
+  Future<void> pause() => _ch.invokeMethod<void>('pause');
+
+  @override
+  Future<void> resume() => _ch.invokeMethod<void>('resume');
+
+  @override
+  Future<void> seek(Duration position) =>
+      _ch.invokeMethod<void>('seek', <String, Object>{'positionMs': position.inMilliseconds});
+
+  @override
+  Future<void> setSpeed(double speed) => _ch.invokeMethod<void>('setSpeed', <String, Object>{'speed': speed});
+
+  @override
+  Future<void> stop() async {
+    _ready = false;
+    await _ch.invokeMethod<void>('stop');
+  }
+}
+
+/// Десктоп и iOS: audioplayers без принудительного time-stretch на 1×.
+class _AudioplayersBackend implements VoiceBackend {
+  @override
+  void Function(Duration)? onPosition;
+
+  @override
+  void Function(Duration)? onDuration;
+
+  @override
+  void Function(bool playing)? onPlaying;
+
+  @override
+  void Function()? onComplete;
+
+  @override
+  void Function(String message)? onError;
+
+  ap.AudioPlayer? _p;
+  Future<ap.AudioPlayer>? _creating;
+  final _subs = <StreamSubscription<Object?>>[];
+  bool _ready = false;
+  bool _rateModified = false;
+  bool _preparing = false;
+  int _op = 0;
+
+  @override
+  bool get ready => _ready;
+
+  Future<ap.AudioPlayer> _player() {
+    final existing = _p;
+    if (existing != null) return Future.value(existing);
+    return _creating ??= () async {
+      final p = ap.AudioPlayer();
+      await p.setAudioContext(
+        ap.AudioContext(
+          android: const ap.AudioContextAndroid(
+            contentType: ap.AndroidContentType.speech,
+            usageType: ap.AndroidUsageType.media,
+            audioFocus: ap.AndroidAudioFocus.gain,
+          ),
+          iOS: ap.AudioContextIOS(category: ap.AVAudioSessionCategory.playback),
+        ),
+      );
+      _subs.addAll([
+        p.onPositionChanged.listen((d) {
+          if (!_preparing) onPosition?.call(d);
+        }),
+        p.onDurationChanged.listen((d) {
+          onDuration?.call(d);
+        }),
+        p.onPlayerStateChanged.listen((s) {
+          if (_preparing || s == ap.PlayerState.completed) return;
+          onPlaying?.call(s == ap.PlayerState.playing);
+        }),
+        p.onPlayerComplete.listen((_) {
+          if (_preparing) return;
+          _ready = false;
+          onComplete?.call();
+        }),
+      ]);
+      _p = p;
+      return p;
+    }();
+  }
+
+  @override
+  Future<bool> play(File file, {required Duration from, required double speed}) async {
+    final op = ++_op;
+    final p = await _player();
+    if (op != _op) return false;
+    _preparing = true;
+    try {
+      await p.stop();
+      if (op != _op) return false;
+      await p.setSource(ap.DeviceFileSource(file.path));
+      if (op != _op) return false;
+      if (speed != 1.0 || _rateModified) {
+        if (from > Duration.zero && Platform.isLinux) {
+          await p.setPlaybackRate(speed);
+          _rateModified = speed != 1.0;
+          await p.onSeekComplete.first.timeout(const Duration(milliseconds: 500), onTimeout: () {});
+        } else {
+          await p.setPlaybackRate(speed);
+          _rateModified = speed != 1.0;
+        }
+      }
+      if (op != _op) return false;
+      if (from > Duration.zero) await p.seek(from);
+    } finally {
+      _preparing = false;
+    }
+    if (op != _op) {
+      await p.stop();
+      return false;
+    }
+    await p.resume();
+    if (op != _op) {
+      await p.stop();
+      return false;
+    }
+    _ready = true;
+    return true;
+  }
+
+  @override
+  Future<void> pause() async {
+    _op++;
+    await _p?.pause();
+  }
+
+  @override
+  Future<void> resume() async {
+    await _p?.resume();
+  }
+
+  @override
+  Future<void> seek(Duration position) async {
+    await _p?.seek(position);
+  }
+
+  @override
+  Future<void> setSpeed(double speed) async {
+    final p = _p;
+    if (p == null) return;
+    await p.setPlaybackRate(speed);
+    _rateModified = speed != 1.0;
+  }
+
+  @override
+  Future<void> stop() async {
+    _op++;
+    _ready = false;
+    await _p?.stop();
+  }
+}
+
 /// Плеер голосовых: один на приложение, как в Telegram. Пока играет — плашка
 /// сверху и (на Android) уведомление с паузой; после конца сам включает следующее
 /// голосовое этого чата.
@@ -50,8 +284,7 @@ class VoicePlayer extends ChangeNotifier {
   /// Следующее голосовое после [t] (null — очередь кончилась). Задаёт приложение.
   Future<VoiceTrack?> Function(VoiceTrack t)? nextTrack;
 
-  AudioPlayer? _p;
-  final _subs = <StreamSubscription<Object?>>[];
+  VoiceBackend? _backend;
   _Handler? _handler;
 
   VoiceTrack? current;
@@ -65,6 +298,81 @@ class VoicePlayer extends ChangeNotifier {
   /// Голосовые, которые уже слушали: у остальных — точка «не прослушано».
   /// Хранится в файле, последние 3000.
   final heard = <String>{};
+
+  @visibleForTesting
+  void setBackendForTest(VoiceBackend? backend) {
+    _detachBackend();
+    _backend = backend;
+    if (backend != null) _attachBackend(backend);
+  }
+
+  @visibleForTesting
+  void resetForTest() {
+    _gen++;
+    _detachBackend();
+    _backend = null;
+    resolveFile = null;
+    nextTrack = null;
+    current = null;
+    playing = false;
+    loading = false;
+    position = Duration.zero;
+    duration = Duration.zero;
+    speed = 1;
+    error = null;
+    heard.clear();
+  }
+
+  void _attachBackend(VoiceBackend b) {
+    b.onPosition = (d) {
+      if (loading) return;
+      position = d;
+      notifyListeners();
+    };
+    b.onDuration = (d) {
+      if (d <= Duration.zero) return;
+      duration = d;
+      _publish();
+      notifyListeners();
+    };
+    b.onPlaying = (v) {
+      if (loading) return;
+      playing = v;
+      _publish();
+      notifyListeners();
+    };
+    b.onComplete = () {
+      if (!loading) unawaited(_complete());
+    };
+    b.onError = (msg) {
+      debugPrint('voice backend: $msg');
+      if (current == null) return;
+      loading = false;
+      playing = false;
+      error = 'Не удалось воспроизвести';
+      _publish();
+      notifyListeners();
+    };
+  }
+
+  void _detachBackend() {
+    final b = _backend;
+    if (b == null) return;
+    b.onPosition = null;
+    b.onDuration = null;
+    b.onPlaying = null;
+    b.onComplete = null;
+    b.onError = null;
+  }
+
+  VoiceBackend _ensureBackend() {
+    final existing = _backend;
+    if (existing != null) return existing;
+    final b = Platform.isAndroid ? _AndroidVoiceBackend() : _AudioplayersBackend();
+    _attachBackend(b);
+    _backend = b;
+    return b;
+  }
 
   Future<File> _heardFile() async => File('${(await getApplicationSupportDirectory()).path}/voice-heard.json');
 
@@ -125,36 +433,6 @@ class VoicePlayer extends ChangeNotifier {
     }
   }
 
-  AudioPlayer _player() {
-    final existing = _p;
-    if (existing != null) return existing;
-    final p = AudioPlayer();
-    _subs.addAll([
-      p.onPositionChanged.listen((d) {
-        if (loading) return; // это ещё прошлое голосовое
-        position = d;
-        notifyListeners();
-      }),
-      p.onDurationChanged.listen((d) {
-        duration = d;
-        _publish();
-        notifyListeners();
-      }),
-      p.onPlayerStateChanged.listen((s) {
-        if (loading) return;
-        playing = s == PlayerState.playing;
-        // Конец записи: уведомление не трогаем — сейчас включится следующее или всё закроется.
-        if (s != PlayerState.completed) _publish();
-        notifyListeners();
-      }),
-      p.onPlayerComplete.listen((_) {
-        if (!loading) unawaited(_complete());
-      }),
-    ]);
-    _p = p;
-    return p;
-  }
-
   /// Нажали «play» на сообщении: то же — пауза/продолжить, другое — с начала.
   Future<void> toggle(VoiceTrack t) async {
     if (t.same(current)) {
@@ -170,7 +448,7 @@ class VoicePlayer extends ChangeNotifier {
   Future<void> play(VoiceTrack t, {Duration from = Duration.zero}) async {
     final g = ++_gen;
     // Прошлое голосовое молчит, пока качается новое.
-    if (playing) unawaited(_p?.pause().catchError((_) {}));
+    if (playing) unawaited(_backend?.pause().catchError((_) {}));
     current = t;
     position = from;
     duration = Duration(milliseconds: t.durationMs);
@@ -190,24 +468,17 @@ class VoicePlayer extends ChangeNotifier {
       loading = false;
       error = 'Не удалось загрузить голосовое';
       playing = false;
+      _publish();
       notifyListeners();
       return;
     }
     try {
-      final p = _player();
-      await p.stop();
-      if (g != _gen) return;
-      await p.setPlaybackRate(speed);
-      if (g != _gen) return;
-      await p.setSource(DeviceFileSource(file.path));
-      if (g != _gen) return;
-      if (from > Duration.zero) await p.seek(from);
-      if (g != _gen) return;
+      final b = _ensureBackend();
+      final started = await b.play(file, from: from, speed: speed);
+      if (g != _gen || error != null) return;
       loading = false;
-      await p.resume();
-      if (g != _gen) return;
-      playing = true;
-      _markHeard(t.messageKey);
+      playing = started;
+      if (started) _markHeard(t.messageKey);
     } catch (e) {
       if (g != _gen) return;
       debugPrint('voice play: $e');
@@ -219,12 +490,22 @@ class VoicePlayer extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> pause() async => _p?.pause();
+  Future<void> pause() async {
+    if (loading) {
+      _gen++;
+      loading = false;
+      playing = false;
+      _publish();
+      notifyListeners();
+    }
+    await _backend?.pause();
+  }
 
   Future<void> resume() async {
     if (current == null || loading) return;
-    if (_p == null || error != null) return play(current!, from: position);
-    await _p!.resume();
+    final b = _backend;
+    if (b == null || !b.ready || error != null) return play(current!, from: position);
+    await b.resume();
   }
 
   Future<void> seek(double fraction) async {
@@ -234,7 +515,7 @@ class VoicePlayer extends ChangeNotifier {
     final to = Duration(milliseconds: (total * fraction.clamp(0.0, 1.0)).round());
     position = to;
     notifyListeners();
-    await _p?.seek(to);
+    await _backend?.seek(to);
     _publish();
   }
 
@@ -248,7 +529,7 @@ class VoicePlayer extends ChangeNotifier {
   Future<void> cycleSpeed() async {
     speed = speed == 1 ? 1.5 : (speed == 1.5 ? 2 : 1);
     notifyListeners();
-    await _p?.setPlaybackRate(speed);
+    await _backend?.setSpeed(speed);
     _publish();
   }
 
@@ -261,11 +542,12 @@ class VoicePlayer extends ChangeNotifier {
     position = Duration.zero;
     error = null;
     notifyListeners();
-    await _p?.stop();
+    await _backend?.stop();
     _handler?.idle();
   }
 
   Future<void> _complete() async {
+    final g = _gen;
     final done = current;
     if (done == null) return;
     _markHeard(done.messageKey);
@@ -275,7 +557,7 @@ class VoicePlayer extends ChangeNotifier {
     } catch (e) {
       debugPrint('voice next: $e');
     }
-    if (!done.same(current) || loading) return; // за это время выбрали другое
+    if (g != _gen || !done.same(current) || loading) return;
     if (next != null) {
       await play(next);
     } else {

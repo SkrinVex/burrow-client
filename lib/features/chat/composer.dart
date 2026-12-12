@@ -10,6 +10,7 @@ import '../../core/api/models.dart';
 import '../../core/api/server_features.dart';
 import '../../core/links/burrow_links.dart';
 import '../../core/links/link_previewer.dart';
+import '../../core/media/clipboard_files.dart';
 import '../../core/text/links.dart';
 import '../../core/text/mentions.dart';
 import '../../widgets/avatar.dart';
@@ -131,6 +132,7 @@ class _ComposerState extends State<Composer> {
 
   /// Сервер принимает превью (features: link_preview); старый ответил бы 400.
   bool _previewSupported = false;
+  bool _pasting = false;
 
   static const maxLength = 4096;
   static const _round = UnderlineInputBorder(
@@ -139,6 +141,31 @@ class _ComposerState extends State<Composer> {
   );
 
   static bool get _desktop => Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+  bool get _canAttach => widget.onSendMedia != null && widget.editing == null && widget.api != null;
+
+  static bool _isPasteKey(KeyEvent e) =>
+      e.logicalKey == LogicalKeyboardKey.keyV || e.physicalKey == PhysicalKeyboardKey.keyV;
+
+  static bool _primaryMod(HardwareKeyboard k) =>
+      Platform.isMacOS ? (k.isMetaPressed && !k.isControlPressed) : (k.isControlPressed && !k.isMetaPressed);
+
+  static bool _isPlainTextPasteShortcut(KeyEvent e) {
+    if (e is! KeyDownEvent) return false;
+    final k = HardwareKeyboard.instance;
+    return _primaryMod(k) && k.isShiftPressed && !k.isAltPressed && _isPasteKey(e);
+  }
+
+  static bool _isPasteShortcut(KeyEvent e) {
+    if (e is! KeyDownEvent) return false;
+    final k = HardwareKeyboard.instance;
+    if (_primaryMod(k) && !k.isShiftPressed && !k.isAltPressed && _isPasteKey(e)) return true;
+    return !Platform.isMacOS &&
+        k.isShiftPressed &&
+        !k.isControlPressed &&
+        !k.isAltPressed &&
+        !k.isMetaPressed &&
+        e.logicalKey == LogicalKeyboardKey.insert;
+  }
 
   @override
   void initState() {
@@ -160,8 +187,16 @@ class _ComposerState extends State<Composer> {
     }
   }
 
-  /// На ПК: Enter — отправить, Shift+Enter или Ctrl+Enter — новая строка.
+  /// На ПК: Enter — отправить, Shift+Enter или Ctrl+Enter — новая строка; Ctrl+V / Cmd+V — вставка.
   KeyEventResult _onKey(FocusNode _, KeyEvent e) {
+    if (_isPlainTextPasteShortcut(e)) {
+      unawaited(_pastePlainText());
+      return KeyEventResult.handled;
+    }
+    if (_isPasteShortcut(e)) {
+      unawaited(_pasteFromClipboard());
+      return KeyEventResult.handled;
+    }
     if (!_desktop || e is KeyUpEvent) return KeyEventResult.ignored;
     if (e.logicalKey == LogicalKeyboardKey.escape && _suggestions.isNotEmpty) {
       setState(() => _suggestions = const []); // Esc сначала закрывает подсказки, потом — чат
@@ -192,17 +227,139 @@ class _ComposerState extends State<Composer> {
     );
   }
 
+  void _toast(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text), duration: const Duration(seconds: 3)));
+  }
+
+  Future<void> _pastePlainText() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final raw = data?.text;
+    if (!mounted || raw == null || raw.isEmpty) return;
+    final v = _text.value;
+    final sel = v.selection.isValid ? v.selection : TextSelection.collapsed(offset: v.text.length);
+    final room = maxLength - (v.text.length - (sel.end - sel.start));
+    if (room <= 0) return;
+    final chunk = raw.length > room ? raw.substring(0, room) : raw;
+    _text.value = TextEditingValue(
+      text: v.text.replaceRange(sel.start, sel.end, chunk),
+      selection: TextSelection.collapsed(offset: sel.start + chunk.length),
+    );
+  }
+
+  void _cleanupTempFiles(Iterable<PastedFile> files) {
+    for (final f in files) {
+      if (f.temporary && f.path != null) {
+        unawaited(File(f.path!).delete().then((_) {}, onError: (_) {}));
+      }
+    }
+  }
+
+  Future<void> _pasteFromClipboard() async {
+    if (_pasting) return;
+    _pasting = true;
+    try {
+      if (!_canAttach) {
+        await _pastePlainText();
+        return;
+      }
+      final res = await ClipboardFiles.read();
+      if (!mounted) {
+        if (res != null) _cleanupTempFiles(res.files);
+        return;
+      }
+      if (res == null) {
+        await _pastePlainText();
+        return;
+      }
+      if (res.files.isEmpty && res.skippedDirs > 0) {
+        _toast('Папки нельзя прикрепить — выберите файлы');
+        return;
+      }
+      if (res.isEmpty) {
+        await _pastePlainText();
+        return;
+      }
+      final slots = Uploads.maxItems - _uploads.items.length;
+      if (slots <= 0) {
+        _cleanupTempFiles(res.files);
+        _toast('Можно прикрепить не больше ${Uploads.maxItems} файлов');
+        return;
+      }
+      final take = res.files.take(slots).toList();
+      _cleanupTempFiles(res.files.skip(slots));
+      if (res.files.length > slots) {
+        _toast('Прикреплено ${take.length} из ${res.files.length} файлов (максимум ${Uploads.maxItems} в сообщении)');
+      } else if (res.skippedDirs > 0) {
+        _toast('Папки пропущены — прикреплены только файлы');
+      }
+      for (final f in take) {
+        if (f.path != null) {
+          unawaited(_uploads.addLocalFile(File(f.path!), name: f.name, mimeHint: f.mime, temporary: f.temporary));
+        } else if (f.bytes != null) {
+          unawaited(_uploads.addBytes(f.bytes!, name: f.name, mimeHint: f.mime));
+        }
+      }
+    } finally {
+      _pasting = false;
+    }
+  }
+
+  Future<void> _onContentInserted(KeyboardInsertedContent content) async {
+    if (!mounted || !_canAttach) return;
+    if (_uploads.items.length >= Uploads.maxItems) {
+      _toast('Можно прикрепить не больше ${Uploads.maxItems} файлов');
+      return;
+    }
+    if (content.hasData) {
+      final name = clipboardImageName(content.mimeType, uri: content.uri);
+      unawaited(_uploads.addBytes(content.data!, name: name, mimeHint: content.mimeType));
+      return;
+    }
+    if (content.uri.isNotEmpty) {
+      final f = await ClipboardFiles.readUri(content.uri, mime: content.mimeType);
+      if (!mounted) {
+        if (f != null && f.temporary && f.path != null) {
+          unawaited(File(f.path!).delete().then((_) {}, onError: (_) {}));
+        }
+        return;
+      }
+      if (f?.path == null) {
+        _toast('Не удалось вставить изображение');
+        return;
+      }
+      if (_uploads.items.length >= Uploads.maxItems) {
+        if (f!.temporary) unawaited(File(f.path!).delete().then((_) {}, onError: (_) {}));
+        _toast('Можно прикрепить не больше ${Uploads.maxItems} файлов');
+        return;
+      }
+      unawaited(_uploads.addLocalFile(File(f!.path!), name: f.name, mimeHint: f.mime, temporary: f.temporary));
+    }
+  }
+
   /// Как в Telegram Desktop: печатаешь, где бы ни был фокус в чате, — текст идёт
   /// в поле ввода. Заодно Windows не пищит на нажатия, которые никто не принял.
   bool _typeAnywhere(KeyEvent e) {
     if (!mounted || _focus.hasFocus || e is! KeyDownEvent) return false;
+    if (!(ModalRoute.of(context)?.isCurrent ?? false)) return false; // открыт диалог или другой экран
+    final other = FocusManager.instance.primaryFocus?.context?.widget;
+    if (other is EditableText) return false; // фокус в другом поле ввода
+    if (_isPlainTextPasteShortcut(e)) {
+      _focus.requestFocus();
+      unawaited(_pastePlainText());
+      return true;
+    }
+    if (_isPasteShortcut(e)) {
+      _focus.requestFocus();
+      unawaited(_pasteFromClipboard());
+      return true;
+    }
     final ch = e.character;
     if (ch == null || ch.isEmpty || ch.codeUnitAt(0) < 0x20 || ch.codeUnitAt(0) == 0x7f) return false;
     final k = HardwareKeyboard.instance;
     if (k.isControlPressed || k.isAltPressed || k.isMetaPressed) return false;
-    if (!(ModalRoute.of(context)?.isCurrent ?? false)) return false; // открыт диалог или другой экран
-    final other = FocusManager.instance.primaryFocus?.context?.widget;
-    if (other is EditableText) return false; // фокус в другом поле ввода
     _focus.requestFocus();
     _insert(ch);
     return true;
@@ -388,6 +545,7 @@ class _ComposerState extends State<Composer> {
       _text.clear();
       _uploads.clear();
       widget.onSendMedia!(files, t);
+      if (_desktop) _focus.requestFocus();
       return;
     }
     final link = _link != null && _linkUrl == _link!.url && t.contains(_link!.url) ? _link : null;
@@ -602,7 +760,7 @@ class _ComposerState extends State<Composer> {
   Widget build(BuildContext context) {
     final s = Theme.of(context).colorScheme;
     final canSend = _canSend;
-    final canAttach = widget.onSendMedia != null && widget.editing == null && widget.api != null;
+    final canAttach = _canAttach;
     // Пустое поле — вместо «отправить» микрофон, как в Telegram.
     final canVoice =
         widget.onSendVoice != null &&
@@ -695,25 +853,51 @@ class _ComposerState extends State<Composer> {
                                 child: IconButton(
                                   tooltip: 'Прикрепить',
                                   iconSize: 26,
-                                  onPressed: _uploads.items.length >= 10 ? null : _attach,
+                                  onPressed: _uploads.items.length >= Uploads.maxItems ? null : _attach,
                                   icon: const Icon(Icons.attach_file_rounded),
                                 ),
                               ),
                             Expanded(
-                              child: TextField(
-                                controller: _text,
-                                focusNode: _focus,
-                                minLines: 1,
-                                maxLines: 6,
-                                maxLength: maxLength,
-                                buildCounter: (_, {required currentLength, required isFocused, required maxLength}) =>
-                                    currentLength > maxLength! - 200 ? Text('${maxLength - currentLength}') : null,
-                                textCapitalization: TextCapitalization.sentences,
-                                decoration: InputDecoration(
-                                  hintText: _uploads.isEmpty ? 'Сообщение' : 'Подпись',
-                                  border: _round,
-                                  enabledBorder: _round,
-                                  focusedBorder: _round,
+                              child: Actions(
+                                actions: <Type, Action<Intent>>{
+                                  PasteTextIntent: CallbackAction<PasteTextIntent>(
+                                    onInvoke: (_) {
+                                      unawaited(_pasteFromClipboard());
+                                      return null;
+                                    },
+                                  ),
+                                },
+                                child: TextField(
+                                  controller: _text,
+                                  focusNode: _focus,
+                                  minLines: 1,
+                                  maxLines: 6,
+                                  maxLength: maxLength,
+                                  contentInsertionConfiguration: canAttach
+                                      ? ContentInsertionConfiguration(
+                                          allowedMimeTypes: kClipboardInsertMimeTypes,
+                                          onContentInserted: _onContentInserted,
+                                        )
+                                      : null,
+                                  contextMenuBuilder: (context, editableState) {
+                                    if (SystemContextMenu.isSupportedByField(editableState)) {
+                                      return SystemContextMenu.editableText(editableTextState: editableState);
+                                    }
+                                    return _ComposerContextMenu(
+                                      editableTextState: editableState,
+                                      canAttach: canAttach,
+                                      onPaste: _pasteFromClipboard,
+                                    );
+                                  },
+                                  buildCounter: (_, {required currentLength, required isFocused, required maxLength}) =>
+                                      currentLength > maxLength! - 200 ? Text('${maxLength - currentLength}') : null,
+                                  textCapitalization: TextCapitalization.sentences,
+                                  decoration: InputDecoration(
+                                    hintText: _uploads.isEmpty ? 'Сообщение' : 'Подпись',
+                                    border: _round,
+                                    enabledBorder: _round,
+                                    focusedBorder: _round,
+                                  ),
                                 ),
                               ),
                             ),
@@ -895,6 +1079,59 @@ class _VoiceStatus extends StatelessWidget {
             IconButton(tooltip: 'Удалить', onPressed: onDrop, icon: const Icon(Icons.delete_outline_rounded)),
         ],
       ),
+    );
+  }
+}
+
+/// Контекстное меню поля ввода: «Вставить» появляется и тогда, когда в буфере
+/// обмена только картинка или файл (без текста).
+class _ComposerContextMenu extends StatefulWidget {
+  const _ComposerContextMenu({required this.editableTextState, required this.canAttach, required this.onPaste});
+
+  final EditableTextState editableTextState;
+  final bool canAttach;
+  final VoidCallback onPaste;
+
+  @override
+  State<_ComposerContextMenu> createState() => _ComposerContextMenuState();
+}
+
+class _ComposerContextMenuState extends State<_ComposerContextMenu> {
+  bool _hasMedia = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.canAttach) {
+      unawaited(
+        ClipboardFiles.hasMedia().then((v) {
+          if (mounted && v && !_hasMedia) setState(() => _hasMedia = true);
+        }),
+      );
+    }
+  }
+
+  void _paste() {
+    ContextMenuController.removeAny();
+    widget.onPaste();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final items = List<ContextMenuButtonItem>.from(widget.editableTextState.contextMenuButtonItems);
+    var hasPaste = false;
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].type == ContextMenuButtonType.paste) {
+        hasPaste = true;
+        items[i] = ContextMenuButtonItem(type: ContextMenuButtonType.paste, label: items[i].label, onPressed: _paste);
+      }
+    }
+    if (!hasPaste && widget.canAttach && _hasMedia) {
+      items.add(ContextMenuButtonItem(type: ContextMenuButtonType.paste, onPressed: _paste));
+    }
+    return AdaptiveTextSelectionToolbar.buttonItems(
+      anchors: widget.editableTextState.contextMenuAnchors,
+      buttonItems: items,
     );
   }
 }

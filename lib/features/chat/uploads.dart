@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart' show CancelToken;
 import 'package:file_picker/file_picker.dart';
@@ -16,16 +17,29 @@ import 'attachments.dart' show formatSize, iconFor;
 
 /// Один файл, который сейчас грузится (или уже загружен) перед отправкой.
 class PendingUpload {
-  PendingUpload(this.name, this.mime, {this.preview});
+  PendingUpload(this.name, this.mime, {this.preview, this.tempFile});
 
   String name;
   String mime;
   final File? preview; // локальная картинка для миниатюры
+  final File? tempFile; // созданный нами временный файл (удаляется при отмене/очистке)
   double progress = 0;
   int size = 0;
   Attachment? done;
   String? error;
   final cancel = CancelToken();
+}
+
+Future<Directory> _tempDir() async {
+  try {
+    return await getTemporaryDirectory();
+  } catch (_) {
+    return Directory.systemTemp;
+  }
+}
+
+void _deleteSilently(File? f) {
+  if (f != null) unawaited(f.delete().then((_) {}, onError: (_) {}));
 }
 
 /// Уведомление «Отправка файла» на Android, пока что-то грузится: со службой
@@ -80,6 +94,9 @@ abstract final class Transfers {
 class Uploads extends ChangeNotifier {
   Uploads(this.api, {this.maxFileMb = 0});
 
+  static const maxItems = 10;
+  static int _seq = 0;
+
   final ApiClient? api;
   final int maxFileMb;
   final items = <PendingUpload>[];
@@ -96,17 +113,17 @@ class Uploads extends ChangeNotifier {
 
   /// Выбрать и начать грузить. [media] — фото/видео (фото пережимаются), иначе любые файлы как есть.
   Future<void> pick({required bool media}) async {
-    if (items.length >= 10) return;
+    if (items.length >= maxItems) return;
     final List<PlatformFile> files;
     try {
       files = media
-          ? await pickPhotosAndVideos(limit: 10 - items.length)
+          ? await pickPhotosAndVideos(limit: maxItems - items.length)
           : await FilePicker.pickFiles(type: FileType.any);
     } catch (e) {
       debugPrint('picker: $e');
       return;
     }
-    for (final f in files.take(10 - items.length)) {
+    for (final f in files.take(maxItems - items.length)) {
       unawaited(addFile(f, asFile: !media));
     }
   }
@@ -151,48 +168,95 @@ class Uploads extends ChangeNotifier {
   }
 
   Future<void> addFile(PlatformFile pf, {required bool asFile}) async {
-    // Размер проверяем до копирования и загрузки: гигабайты не гоняем зря,
-    // а причину отказа показываем сразу.
+    if (_disposed || items.length >= maxItems) return;
     final declared = await pf.length().catchError((_) => null) ?? 0;
-    // Фото из галереи пережимается перед отправкой (30 МБ → пара МБ) — его проверим после.
-    final compressed = !asFile && (lookupMimeType(pf.name) ?? '').startsWith('image/');
-    if (declared > 0 && !compressed) {
-      final why = await _tooBig(declared);
-      if (_disposed) return;
+    var path = pf.path;
+    File? copy;
+    if (path == null) {
+      // Размер проверяем до копирования: чтобы не гонять лишние мегабайты из content://.
+      final compressed = !asFile && (lookupMimeType(pf.name) ?? '').startsWith('image/');
+      if (declared > 0 && !compressed) {
+        final why = await _tooBig(declared);
+        if (_disposed || items.length >= maxItems) return;
+        if (why != null) {
+          items.add(
+            PendingUpload(pf.name, 'application/octet-stream')
+              ..size = declared
+              ..error = why,
+          );
+          notifyListeners();
+          return;
+        }
+      }
+      final tmp = await _tempDir();
+      copy = File('${tmp.path}/pick-${DateTime.now().microsecondsSinceEpoch}-${_seq++}');
+      await pf.xFile.saveTo(copy.path);
+      path = copy.path;
+    }
+    await addLocalFile(File(path), name: pf.name, asFile: asFile, temporary: copy != null, declaredSize: declared);
+  }
+
+  /// Добавить локальный файл с диска (из буфера обмена, проводника или временного кэша).
+  Future<void> addLocalFile(
+    File file, {
+    String? name,
+    String? mimeHint,
+    bool asFile = false,
+    bool temporary = false,
+    int? declaredSize,
+  }) async {
+    final fileName = (name != null && name.isNotEmpty)
+        ? name
+        : (file.uri.pathSegments.isNotEmpty ? file.uri.pathSegments.last : 'file');
+    if (_disposed || items.length >= maxItems) {
+      if (temporary) _deleteSilently(file);
+      return;
+    }
+    final type = await FileSystemEntity.type(file.path);
+    if (type != FileSystemEntityType.file) {
+      if (temporary) _deleteSilently(file);
+      return;
+    }
+    final sizeHint = declaredSize ?? await file.length().catchError((_) => 0);
+    final hintMime = mimeHint ?? lookupMimeType(fileName) ?? '';
+    final compressed = !asFile && hintMime.startsWith('image/');
+    if (sizeHint > 0 && !compressed) {
+      final why = await _tooBig(sizeHint);
+      if (_disposed || items.length >= maxItems) {
+        if (temporary) _deleteSilently(file);
+        return;
+      }
       if (why != null) {
+        if (temporary) _deleteSilently(file);
         items.add(
-          PendingUpload(pf.name, 'application/octet-stream')
-            ..size = declared
+          PendingUpload(fileName, hintMime.isNotEmpty ? hintMime : 'application/octet-stream')
+            ..size = sizeHint
             ..error = why,
         );
         notifyListeners();
         return;
       }
     }
-    var path = pf.path;
-    File? copy;
-    if (path == null) {
-      // Android может отдать content:// — копируем во временную папку приложения.
-      final tmp = await getTemporaryDirectory();
-      copy = File('${tmp.path}/pick-${DateTime.now().microsecondsSinceEpoch}-${pf.name.hashCode}');
-      await pf.xFile.saveTo(copy.path);
-      path = copy.path;
-    }
-    final mimeGuess = await detectMime(File(path));
-    final u = PendingUpload(pf.name, mimeGuess, preview: !asFile && mimeGuess.startsWith('image/') ? File(path) : null);
-    if (_disposed) {
-      if (copy != null) unawaited(copy.delete().then((_) {}, onError: (_) {}));
+    final mimeGuess = await detectMime(file);
+    final effectiveMime = mimeGuess == 'application/octet-stream' && mimeHint != null && mimeHint.isNotEmpty
+        ? mimeHint
+        : mimeGuess;
+    final previewFile = !asFile && effectiveMime.startsWith('image/') ? file : null;
+    if (_disposed || items.length >= maxItems) {
+      if (temporary) _deleteSilently(file);
       return;
     }
+    final u = PendingUpload(fileName, effectiveMime, preview: previewFile, tempFile: temporary ? file : null);
     items.add(u);
     // Уведомление «Отправка» сразу: подготовка видео тоже долгая, свернуть можно и в ней.
     Transfers.track(u);
     notifyListeners();
     try {
-      final prepared = await prepareForUpload(File(path), asFile: asFile, tmpDir: await getTemporaryDirectory());
-      final name = prepared.temporary ? _jpgName(pf.name) : pf.name;
+      final tmpDir = await _tempDir();
+      final prepared = await prepareForUpload(file, asFile: asFile, tmpDir: tmpDir);
+      final outName = prepared.temporary ? _jpgName(fileName) : fileName;
       u
-        ..name = name
+        ..name = outName
         ..mime = prepared.mime;
       final size = await prepared.file.length();
       u.size = size;
@@ -204,9 +268,9 @@ class Uploads extends ChangeNotifier {
         if (why != null) throw ApiException(413, 'file_too_large', why);
       }
       try {
-        u.done = await _limited(() => _send(u, prepared.file, name, prepared.mime));
+        u.done = await _limited(() => _send(u, prepared.file, outName, prepared.mime));
       } finally {
-        if (prepared.temporary) unawaited(prepared.file.delete().then((_) {}, onError: (_) {}));
+        if (prepared.temporary) _deleteSilently(prepared.file);
       }
     } on ApiException catch (e) {
       if (!u.cancel.isCancelled) {
@@ -218,10 +282,26 @@ class Uploads extends ChangeNotifier {
       if (!u.cancel.isCancelled) u.error = 'Не удалось подготовить файл';
       debugPrint('upload: $e');
     } finally {
-      if (copy != null) unawaited(copy.delete().then((_) {}, onError: (_) {}));
       Transfers.track(u);
     }
     if (!_disposed) notifyListeners();
+  }
+
+  /// Добавить байты изображения или файла (из буфера обмена или клавиатуры).
+  Future<void> addBytes(Uint8List bytes, {required String name, String? mimeHint, bool asFile = false}) async {
+    if (_disposed || items.length >= maxItems || bytes.isEmpty) return;
+    final tmp = await _tempDir();
+    final safeName = name.replaceAll(RegExp(r'[\x00-\x1F\\/:*?"<>|]'), '_');
+    final f = File('${tmp.path}/paste-${DateTime.now().microsecondsSinceEpoch}-${_seq++}-$safeName');
+    await f.writeAsBytes(bytes, flush: true);
+    await addLocalFile(
+      f,
+      name: safeName,
+      mimeHint: mimeHint,
+      asFile: asFile,
+      temporary: true,
+      declaredSize: bytes.length,
+    );
   }
 
   bool _disposed = false;
@@ -229,6 +309,9 @@ class Uploads extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    for (final u in items) {
+      _deleteSilently(u.tempFile);
+    }
     super.dispose();
   }
 
@@ -285,6 +368,7 @@ class Uploads extends ChangeNotifier {
   void remove(PendingUpload u) {
     u.cancel.cancel();
     items.remove(u);
+    _deleteSilently(u.tempFile);
     Transfers.track(u);
     notifyListeners();
   }
@@ -292,6 +376,7 @@ class Uploads extends ChangeNotifier {
   void clear() {
     for (final u in items) {
       if (u.done == null) u.cancel.cancel();
+      _deleteSilently(u.tempFile);
       Transfers.track(u);
     }
     items.clear();

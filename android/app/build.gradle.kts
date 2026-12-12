@@ -77,6 +77,7 @@ dependencies {
     // и приложение работает через UnifiedPush.
     implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
     implementation("com.google.firebase:firebase-messaging")
+    implementation("androidx.media3:media3-exoplayer:1.9.2")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }
 

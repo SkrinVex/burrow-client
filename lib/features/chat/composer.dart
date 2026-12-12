@@ -16,6 +16,7 @@ import '../../widgets/avatar.dart';
 import '../../widgets/panel.dart';
 import 'link_preview_card.dart';
 import 'message_bubble.dart' show ReplyPreview;
+import '../voice/player.dart';
 import '../voice/recorder.dart';
 import '../voice/voice_widgets.dart';
 import 'uploads.dart';
@@ -500,27 +501,40 @@ class _ComposerState extends State<Composer> {
     unawaited(_sendVoice());
   }
 
+  bool _voiceStarting = false;
+
   Future<void> _startVoice() async {
-    if (_voiceFailed != null) return;
-    // Лимит длины — с сервера, но запись не ждёт ответа: без сети он придёт через
-    // десяток секунд или не придёт вовсе (тогда 15 минут, как по умолчанию).
-    if (!_limitAsked) {
-      _limitAsked = true;
-      unawaited(
-        widget.api?.mediaLimits().then(
-          (lim) {
-            if (lim.voiceSeconds > 0) _recorder.maxSeconds = lim.voiceSeconds;
-          },
-          onError: (_) {
-            _limitAsked = false;
-          },
-        ),
-      );
-    }
-    final err = await _recorder.start();
-    if (err != null && mounted) {
-      setState(() => _holding = false);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+    if (_voiceFailed != null || _voiceStarting) return;
+    _voiceStarting = true;
+    try {
+      // Лимит длины — с сервера, но запись не ждёт ответа: без сети он придёт через
+      // десяток секунд или не придёт вовсе (тогда 15 минут, как по умолчанию).
+      if (!_limitAsked) {
+        _limitAsked = true;
+        unawaited(
+          widget.api?.mediaLimits().then(
+            (lim) {
+              if (lim.voiceSeconds > 0) _recorder.maxSeconds = lim.voiceSeconds;
+            },
+            onError: (_) {
+              _limitAsked = false;
+            },
+          ),
+        );
+      }
+      if (VoicePlayer.instance.playing || VoicePlayer.instance.loading) {
+        try {
+          await VoicePlayer.instance.pause();
+        } catch (_) {}
+      }
+      if (!mounted || (!_holding && !_locked)) return;
+      final err = await _recorder.start();
+      if (err != null && mounted) {
+        setState(() => _holding = false);
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+      }
+    } finally {
+      _voiceStarting = false;
     }
   }
 
@@ -777,7 +791,7 @@ class _ComposerState extends State<Composer> {
     return switch (x) {
       _UserSuggestion(:final user) => ListTile(
         dense: true,
-        leading: Avatar(title: user.title, seed: user.id, size: 36),
+        leading: Avatar(title: user.title, seed: user.id, mediaId: user.avatarMedia, size: 36),
         title: Text(user.title, maxLines: 1, overflow: TextOverflow.ellipsis),
         subtitle: Text(displayAddress(user.address, widget.myDomain)),
         onTap: () => _pick(x),

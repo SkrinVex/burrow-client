@@ -22,6 +22,7 @@ class MainActivity : AudioServiceActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        VoiceAudioPlayer.attach(applicationContext, flutterEngine)
         val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PushBridge.CHANNEL)
         PushBridge.channel = ch
         // Контекст приложения, а не Activity: обработчик живёт вместе с движком, дольше неё.

@@ -25,10 +25,14 @@ class VoiceRecording {
 
 /// Запись голосового: микрофон, таймер, живая громкость, автостоп на лимите сервера.
 class VoiceRecorder extends ChangeNotifier {
-  VoiceRecorder({this.onLimit});
+  VoiceRecorder({this.onLimit, AudioRecorder Function()? createRecorder, Future<Directory> Function()? tempDir})
+    : _createRecorder = createRecorder ?? AudioRecorder.new,
+      _tempDir = tempDir ?? getTemporaryDirectory;
 
   /// Запись упёрлась в лимит длины — её пора отправлять.
   final VoidCallback? onLimit;
+  final AudioRecorder Function() _createRecorder;
+  final Future<Directory> Function() _tempDir;
 
   AudioRecorder? _rec;
   StreamSubscription<Amplitude>? _amp;
@@ -51,6 +55,29 @@ class VoiceRecorder extends ChangeNotifier {
   /// Громкость по ходу записи, 0..1 — для живых полосок и формы волны.
   final levels = <double>[];
 
+  Future<void>? _pendingDispose;
+
+  Future<void> _disposeRec(AudioRecorder? rec) async {
+    if (rec == null) return;
+    final prev = _pendingDispose;
+    final future = () async {
+      if (prev != null) {
+        try {
+          await prev;
+        } catch (_) {}
+      }
+      try {
+        await rec.dispose();
+      } catch (_) {}
+    }();
+    _pendingDispose = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_pendingDispose, future)) _pendingDispose = null;
+    }
+  }
+
   /// Начать. Возвращает текст ошибки (нет доступа к микрофону и т.п.) или null.
   Future<String?> start() async {
     // Двойной тап по микрофону: второй запуск ждать не нужно — первый уже идёт.
@@ -58,16 +85,20 @@ class VoiceRecorder extends ChangeNotifier {
     _starting = true;
     _path = null;
     try {
+      if (_pendingDispose != null) await _pendingDispose;
+      if (_disposed) return null;
       return await _start();
     } finally {
       _starting = false;
       // Пока включали микрофон, ушли из чата — выключаем и стираем.
       if (_disposed) {
         final rec = _rec, p = _path;
+        _rec = null;
+        _path = null;
         unawaited(
           (rec?.cancel() ?? Future<void>.value()).then((_) {}, onError: (_) {}).whenComplete(() {
             if (p != null) unawaited(File(p).delete().then((_) {}, onError: (_) {}));
-            unawaited(rec?.dispose().then((_) {}, onError: (_) {}));
+            unawaited(_disposeRec(rec));
           }),
         );
       }
@@ -75,9 +106,18 @@ class VoiceRecorder extends ChangeNotifier {
   }
 
   Future<String?> _start() async {
-    final rec = _rec ??= AudioRecorder();
+    final rec = _rec ??= _createRecorder();
     try {
-      if (!await rec.hasPermission()) return 'Нет доступа к микрофону — разрешите его в настройках системы';
+      if (!await rec.hasPermission()) {
+        _rec = null;
+        await _disposeRec(rec);
+        return 'Нет доступа к микрофону — разрешите его в настройках системы';
+      }
+      if (_disposed) {
+        _rec = null;
+        await _disposeRec(rec);
+        return null;
+      }
       // AAC (m4a) играют все платформы; Opus и WAV — запасные.
       var encoder = AudioEncoder.aacLc;
       _mime = 'audio/mp4';
@@ -93,7 +133,12 @@ class VoiceRecorder extends ChangeNotifier {
           ext = 'wav';
         }
       }
-      final dir = await getTemporaryDirectory();
+      final dir = await _tempDir();
+      if (_disposed) {
+        _rec = null;
+        await _disposeRec(rec);
+        return null;
+      }
       _path = '${dir.path}/voice-${DateTime.now().microsecondsSinceEpoch}.$ext';
       await rec.start(
         RecordConfig(
@@ -108,6 +153,11 @@ class VoiceRecorder extends ChangeNotifier {
       );
     } catch (e) {
       debugPrint('record: $e');
+      _rec = null;
+      final p = _path;
+      _path = null;
+      if (p != null) unawaited(File(p).delete().then((_) {}, onError: (_) {}));
+      await _disposeRec(rec);
       return Platform.isLinux
           ? 'Не удалось начать запись. Нужны ffmpeg и pulseaudio-utils — они ставятся вместе с пакетом .deb'
           : 'Не удалось начать запись';
@@ -136,13 +186,19 @@ class VoiceRecorder extends ChangeNotifier {
     if (!recording) return null;
     final duration = DateTime.now().difference(_startedAt!);
     _reset();
+    final rec = _rec;
+    _rec = null;
     String? path;
     try {
-      path = await _rec?.stop();
+      path = await rec?.stop();
     } catch (e) {
       debugPrint('record stop: $e');
+    } finally {
+      // Полный сброс освобождает Bluetooth SCO / коммуникационный канал на Android сразу после записи.
+      await _disposeRec(rec);
     }
     path ??= _path;
+    _path = null;
     if (path == null) return null;
     final f = File(path);
     // Случайное касание: меньше полсекунды не отправляем.
@@ -162,20 +218,26 @@ class VoiceRecorder extends ChangeNotifier {
   Future<void> cancel() async {
     if (!recording) return;
     _reset();
-    try {
-      await _rec?.cancel();
-    } catch (_) {}
+    final rec = _rec;
+    _rec = null;
     final p = _path;
+    _path = null;
+    try {
+      await rec?.cancel();
+    } catch (_) {
+    } finally {
+      await _disposeRec(rec);
+    }
     if (p != null) unawaited(File(p).delete().then((_) {}, onError: (_) {}));
   }
 
-  void _reset() {
+  void _reset({bool notify = true}) {
     recording = false;
     _amp?.cancel();
     _amp = null;
     _tick?.cancel();
     _tick = null;
-    notifyListeners();
+    if (notify) notifyListeners();
   }
 
   bool _starting = false;
@@ -186,16 +248,19 @@ class VoiceRecorder extends ChangeNotifier {
     _disposed = true;
     final rec = _rec;
     if (recording) {
-      _reset();
+      _reset(notify: false);
+      _rec = null;
       final p = _path;
+      _path = null;
       unawaited(
         (rec?.cancel() ?? Future<void>.value()).then((_) {}, onError: (_) {}).whenComplete(() {
           if (p != null) unawaited(File(p).delete().then((_) {}, onError: (_) {}));
-          unawaited(rec?.dispose().then((_) {}, onError: (_) {}));
+          unawaited(_disposeRec(rec));
         }),
       );
     } else if (!_starting) {
-      unawaited(rec?.dispose().then((_) {}, onError: (_) {}));
+      _rec = null;
+      unawaited(_disposeRec(rec));
     }
     super.dispose();
   }

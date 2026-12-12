@@ -20,7 +20,9 @@ import '../../core/text/last_seen.dart';
 import '../../core/text/links.dart' show containsWholeLink;
 import '../../core/text/mentions.dart';
 import '../../widgets/avatar.dart';
+import '../../widgets/burrow_logo.dart';
 import '../../widgets/panel.dart';
+import '../../widgets/skeleton.dart';
 import '../chats/chats_screen.dart';
 import 'attachments.dart' show saveAs;
 import 'chat_menu.dart';
@@ -50,6 +52,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   bool _loadingOlder = false;
   bool _noOlder = false; // на сервере старше ничего нет
   bool? _historyFailed; // первая загрузка не удалась (например, чата больше нет)
+  bool _historyDone = false; // первый запрос истории закончился (успешно или нет)
   bool _hadChat = false; // чат был в базе, пока экран открыт
   final _typing = <String, Timer>{};
 
@@ -89,10 +92,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     _account = ref.read(sessionProvider).value;
     _cancelNotifications();
     unawaited(
-      engine?.loadHistory(widget.chatId).then<void>((_) => _historyFailed = false).catchError((Object e) {
-        if (e is ApiException && e.isPermanent && mounted) setState(() => _historyFailed = true);
-      }),
+      engine
+          ?.loadHistory(widget.chatId)
+          .then<void>((_) => _historyFailed = false)
+          .catchError((Object e) {
+            if (e is ApiException && e.isPermanent && mounted) setState(() => _historyFailed = true);
+          })
+          .whenComplete(() {
+            if (mounted) setState(() => _historyDone = true);
+          }),
     );
+    if (engine == null) _historyDone = true;
     _scroll.addListener(_onScroll);
     _focusOn(widget.focusMessage);
     _typingSub = engine?.ephemeral.listen((e) {
@@ -636,7 +646,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final db = ref.read(databaseProvider);
     final chatRes = ref.watch(chatProvider(widget.chatId));
     final chat = chatRes.value;
-    final msgs = ref.watch(messagesProvider((widget.chatId, _limit))).value ?? const <MessageRow>[];
+    final msgsRes = ref.watch(messagesProvider((widget.chatId, _limit)));
+    final msgs = msgsRes.value ?? const <MessageRow>[];
+    // Пусто, потому что ещё не прочитали базу или ждём историю с сервера — показываем заготовку.
+    final warming = msgs.isEmpty && (!msgsRes.hasValue || !_historyDone);
     final engine = ref.watch(engineProvider);
     final conn = connLabel(ref.watch(connStateProvider).value);
     final t = Theme.of(context);
@@ -805,6 +818,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                 Expanded(
                   child: Stack(
                     children: [
+                      // Заготовка переписки, пока чат открывается; растворяется, когда пришли сообщения.
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 280),
+                            child: warming ? ChatSkeleton(channel: chat?.type == 'channel') : const SizedBox.shrink(),
+                          ),
+                        ),
+                      ),
+                      if (!warming && msgs.isEmpty && chat != null)
+                        Positioned.fill(
+                          child: _EmptyChat(type: chat.type, canPost: canPost),
+                        ),
                       ListView.builder(
                         controller: _scroll,
                         reverse: true,
@@ -1155,6 +1181,52 @@ class _ChannelBar extends StatelessWidget {
           onPressed: onTap,
           icon: Icon(muted ? Icons.notifications_none_rounded : Icons.notifications_off_outlined),
           label: Text(muted ? 'Включить звук' : 'Выключить звук', style: const TextStyle(fontSize: 16)),
+        ),
+      ),
+    );
+  }
+}
+
+/// Пустой чат после загрузки: логотип и подсказка вместо серой пустоты.
+class _EmptyChat extends StatelessWidget {
+  const _EmptyChat({required this.type, required this.canPost});
+
+  final String type;
+  final bool canPost;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final (title, hint) = switch (type) {
+      'saved' => ('Избранное', 'Сохраняйте сюда сообщения, файлы и заметки — они будут на всех ваших устройствах'),
+      'channel' when !canPost => ('Постов пока нет', 'Новые посты канала появятся здесь'),
+      'channel' => ('Постов пока нет', 'Напишите первый пост — его увидят все подписчики'),
+      _ => ('Сообщений пока нет', 'Напишите первым'),
+    };
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 300),
+          padding: const EdgeInsets.fromLTRB(24, 24, 24, 22),
+          decoration: BoxDecoration(
+            color: t.colorScheme.surfaceContainer.withValues(alpha: 0.85),
+            borderRadius: BorderRadius.circular(Radii.card),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const BurrowLogo(size: 52),
+              const SizedBox(height: 14),
+              Text(title, style: t.textTheme.titleMedium, textAlign: TextAlign.center),
+              const SizedBox(height: 6),
+              Text(
+                hint,
+                textAlign: TextAlign.center,
+                style: t.textTheme.bodyMedium?.copyWith(color: t.colorScheme.onSurfaceVariant),
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -10,6 +10,7 @@ import '../../core/db/database.dart';
 import '../../core/sync/sync_engine.dart';
 import '../../widgets/avatar.dart';
 import '../../widgets/burrow_logo.dart';
+import '../../widgets/skeleton.dart';
 import '../settings/accounts.dart';
 import '../settings/push_settings.dart';
 import '../update/update_required.dart';
@@ -90,7 +91,7 @@ class _ChatsScreenState extends ConsumerState<ChatsScreen> {
   }
 
   Widget _list(AsyncValue<List<ChatRow>> chats, ThemeData t) => chats.when(
-    loading: () => const Center(child: CircularProgressIndicator()),
+    loading: () => const ChatListSkeleton(),
     error: (e, _) => Center(
       child: Text('Не удалось открыть чаты', style: TextStyle(color: t.colorScheme.onSurfaceVariant)),
     ),

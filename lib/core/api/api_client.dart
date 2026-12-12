@@ -585,6 +585,14 @@ class ApiClient implements BurrowApi {
     () async => LinkChatPreview.fromJson((await _dio.get<Map<String, dynamic>>('/public/chats/${_seg(name)}')).data!),
   );
 
+  /// Публичные группы и каналы по имени и названию (признак chat_search).
+  Future<List<LinkChatPreview>> searchPublicChats(String query) => _call(() async {
+    final r = await _dio.get<Map<String, dynamic>>('/public/chats', queryParameters: {'q': query});
+    return [
+      for (final e in (r.data!['chats'] as List? ?? const [])) LinkChatPreview.fromJson(e as Map<String, dynamic>),
+    ];
+  });
+
   Future<JoinOutcome> joinPublic(String name) => _call(
     () async => JoinOutcome.fromJson((await _dio.post<Map<String, dynamic>>('/public/chats/${_seg(name)}/join')).data!),
   );

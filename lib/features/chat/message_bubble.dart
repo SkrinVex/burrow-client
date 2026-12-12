@@ -1,8 +1,10 @@
 import 'dart:convert';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/providers.dart';
 import '../../app/theme.dart';
 import '../../core/api/models.dart';
 import '../../core/db/database.dart';
@@ -12,6 +14,7 @@ import '../../widgets/avatar.dart';
 import '../voice/player.dart' show VoiceTrack;
 import '../voice/voice_widgets.dart' show VoiceMessageView;
 import 'attachments.dart';
+import 'burrow_link_card.dart';
 import 'link_preview_card.dart';
 import 'message_text.dart';
 
@@ -187,14 +190,34 @@ class MessageBubble extends StatelessWidget {
     final width = ((MediaQuery.sizeOf(context).width * 0.78).clamp(0.0, 560.0) - 28).clamp(160.0, 320.0);
     if (atts.isEmpty) {
       final preview = content.type == 'text' ? content.shownPreview : null;
-      if (preview == null || preview.isEmpty) return text;
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          text,
-          LinkPreviewCard(preview: preview, accent: link, fg: fg, maxWidth: width, cache: cache, mine: mine),
-        ],
+      Widget withCard(Widget? card) => card == null
+          ? text
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [text, card],
+            );
+      final ogCard = preview == null || preview.isEmpty
+          ? null
+          : LinkPreviewCard(preview: preview, accent: link, fg: fg, maxWidth: width, cache: cache, mine: mine);
+      if (content.type != 'text' || !content.text.contains('/')) return withCard(ogCard);
+      // Ссылка на профиль, чат или приглашение своего сервера — карточкой с кнопкой вместо превью сайта.
+      return Consumer(
+        builder: (context, ref, _) {
+          final sessions = ref.watch(sessionsProvider).value;
+          final found = findBurrowLink(content.text, sessions, sessions?.activeId);
+          if (found == null) return withCard(ogCard);
+          return withCard(
+            BurrowLinkCard(
+              uri: found.uri,
+              link: found.link,
+              account: found.account,
+              accent: link,
+              fg: fg,
+              maxWidth: width,
+            ),
+          );
+        },
       );
     }
     return Column(

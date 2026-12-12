@@ -167,7 +167,8 @@ object PushBridge {
         val text: String = "",
         val type: String = "message",
     ) {
-        val group get() = chatType == "group" || chatType == "channel"
+        // В канале пишет сам канал: имя автора перед текстом не нужно, заголовок — название канала.
+        val group get() = chatType == "group"
         val joinRequest get() = type == "join_request"
         val security get() = type == "security"
 

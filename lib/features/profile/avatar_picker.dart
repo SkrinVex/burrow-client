@@ -47,6 +47,50 @@ Future<String?> pickAvatar(BuildContext context, ApiClient api) async {
   }
 }
 
+/// Есть фото — спросить, заменить его или удалить: true — удалить, false — выбрать новое,
+/// null — передумали. Фото нет — сразу false.
+Future<bool?> askAvatarAction(BuildContext context, {required bool hasPhoto}) async {
+  if (!hasPhoto) return false;
+  return showModalBottomSheet<bool>(
+    context: context,
+    showDragHandle: true,
+    builder: (context) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            leading: const Icon(Icons.photo_outlined),
+            title: const Text('Выбрать фото'),
+            onTap: () => Navigator.pop(context, false),
+          ),
+          ListTile(
+            leading: Icon(Icons.delete_outline_rounded, color: Theme.of(context).colorScheme.error),
+            title: Text('Удалить фото', style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            onTap: () => Navigator.pop(context, true),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+/// Значок камеры в углу аватарки, которую можно сменить.
+class AvatarEditBadge extends StatelessWidget {
+  const AvatarEditBadge({super.key, this.radius = 18});
+
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = Theme.of(context).colorScheme;
+    return CircleAvatar(
+      radius: radius,
+      backgroundColor: s.primary,
+      child: Icon(Icons.photo_camera_rounded, size: radius, color: s.onPrimary),
+    );
+  }
+}
+
 /// Обрезка: картинку двигают и увеличивают под круглой рамкой.
 class AvatarCropScreen extends StatefulWidget {
   const AvatarCropScreen({super.key, required this.bytes});

@@ -64,8 +64,11 @@ class _AvatarState extends ConsumerState<Avatar> {
   @override
   void didUpdateWidget(Avatar old) {
     super.didUpdateWidget(old);
-    if (old.mediaId != widget.mediaId) {
+    if (old.mediaId != widget.mediaId || old.account != widget.account) {
+      // Загрузка прошлой картинки ещё может идти — её результат отбросит проверка ниже,
+      // а метку сбрасываем, иначе возврат к той же картинке её больше не загрузит.
       _file = null;
+      _loading = null;
       _load();
     }
   }
@@ -76,25 +79,26 @@ class _AvatarState extends ConsumerState<Avatar> {
     final cache = acc == null ? ref.read(mediaCacheProvider) : ref.read(mediaCacheForProvider(acc));
     if (id == null || cache == null || _loading == id) return;
     _loading = id;
+    bool current() => mounted && widget.mediaId == id && widget.account == acc;
     final f = await cache.cached(id, avatar: true);
     if (f != null) {
-      if (mounted && widget.mediaId == id) setState(() => _file = f);
+      if (current()) setState(() => _file = f);
       return;
     }
     // Без сети не стучимся за той же картинкой из каждого списка заново.
     final failed = _failedAt[id];
     if (failed != null && DateTime.now().difference(failed) < const Duration(seconds: 30)) {
-      _loading = null;
+      if (_loading == id) _loading = null;
       return;
     }
     try {
       final f = await cache.get(id, avatar: true);
       _failedAt.remove(id);
-      if (mounted && widget.mediaId == id) setState(() => _file = f);
+      if (current()) setState(() => _file = f);
     } catch (_) {
       // Нет сети — остаётся буква; попробуем снова позже.
       _failedAt[id] = DateTime.now();
-      _loading = null;
+      if (_loading == id) _loading = null;
     }
   }
 

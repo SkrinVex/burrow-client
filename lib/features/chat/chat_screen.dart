@@ -20,6 +20,7 @@ import '../../core/text/last_seen.dart';
 import '../../core/text/links.dart' show containsWholeLink;
 import '../../core/text/mentions.dart';
 import '../../widgets/avatar.dart';
+import '../../widgets/panel.dart';
 import '../chats/chats_screen.dart';
 import 'attachments.dart' show saveAs;
 import 'chat_menu.dart';
@@ -843,7 +844,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                 mine: mine,
                                 highlighted: _highlight == m.clientMsgId,
                                 readByPeer: m.chatSeq != null && m.chatSeq! <= (chat?.peerReadUpTo ?? 0),
-                                senderName: group && !mine
+                                // В канале пишет сам канал: имя админа над постом не нужно.
+                                senderName: group && !mine && chat?.type != 'channel'
                                     ? names[m.senderId] ?? displayAddress(m.sender, session?.domain ?? '')
                                     : null,
                                 reply: m.replyTo == null
@@ -950,6 +952,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                   onRecording: () => engine?.sendTyping(widget.chatId, kind: 'voice'),
                   onUploading: () => engine?.sendTyping(widget.chatId, kind: 'upload'),
                   onSendVoice: (r) => _sendVoice(r),
+                )
+              else if (!gone && chat?.type == 'channel')
+                // Подписчик писать не может: внизу — звук канала, как в Telegram.
+                _ChannelBar(
+                  muted: muted,
+                  onTap: () {
+                    final api = ref.read(apiProvider);
+                    if (api != null) _run(() => api.chatPrefs(widget.chatId, mutedUntil: muted ? 0 : -1));
+                  },
                 ),
             ],
           ),
@@ -1124,3 +1135,26 @@ String _doing(String? kind) => switch (kind) {
   'upload' => 'отправляет файл…',
   _ => 'печатает…',
 };
+
+/// Низ канала у подписчика: включить или выключить звук.
+class _ChannelBar extends StatelessWidget {
+  const _ChannelBar({required this.muted, required this.onTap});
+
+  final bool muted;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return BottomBar(
+      child: SizedBox(
+        height: 56,
+        width: double.infinity,
+        child: TextButton.icon(
+          onPressed: onTap,
+          icon: Icon(muted ? Icons.notifications_none_rounded : Icons.notifications_off_outlined),
+          label: Text(muted ? 'Включить звук' : 'Выключить звук', style: const TextStyle(fontSize: 16)),
+        ),
+      ),
+    );
+  }
+}

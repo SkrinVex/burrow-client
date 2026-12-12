@@ -39,7 +39,8 @@ class PushPayload {
 
   bool get security => type == 'security';
 
-  bool get group => chatType == 'group' || chatType == 'channel';
+  /// Группа: перед текстом — имя автора. В канале пишет сам канал, заголовок — его название.
+  bool get group => chatType == 'group';
 
   /// null — не наш формат или мусор.
   static PushPayload? parse(Uint8List content) {

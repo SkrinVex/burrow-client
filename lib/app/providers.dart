@@ -305,7 +305,8 @@ Future<void> _notify(Ref ref, AccountInfo s, Message m) async {
   final title = cleanName(chat?.peerName?.isNotEmpty == true ? chat!.peerName! : (chat?.title ?? ''));
   final preview = await PushPrefs.preview();
   final text = preview ? SyncEngine.previewOf(m.content, m.attachments) : 'Новое сообщение';
-  final group = chat != null && (chat.type == 'group' || chat.type == 'channel');
+  // В канале пишет сам канал: имя автора не нужно.
+  final group = chat?.type == 'group';
   var who = m.sender.split(':').first.replaceFirst('@', '');
   if (group) {
     for (final member in await db.knownMembers(s.id, m.chatId)) {

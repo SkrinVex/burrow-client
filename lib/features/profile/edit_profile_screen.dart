@@ -72,29 +72,7 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
   Future<void> _avatar(User me) async {
     final api = ref.read(apiProvider);
     if (api == null) return;
-    final remove = me.avatarMedia != null
-        ? await showModalBottomSheet<bool>(
-            context: context,
-            showDragHandle: true,
-            builder: (context) => SafeArea(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  ListTile(
-                    leading: const Icon(Icons.photo_outlined),
-                    title: const Text('Выбрать фото'),
-                    onTap: () => Navigator.pop(context, false),
-                  ),
-                  ListTile(
-                    leading: Icon(Icons.delete_outline_rounded, color: Theme.of(context).colorScheme.error),
-                    title: Text('Удалить фото', style: TextStyle(color: Theme.of(context).colorScheme.error)),
-                    onTap: () => Navigator.pop(context, true),
-                  ),
-                ],
-              ),
-            ),
-          )
-        : false;
+    final remove = await askAvatarAction(context, hasPhoto: me.avatarMedia != null);
     if (remove == null || !mounted) return;
     setState(() => _avatarBusy = true);
     try {
@@ -171,15 +149,7 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                         Avatar(title: me.title, seed: me.id, mediaId: me.avatarMedia, size: 112),
                         if (_avatarBusy)
                           const SizedBox.square(dimension: 112, child: CircularProgressIndicator(strokeWidth: 3)),
-                        Positioned(
-                          right: 0,
-                          bottom: 0,
-                          child: CircleAvatar(
-                            radius: 18,
-                            backgroundColor: t.colorScheme.primary,
-                            child: Icon(Icons.photo_camera_rounded, size: 18, color: t.colorScheme.onPrimary),
-                          ),
-                        ),
+                        const Positioned(right: 0, bottom: 0, child: AvatarEditBadge()),
                       ],
                     ),
                   ),

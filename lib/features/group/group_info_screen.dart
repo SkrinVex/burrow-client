@@ -13,6 +13,7 @@ import '../../core/text/last_seen.dart';
 import '../../core/text/mentions.dart';
 import '../../widgets/avatar.dart';
 import '../../widgets/panel.dart';
+import '../links/share_links.dart';
 import '../media/shared_media_screen.dart';
 import '../profile/avatar_picker.dart';
 import 'chat_access_screen.dart' show chatAccessLabel;
@@ -91,10 +92,16 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
   Future<void> _avatar(ChatRow chat) async {
     final api = ref.read(apiProvider);
     if (api == null) return;
+    final remove = await askAvatarAction(context, hasPhoto: chat.avatarMedia != null);
+    if (remove == null || !mounted) return;
     setState(() => _avatarBusy = true);
     try {
-      final id = await pickAvatar(context, api);
-      if (id != null) await api.updateChat(widget.chatId, avatarMedia: id);
+      if (remove) {
+        await api.updateChat(widget.chatId, avatarMedia: '');
+      } else {
+        final id = await pickAvatar(context, api);
+        if (id != null) await api.updateChat(widget.chatId, avatarMedia: id);
+      }
     } catch (e) {
       _snack(avatarError(e));
     } finally {
@@ -261,6 +268,26 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
     }
   }
 
+  /// Публичный чат — ссылка /c/{имя} с QR-кодом; приватный — к пригласительным ссылкам.
+  void _share(ChatRow chat, Chat info) {
+    final api = ref.read(apiProvider);
+    final name = info.publicName;
+    if (name == null) {
+      context.push('/chat/${Uri.encodeComponent(widget.chatId)}/info/links');
+      return;
+    }
+    if (api == null) return;
+    unawaited(
+      sharePublicChat(
+        context,
+        origin: api.origin,
+        publicName: name,
+        title: chat.title.isEmpty ? 'Без названия' : chat.title,
+        avatar: Avatar(title: chat.title, seed: chat.id, mediaId: chat.avatarMedia, size: 72),
+      ),
+    );
+  }
+
   Future<void> _mute(ChatRow chat) async {
     final api = ref.read(apiProvider);
     if (api == null) return;
@@ -285,6 +312,10 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
     final admin = chat.role == 'owner' || chat.role == 'admin';
     final canAdd = channel ? admin : chat.role != 'subscriber';
     final muted = chat.mutedUntil > DateTime.now().millisecondsSinceEpoch;
+    final links = ref.watch(activeSupportsProvider(ServerFeatures.chatLinks));
+    final info = links ? ref.watch(chatInfoProvider(widget.chatId)).value : null;
+    // Публичным чатом делится любой участник; приватным — тот, кто создаёт приглашения.
+    final canShare = info != null && (info.publicName != null || admin);
     final members = ref.watch(membersProvider(widget.chatId));
     final list = [...(members.value?.values ?? const <Member>[])]
       ..sort((a, b) {
@@ -314,6 +345,7 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
                   Avatar(title: chat.title, seed: chat.id, mediaId: chat.avatarMedia, size: 104),
                   if (_avatarBusy)
                     const SizedBox.square(dimension: 104, child: CircularProgressIndicator(strokeWidth: 3)),
+                  if (admin && !_avatarBusy) const Positioned(right: 0, bottom: 0, child: AvatarEditBadge(radius: 16)),
                 ],
               ),
             ),
@@ -350,6 +382,16 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
                   ),
                 ),
               ],
+              if (canShare) ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _ActionButton(
+                    icon: Icons.share_outlined,
+                    label: 'Поделиться',
+                    onTap: () => _share(chat, info),
+                  ),
+                ),
+              ],
               const SizedBox(width: 8),
               Expanded(
                 child: _ActionButton(
@@ -362,7 +404,7 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
             ],
           ),
           if (chat.about.isNotEmpty) ...[const SizedBox(height: 12), Panel(child: SelectableText(chat.about))],
-          if (admin && ref.watch(activeSupportsProvider('chat_links'))) _ManagePanel(chatId: widget.chatId),
+          if (admin && links) _ManagePanel(chatId: widget.chatId),
           SharedMediaSection(chatId: widget.chatId, title: chat.title),
           if (!channel || admin) ...[
             SectionLabel(channel ? 'Подписчики и администраторы' : 'Участники'),
@@ -482,11 +524,10 @@ class _ActionButton extends StatelessWidget {
         children: [
           Icon(icon, color: c),
           const SizedBox(height: 4),
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: c, fontSize: 13),
+          // Четыре кнопки в ряд на узком экране: подпись ужимается, а не обрезается.
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(label, maxLines: 1, style: TextStyle(color: c, fontSize: 13)),
           ),
         ],
       ),

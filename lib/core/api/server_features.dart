@@ -45,6 +45,9 @@ class ServerFeatures {
   /// Баны в группах и каналах: `?ban=1` при исключении, `/chats/{id}/bans`.
   static const chatBans = 'chat_bans';
 
+  /// Поиск публичных групп и каналов: `GET /public/chats?q=`.
+  static const chatSearch = 'chat_search';
+
   /// Ничего нового сервер не умеет (или мы этого пока не знаем).
   static const none = ServerFeatures();
 

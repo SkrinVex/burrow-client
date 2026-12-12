@@ -9,6 +9,7 @@ import '../../core/api/api_client.dart';
 import '../../core/api/models.dart';
 import '../../core/api/server_features.dart';
 import '../../core/links/link_previewer.dart';
+import '../../core/links/burrow_links.dart';
 import '../../core/text/links.dart';
 import '../../core/text/mentions.dart';
 import '../../widgets/avatar.dart';
@@ -261,7 +262,7 @@ class _ComposerState extends State<Composer> {
   void _watchLink() {
     final allowed = widget.api != null && _previewSupported && widget.editing == null && _uploads.isEmpty;
     final url = allowed ? firstLink(_text.text) : null;
-    final target = url != null && !_linkClosed.contains(url) ? url : null;
+    final target = url != null && !_linkClosed.contains(url) && !_ownServerLink(url) ? url : null;
     if (target == _linkUrl) return;
     _linkTimer?.cancel();
     setState(() {
@@ -281,6 +282,17 @@ class _ComposerState extends State<Composer> {
         _link = p;
       });
     });
+  }
+
+  /// Ссылку на профиль, чат или приглашение своего сервера получатели видят карточкой
+  /// с кнопкой — превью страницы сайта к ней не нужно.
+  bool _ownServerLink(String url) {
+    final uri = Uri.tryParse(url);
+    final link = uri == null ? null : parseBurrowLink(uri);
+    if (link == null) return false;
+    final api = Uri.tryParse(widget.api?.origin ?? '');
+    final apiHost = api == null ? '' : (api.hasPort ? '${api.host}:${api.port}' : api.host);
+    return sameServer(link.domain, widget.myDomain) || (apiHost.isNotEmpty && sameServer(link.domain, apiHost));
   }
 
   void _closeLink() {

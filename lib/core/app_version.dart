@@ -10,6 +10,8 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 
+import 'api/api_client.dart' show ApiClient;
+
 /// Версия сборки: CI передаёт `--dart-define=BURROW_VERSION=0.1.54`.
 const appVersion = String.fromEnvironment('BURROW_VERSION', defaultValue: '0.1-dev');
 
@@ -102,10 +104,12 @@ class OutdatedInfo {
   int get hashCode => Object.hash(minVersion, downloadUrl, message);
 }
 
-/// Ссылку на скачивание открываем только по http(s): сервер не подсунет `intent:` или `file:`.
+/// Ссылку на скачивание открываем только по https: сервер не подсунет `intent:` или `file:`.
+/// http — только для своего компьютера и локальной сети: по открытой сети файл подменили бы в пути.
 bool safeDownloadUrl(String s) {
   final u = Uri.tryParse(s);
-  return u != null && (u.scheme == 'https' || u.scheme == 'http') && u.host.isNotEmpty;
+  if (u == null || u.host.isEmpty) return false;
+  return u.scheme == 'https' || (u.scheme == 'http' && ApiClient.isLocalHost(u.host.toLowerCase()));
 }
 
 /// Серверы, которые отказали этой версии: ключ — адрес API аккаунта.

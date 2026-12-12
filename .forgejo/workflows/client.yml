@@ -18,6 +18,9 @@ on:
 
 env:
   FLUTTER_VERSION: 3.50.2
+  # Сборки Forgejo — 0.2.N, GitHub — 0.1.N. Версия уходит серверу (порог client.min_version).
+  BUILD_NUMBER: ${{ github.run_number }}
+  VERSION: 0.2.${{ github.run_number }}
 
 jobs:
   check:

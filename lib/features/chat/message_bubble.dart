@@ -208,7 +208,7 @@ class MessageBubble extends StatelessWidget {
           final found = findBurrowLink(content.text, sessions, sessions?.activeId);
           if (found == null) return withCard(ogCard);
           // Превью относится к другой ссылке текста — показываем и его.
-          final other = preview != null && Uri.tryParse(preview.url) != found.uri ? ogCard : null;
+          final other = preview != null && !_sameLink(preview.url, found.uri) ? ogCard : null;
           return withCard(
             other,
             BurrowLinkCard(
@@ -395,4 +395,14 @@ class _Faces extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Одна и та же ссылка, записанная по-разному: регистр хоста, слэш в конце.
+bool _sameLink(String a, Uri b) {
+  final u = Uri.tryParse(a);
+  if (u == null) return false;
+  String norm(Uri x) =>
+      '${x.scheme.toLowerCase()}://${x.host.toLowerCase()}:${x.port}'
+      '${x.path.replaceFirst(RegExp(r'/+$'), '')}?${x.query}';
+  return norm(u) == norm(b);
 }

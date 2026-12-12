@@ -137,11 +137,14 @@ class ApiClient implements BurrowApi {
   /// Сегмент пути экранируется: id из ответа сервера не превратится в «../».
   static String _seg(String id) => Uri.encodeComponent(id);
 
-  Future<T> _call<T>(Future<T> Function() f) async {
+  /// [versioned] — сервер проверяет версию приложения на этом пути. Выход, `/about`,
+  /// `/.well-known` и удаление пуш-регистрации открыты всем версиям: их успех не значит,
+  /// что порог сняли.
+  Future<T> _call<T>(Future<T> Function() f, {bool versioned = true}) async {
     try {
       final r = await f();
       // Сервер снова пускает (порог сняли) — экран обновления больше не нужен.
-      if (ClientOutdated.of(_apiBase) != null) ClientOutdated.clear(_apiBase);
+      if (versioned && ClientOutdated.of(_apiBase) != null) ClientOutdated.clear(_apiBase);
       return r;
     } on DioException catch (e) {
       final err = e.response?.data is Map ? (e.response!.data as Map)['error'] : null;
@@ -226,7 +229,7 @@ class ApiClient implements BurrowApi {
   Future<void> changePassword(String oldPassword, String newPassword) =>
       _call(() => _dio.put<void>('/me/password', data: {'old_password': oldPassword, 'new_password': newPassword}));
 
-  Future<void> logout() => _call(() => _dio.post<void>('/auth/logout'));
+  Future<void> logout() => _call(() => _dio.post<void>('/auth/logout'), versioned: false);
 
   Future<User> me() => _call(() async => User.fromJson((await _dio.get<Map<String, dynamic>>('/me')).data!));
 
@@ -374,7 +377,7 @@ class ApiClient implements BurrowApi {
 
   /// Страницы и контакты администратора; работает и без входа.
   Future<ServerAbout> about() =>
-      _call(() async => ServerAbout.fromJson((await _dio.get<Map<String, dynamic>>('/about')).data!));
+      _call(() async => ServerAbout.fromJson((await _dio.get<Map<String, dynamic>>('/about')).data!), versioned: false);
 
   Future<List<ServerPage>> adminPages() => _call(() async {
     final r = await _dio.get<Map<String, dynamic>>('$_admin/pages');
@@ -499,14 +502,15 @@ class ApiClient implements BurrowApi {
     ),
   );
 
-  Future<void> deletePush(String deviceId) => _call(() => _dio.delete<void>('/devices/${_seg(deviceId)}/push'));
+  Future<void> deletePush(String deviceId) =>
+      _call(() => _dio.delete<void>('/devices/${_seg(deviceId)}/push'), versioned: false);
 
   /// Публичный VAPID-ключ сервера для подписки на пуши (пусто — пуши выключены).
   Future<String> vapidKey() => _call(() async {
     final base = Uri.parse(_dio.options.baseUrl);
     final r = await _dio.getUri<Map<String, dynamic>>(base.replace(path: '/.well-known/burrow'));
     return (r.data?['push'] as Map<String, dynamic>?)?['vapid_public_key'] as String? ?? '';
-  });
+  }, versioned: false);
 
   /// Загрузить файл. Тело — сам файл, тип — в Content-Type, имя — в ?name=.
   /// Ошибки лимитов приходят кодами file_too_large, quota_exceeded, server_storage_full.

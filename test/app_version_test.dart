@@ -74,7 +74,15 @@ void main() {
 
   test('ссылка на скачивание — только http(s)', () {
     expect(OutdatedInfo.fromError({'min_version': '1.0.0', 'download_url': 'https://x.org/a'}).url, 'https://x.org/a');
-    for (final bad in ['intent://x', 'file:///etc/passwd', 'javascript:alert(1)', 'https://']) {
+    // http — только в локальной сети: по открытой сети файл подменили бы в пути.
+    expect(OutdatedInfo.fromError({'download_url': 'http://192.168.1.5/app.apk'}).url, 'http://192.168.1.5/app.apk');
+    for (final bad in [
+      'intent://x',
+      'file:///etc/passwd',
+      'javascript:alert(1)',
+      'https://',
+      'http://evil.org/a.apk',
+    ]) {
       expect(OutdatedInfo.fromError({'download_url': bad}).url, defaultDownloadUrl, reason: bad);
     }
   });
@@ -113,7 +121,10 @@ void main() {
     // Другой сервер этот отказ не касается.
     expect(ClientOutdated.of('https://other.org/api/v1'), isNull);
 
+    // Выход и /about сервер пускает при любой версии — их успех отказ не снимает.
     server.outdated = false;
+    await api.logout();
+    expect(ClientOutdated.of(base), isNotNull);
     expect((await api.me()).username, 'bob');
     expect(ClientOutdated.of(base), isNull);
   });

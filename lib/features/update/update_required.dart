@@ -30,8 +30,12 @@ class UpdateGate extends ConsumerWidget {
         return Stack(
           fit: StackFit.expand,
           children: [
-            // Приложение под экраном остаётся живым: навигатор и открытые экраны не пересоздаются.
-            ExcludeFocus(excluding: info != null, child: child),
+            // Приложение под экраном остаётся живым: навигатор и открытые экраны не пересоздаются,
+            // но до него не добраться ни фокусом, ни экранным диктором.
+            ExcludeSemantics(
+              excluding: info != null,
+              child: ExcludeFocus(excluding: info != null, child: child),
+            ),
             if (info != null && active != null)
               UpdateRequiredScreen(
                 account: active,
@@ -98,81 +102,85 @@ class _UpdateRequiredScreenState extends ConsumerState<UpdateRequiredScreen> {
     final t = Theme.of(context);
     final min = widget.info.minVersion;
     final muted = TextStyle(color: t.colorScheme.onSurfaceVariant);
-    return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const BurrowLogo(size: 72, framed: true),
-                  const SizedBox(height: 24),
-                  Text('Нужно обновить приложение', style: t.textTheme.headlineSmall, textAlign: TextAlign.center),
-                  const SizedBox(height: 12),
-                  Text(
-                    min.isEmpty
-                        ? 'Сервер ${widget.account.domain} больше не работает с этой версией Burrow.'
-                        : 'Сервер ${widget.account.domain} работает с Burrow $min и новее.',
-                    textAlign: TextAlign.center,
-                    style: t.textTheme.bodyLarge,
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'У вас $appVersion. Сообщения не потеряются: '
-                    'после обновления всё догрузится, а неотправленное уйдёт.',
-                    textAlign: TextAlign.center,
-                    style: muted,
-                  ),
-                  const SizedBox(height: 28),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.icon(
-                      onPressed: _download,
-                      icon: const Icon(Icons.download),
-                      label: const Text('Скачать обновление'),
+    // «Назад» не закрывает экраны под этим и не сворачивает приложение незаметно для человека.
+    return PopScope(
+      canPop: false,
+      child: Scaffold(
+        body: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const BurrowLogo(size: 72, framed: true),
+                    const SizedBox(height: 24),
+                    Text('Нужно обновить приложение', style: t.textTheme.headlineSmall, textAlign: TextAlign.center),
+                    const SizedBox(height: 12),
+                    Text(
+                      min.isEmpty
+                          ? 'Сервер ${widget.account.domain} больше не работает с этой версией Burrow.'
+                          : 'Сервер ${widget.account.domain} работает с Burrow $min и новее.',
+                      textAlign: TextAlign.center,
+                      style: t.textTheme.bodyLarge,
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton(
-                      onPressed: _checking ? null : _check,
-                      child: _checking
-                          ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                          : const Text('Проверить снова'),
+                    const SizedBox(height: 8),
+                    Text(
+                      'У вас $appVersion. Сообщения не потеряются: '
+                      'после обновления всё догрузится, а неотправленное уйдёт.',
+                      textAlign: TextAlign.center,
+                      style: muted,
                     ),
-                  ),
-                  // Место под ошибку есть всегда: кнопки не съезжают из-под пальца.
-                  Container(
-                    constraints: const BoxConstraints(minHeight: 44),
-                    alignment: Alignment.center,
-                    child: _error == null
-                        ? null
-                        : Text(
-                            _error!,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(color: t.colorScheme.error),
-                          ),
-                  ),
-                  if (widget.others.isNotEmpty) ...[
-                    Text('Другие аккаунты', style: muted),
-                    const SizedBox(height: 4),
-                    for (final a in widget.others)
-                      ListTile(
-                        leading: const Icon(Icons.swap_horiz),
-                        title: Text('@${a.username}:${a.domain}'),
-                        onTap: () => ref.read(sessionsProvider.notifier).switchTo(a.id),
+                    const SizedBox(height: 28),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed: _download,
+                        icon: const Icon(Icons.download),
+                        label: const Text('Скачать обновление'),
                       ),
+                    ),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton(
+                        onPressed: _checking ? null : _check,
+                        child: _checking
+                            ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                            : const Text('Проверить снова'),
+                      ),
+                    ),
+                    // Место под ошибку есть всегда: кнопки не съезжают из-под пальца.
+                    Container(
+                      constraints: const BoxConstraints(minHeight: 44),
+                      alignment: Alignment.center,
+                      child: _error == null
+                          ? null
+                          : Text(
+                              _error!,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: t.colorScheme.error),
+                            ),
+                    ),
+                    if (widget.others.isNotEmpty) ...[
+                      Text('Другие аккаунты', style: muted),
+                      const SizedBox(height: 4),
+                      for (final a in widget.others)
+                        ListTile(
+                          leading: const Icon(Icons.swap_horiz),
+                          title: Text('@${a.username}:${a.domain}'),
+                          onTap: () => ref.read(sessionsProvider.notifier).switchTo(a.id),
+                        ),
+                    ],
+                    const SizedBox(height: 16),
+                    TextButton(
+                      onPressed: () => ref.read(sessionsProvider.notifier).logout(widget.account.id),
+                      child: Text('Выйти из аккаунта', style: muted),
+                    ),
                   ],
-                  const SizedBox(height: 16),
-                  TextButton(
-                    onPressed: () => ref.read(sessionsProvider.notifier).logout(widget.account.id),
-                    child: Text('Выйти из аккаунта', style: muted),
-                  ),
-                ],
+                ),
               ),
             ),
           ),

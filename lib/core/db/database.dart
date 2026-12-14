@@ -180,13 +180,14 @@ class AppDatabase extends _$AppDatabase {
       );
 
   @override
-  int get schemaVersion => 10;
+  int get schemaVersion => 11;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (m) async {
       await m.createAll();
       await customStatement('CREATE INDEX IF NOT EXISTS messages_chat ON messages(account_id, chat_id, chat_seq)');
+      await customStatement('CREATE INDEX IF NOT EXISTS messages_id ON messages(account_id, id)');
     },
     onUpgrade: (m, from, to) async {
       if (from < 2) {
@@ -239,6 +240,9 @@ class AppDatabase extends _$AppDatabase {
         await customStatement(
           "UPDATE chats SET last_text = '', last_sender_id = NULL WHERE last_text = 'Сообщение удалено'",
         );
+      }
+      if (from < 11) {
+        await customStatement('CREATE INDEX IF NOT EXISTS messages_id ON messages(account_id, id)');
       }
     },
   );

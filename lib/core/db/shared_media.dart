@@ -109,6 +109,43 @@ extension SharedMediaQueries on AppDatabase {
             ..where((m) => m.accountId.equals(accountId) & m.clientMsgId.equals(clientMsgId) & m.deleted.equals(false)))
           .getSingleOrNull();
 
+  /// Сообщение по серверному id — для перехода по цитате ответа за пределами окна.
+  Future<MessageRow?> messageById(String accountId, String id) =>
+      (select(messages)
+            ..where((m) => m.accountId.equals(accountId) & m.id.equals(id) & m.deleted.equals(false))
+            ..limit(1))
+          .getSingleOrNull();
+
+  /// Пакетная выборка оригиналов ответов по серверным id.
+  Future<Map<String, MessageRow>> messagesByIds(String accountId, String chatId, Iterable<String> ids) async {
+    final list = {
+      for (final id in ids)
+        if (id.isNotEmpty) id,
+    }.toList();
+    if (list.isEmpty) return const {};
+    final rows =
+        await (select(messages)..where(
+              (m) =>
+                  m.accountId.equals(accountId) & m.chatId.equals(chatId) & m.id.isIn(list) & m.deleted.equals(false),
+            ))
+            .get();
+    return {
+      for (final r in rows)
+        if (r.id != null) r.id!: r,
+    };
+  }
+
+  /// Минимальный chat_seq среди загруженных сообщений чата.
+  Future<int?> oldestChatSeq(String accountId, String chatId) async {
+    final row =
+        await (select(messages)
+              ..where((m) => m.accountId.equals(accountId) & m.chatId.equals(chatId) & m.chatSeq.isNotNull())
+              ..orderBy([(m) => OrderingTerm.asc(m.chatSeq)])
+              ..limit(1))
+            .getSingleOrNull();
+    return row?.chatSeq;
+  }
+
   /// Сколько сообщений в ленте чата ниже (новее) [m]: столько ленте нужно прочитать из базы,
   /// чтобы дотянуться до него. Порядок — как в watchMessages.
   Future<int> newerCount(MessageRow m) {

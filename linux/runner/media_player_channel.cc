@@ -7,11 +7,16 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <condition_variable>
+#include <cstdint>
 #include <cstring>
+#include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -33,27 +38,47 @@ GstElement* build_scaletempo_filter() {
       TRUE, nullptr);
 }
 
-// Подбираем рабочий аудиовыход напрямую, минуя openalsink (в Ubuntu 24.04
-// libopenal при отсутствии PipeWire завершает процесс неперехваченным
-// исключением). Если звукового демона нет — отдаём синхронизированный fakesink.
+// Подбираем рабочий аудиовыход с кэшированием и минуем openalsink (на системах
+// без PipeWire libopenal завершает процесс исключением). Приоритет у pulsesink,
+// чтобы избежать зависаний set_state/seek у pipewiresink; при отсутствии звука
+// используем синхронизированный fakesink.
 GstElement* build_safe_audio_sink() {
-  static constexpr const char* kCandidates[] = {
-      "pipewiresink",
-      "pulsesink",
-      "alsasink",
-  };
-  for (const char* name : kCandidates) {
-    GstElement* sink = gst_element_factory_make(name, nullptr);
-    if (sink == nullptr) {
-      continue;
+  static std::mutex sink_mu;
+  static bool probed = false;
+  static const char* cached_name = nullptr;
+  const char* chosen = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(sink_mu);
+    if (probed) {
+      chosen = cached_name;
+    } else {
+      static constexpr const char* kCandidates[] = {
+          "pulsesink",
+          "pipewiresink",
+          "alsasink",
+      };
+      for (const char* name : kCandidates) {
+        GstElement* sink = gst_element_factory_make(name, nullptr);
+        if (sink == nullptr) {
+          continue;
+        }
+        const GstStateChangeReturn r = gst_element_set_state(sink, GST_STATE_READY);
+        gst_element_set_state(sink, GST_STATE_NULL);
+        gst_object_ref_sink(sink);
+        gst_object_unref(sink);
+        if (r != GST_STATE_CHANGE_FAILURE) {
+          chosen = name;
+          break;
+        }
+      }
+      cached_name = chosen;
+      probed = true;
     }
-    const GstStateChangeReturn r = gst_element_set_state(sink, GST_STATE_READY);
-    gst_element_set_state(sink, GST_STATE_NULL);
-    if (r != GST_STATE_CHANGE_FAILURE) {
+  }
+  if (chosen != nullptr) {
+    if (GstElement* sink = gst_element_factory_make(chosen, nullptr)) {
       return sink;
     }
-    gst_object_ref_sink(sink);
-    gst_object_unref(sink);
   }
   GstElement* fake = gst_element_factory_make("fakesink", nullptr);
   if (fake != nullptr) {
@@ -77,7 +102,7 @@ struct FrameStore {
 
 struct _BurrowVideoTexture {
   FlPixelBufferTexture parent_instance;
-  FrameStore* store;
+  std::shared_ptr<FrameStore>* store_holder;
 };
 
 G_DECLARE_FINAL_TYPE(BurrowVideoTexture,
@@ -97,10 +122,10 @@ static gboolean burrow_video_texture_copy_pixels(FlPixelBufferTexture* texture,
                                                  GError** error) {
   (void)error;
   BurrowVideoTexture* self = BURROW_VIDEO_TEXTURE(texture);
-  if (self == nullptr || self->store == nullptr) {
+  if (self == nullptr || self->store_holder == nullptr || !(*self->store_holder)) {
     return FALSE;
   }
-  FrameStore* s = self->store;
+  FrameStore* s = self->store_holder->get();
   {
     std::lock_guard<std::mutex> lock(s->mu);
     if (s->dirty) {
@@ -121,8 +146,8 @@ static gboolean burrow_video_texture_copy_pixels(FlPixelBufferTexture* texture,
 
 static void burrow_video_texture_finalize(GObject* object) {
   BurrowVideoTexture* self = BURROW_VIDEO_TEXTURE(object);
-  delete self->store;
-  self->store = nullptr;
+  delete self->store_holder;
+  self->store_holder = nullptr;
   G_OBJECT_CLASS(burrow_video_texture_parent_class)->finalize(object);
 }
 
@@ -133,7 +158,8 @@ static void burrow_video_texture_class_init(BurrowVideoTextureClass* klass) {
 }
 
 static void burrow_video_texture_init(BurrowVideoTexture* self) {
-  self->store = new FrameStore();
+  self->store_holder =
+      new std::shared_ptr<FrameStore>(std::make_shared<FrameStore>());
 }
 
 namespace {
@@ -142,28 +168,43 @@ struct MediaHub;
 
 struct VideoInstance {
   int64_t id = 0;
+  // Управляется исключительно последовательным рабочим потоком экземпляра.
   GstElement* pipeline = nullptr;
   GstElement* appsink = nullptr;
+
+  // Управляется только главным потоком GTK/GLib.
   BurrowVideoTexture* texture = nullptr;
   FlTextureRegistrar* registrar = nullptr;
   int64_t texture_id = 0;
   guint bus_watch_id = 0;
+  bool playing = false;
+  bool completed = false;
+  bool initial_applied = false;
+  bool texture_registered = false;
+
+  // Общие потокобезопасные данные.
+  std::shared_ptr<FrameStore> store;
   gulong sample_handler_id = 0;
   gulong preroll_handler_id = 0;
   int width() const { return width_.load(std::memory_order_relaxed); }
   int height() const { return height_.load(std::memory_order_relaxed); }
   std::atomic<int> width_{0};
   std::atomic<int> height_{0};
-  gint64 duration_ms = 0;
-  double speed = 1.0;
-  double volume = 1.0;
-  bool looping = false;
-  bool playing = false;
-  bool completed = false;
-  bool initial_applied = false;
-  bool texture_registered = false;
+  std::atomic<gint64> position_ms_{0};
+  std::atomic<gint64> duration_ms_{0};
+  std::atomic<double> speed_{1.0};
+  std::atomic<double> volume_{1.0};
+  std::atomic<bool> looping_{false};
+  std::atomic<bool> frame_notify_pending{false};
+  std::atomic<bool> pos_query_pending{false};
   std::atomic<bool> alive{true};
   std::weak_ptr<MediaHub> hub;
+
+  std::mutex cmd_mu;
+  std::condition_variable cmd_cv;
+  std::deque<std::function<void()>> cmds;
+  bool worker_stop = false;
+  bool worker_started = false;
 };
 
 struct WeakVideo {
@@ -221,25 +262,14 @@ void emit_video_state(MediaHub* h,
       !v->alive) {
     return;
   }
-  gint64 pos_ms = 0;
-  if (v->pipeline != nullptr) {
-    gint64 pos_ns = 0;
-    if (gst_element_query_position(v->pipeline, GST_FORMAT_TIME, &pos_ns) &&
-        pos_ns >= 0) {
-      pos_ms = pos_ns / GST_MSECOND;
-    }
-    gint64 dur_ns = 0;
-    if (gst_element_query_duration(v->pipeline, GST_FORMAT_TIME, &dur_ns) &&
-        dur_ns > 0) {
-      v->duration_ms = dur_ns / GST_MSECOND;
-    }
-  }
+  const gint64 pos_ms = v->position_ms_.load(std::memory_order_relaxed);
+  const gint64 dur_ms = v->duration_ms_.load(std::memory_order_relaxed);
   g_autoptr(FlValue) map = fl_value_new_map();
   fl_value_set_string_take(map, "id", fl_value_new_int(v->id));
   fl_value_set_string_take(map, "playing",
                            fl_value_new_bool(v->playing ? TRUE : FALSE));
   fl_value_set_string_take(map, "positionMs", fl_value_new_int(pos_ms));
-  fl_value_set_string_take(map, "durationMs", fl_value_new_int(v->duration_ms));
+  fl_value_set_string_take(map, "durationMs", fl_value_new_int(dur_ms));
   fl_value_set_string_take(map, "width", fl_value_new_int(v->width()));
   fl_value_set_string_take(map, "height", fl_value_new_int(v->height()));
   fl_value_set_string_take(map, "completed",
@@ -249,6 +279,25 @@ void emit_video_state(MediaHub* h,
   }
   fl_method_channel_invoke_method(h->video_channel, "state", map, nullptr,
                                   nullptr, nullptr);
+}
+
+struct StateEmitData {
+  std::weak_ptr<MediaHub> hub;
+  std::weak_ptr<VideoInstance> inst;
+};
+
+void delete_state_emit(gpointer data) {
+  delete static_cast<StateEmitData*>(data);
+}
+
+gboolean emit_video_state_idle(gpointer user_data) {
+  auto* d = static_cast<StateEmitData*>(user_data);
+  std::shared_ptr<MediaHub> h = d->hub.lock();
+  std::shared_ptr<VideoInstance> v = d->inst.lock();
+  if (h && h->alive && v && v->alive) {
+    emit_video_state(h.get(), v.get());
+  }
+  return G_SOURCE_REMOVE;
 }
 
 bool apply_rate_seek(GstElement* pipeline, double speed, gint64 pos_ms) {
@@ -278,9 +327,12 @@ void release_voice_pipeline(MediaHub* h) {
     h->voice_bus_id = 0;
   }
   if (h->voice_pipeline != nullptr) {
-    gst_element_set_state(h->voice_pipeline, GST_STATE_NULL);
-    gst_object_unref(h->voice_pipeline);
+    GstElement* old = h->voice_pipeline;
     h->voice_pipeline = nullptr;
+    std::thread([old]() {
+      gst_element_set_state(old, GST_STATE_NULL);
+      gst_object_unref(old);
+    }).detach();
   }
   h->voice_playing = false;
   h->voice_initial_applied = false;
@@ -288,30 +340,73 @@ void release_voice_pipeline(MediaHub* h) {
   h->voice_duration_ms = 0;
 }
 
-void release_video_instance(const std::shared_ptr<VideoInstance>& v) {
-  if (!v || !v->alive) {
+void enqueue_video_cmd(const std::shared_ptr<VideoInstance>& v,
+                       std::function<void()> fn) {
+  if (!v || !v->alive.load()) {
     return;
   }
-  v->alive = false;
-  if (v->appsink != nullptr) {
-    if (v->sample_handler_id != 0) {
-      g_signal_handler_disconnect(v->appsink, v->sample_handler_id);
-      v->sample_handler_id = 0;
+  {
+    std::lock_guard<std::mutex> lock(v->cmd_mu);
+    if (v->worker_stop || !v->alive.load()) {
+      return;
     }
-    if (v->preroll_handler_id != 0) {
-      g_signal_handler_disconnect(v->appsink, v->preroll_handler_id);
-      v->preroll_handler_id = 0;
-    }
+    v->cmds.push_back(std::move(fn));
   }
-  g_clear_object(&v->appsink);
+  v->cmd_cv.notify_one();
+}
+
+void start_video_worker(const std::shared_ptr<VideoInstance>& v) {
+  if (!v) return;
+  {
+    std::lock_guard<std::mutex> lock(v->cmd_mu);
+    if (v->worker_started) return;
+    v->worker_started = true;
+  }
+  std::thread([self = v]() {
+    for (;;) {
+      std::function<void()> fn;
+      {
+        std::unique_lock<std::mutex> lock(self->cmd_mu);
+        self->cmd_cv.wait(lock, [&]() {
+          return self->worker_stop || !self->cmds.empty();
+        });
+        if (self->worker_stop) {
+          self->cmds.clear();
+          break;
+        }
+        fn = std::move(self->cmds.front());
+        self->cmds.pop_front();
+      }
+      if (fn) {
+        fn();
+      }
+    }
+    if (self->appsink != nullptr) {
+      if (self->sample_handler_id != 0) {
+        g_signal_handler_disconnect(self->appsink, self->sample_handler_id);
+        self->sample_handler_id = 0;
+      }
+      if (self->preroll_handler_id != 0) {
+        g_signal_handler_disconnect(self->appsink, self->preroll_handler_id);
+        self->preroll_handler_id = 0;
+      }
+      g_clear_object(&self->appsink);
+    }
+    if (self->pipeline != nullptr) {
+      gst_element_set_state(self->pipeline, GST_STATE_NULL);
+      gst_object_unref(self->pipeline);
+      self->pipeline = nullptr;
+    }
+  }).detach();
+}
+
+void release_video_instance(const std::shared_ptr<VideoInstance>& v) {
+  if (!v || !v->alive.exchange(false)) {
+    return;
+  }
   if (v->bus_watch_id != 0) {
     g_source_remove(v->bus_watch_id);
     v->bus_watch_id = 0;
-  }
-  if (v->pipeline != nullptr) {
-    gst_element_set_state(v->pipeline, GST_STATE_NULL);
-    gst_object_unref(v->pipeline);
-    v->pipeline = nullptr;
   }
   if (v->registrar != nullptr && v->texture != nullptr) {
     if (v->texture_registered) {
@@ -322,6 +417,12 @@ void release_video_instance(const std::shared_ptr<VideoInstance>& v) {
   }
   g_clear_object(&v->texture);
   v->registrar = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(v->cmd_mu);
+    v->cmds.clear();
+    v->worker_stop = true;
+  }
+  v->cmd_cv.notify_one();
 }
 
 void destroy_hub_holder(gpointer data) {
@@ -638,9 +739,12 @@ void voice_method_call_cb(FlMethodChannel* channel,
 gboolean mark_video_frame_idle(gpointer user_data) {
   auto* w = static_cast<WeakVideo*>(user_data);
   std::shared_ptr<VideoInstance> v = w != nullptr ? w->inst.lock() : nullptr;
-  if (v && v->alive && v->registrar != nullptr && v->texture != nullptr) {
-    fl_texture_registrar_mark_texture_frame_available(v->registrar,
-                                                      FL_TEXTURE(v->texture));
+  if (v && v->alive) {
+    v->frame_notify_pending.store(false, std::memory_order_release);
+    if (v->registrar != nullptr && v->texture != nullptr) {
+      fl_texture_registrar_mark_texture_frame_available(v->registrar,
+                                                        FL_TEXTURE(v->texture));
+    }
   }
   return G_SOURCE_REMOVE;
 }
@@ -650,7 +754,7 @@ GstFlowReturn handle_video_sample(GstSample* sample,
   if (sample == nullptr) {
     return GST_FLOW_OK;
   }
-  if (!v || !v->alive || v->texture == nullptr || v->texture->store == nullptr) {
+  if (!v || !v->alive.load() || !v->store) {
     gst_sample_unref(sample);
     return GST_FLOW_OK;
   }
@@ -670,7 +774,7 @@ GstFlowReturn handle_video_sample(GstSample* sample,
           static_cast<const uint8_t*>(GST_VIDEO_FRAME_PLANE_DATA(&frame, 0));
       if (w_px > 0 && h_px > 0 && src != nullptr &&
           stride >= static_cast<int>(w_px * 4u)) {
-        FrameStore* store = v->texture->store;
+        FrameStore* store = v->store.get();
         {
           std::lock_guard<std::mutex> lock(store->mu);
           const size_t row_bytes = static_cast<size_t>(w_px) * 4u;
@@ -686,8 +790,10 @@ GstFlowReturn handle_video_sample(GstSample* sample,
         }
         v->width_.store(static_cast<int>(w_px), std::memory_order_relaxed);
         v->height_.store(static_cast<int>(h_px), std::memory_order_relaxed);
-        g_idle_add_full(G_PRIORITY_HIGH_IDLE, mark_video_frame_idle,
-                        new WeakVideo{v}, delete_weak_video);
+        if (!v->frame_notify_pending.exchange(true, std::memory_order_acq_rel)) {
+          g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, mark_video_frame_idle,
+                          new WeakVideo{v}, delete_weak_video);
+        }
       }
       gst_video_frame_unmap(&frame);
     }
@@ -708,6 +814,22 @@ GstFlowReturn on_new_video_preroll(GstAppSink* appsink, gpointer user_data) {
   return handle_video_sample(gst_app_sink_pull_preroll(appsink), v);
 }
 
+void refresh_video_clock_on_worker(const std::shared_ptr<VideoInstance>& v) {
+  if (!v || !v->alive.load() || v->pipeline == nullptr) {
+    return;
+  }
+  gint64 pos_ns = 0;
+  if (gst_element_query_position(v->pipeline, GST_FORMAT_TIME, &pos_ns) &&
+      pos_ns >= 0) {
+    v->position_ms_.store(pos_ns / GST_MSECOND, std::memory_order_relaxed);
+  }
+  gint64 dur_ns = 0;
+  if (gst_element_query_duration(v->pipeline, GST_FORMAT_TIME, &dur_ns) &&
+      dur_ns > 0) {
+    v->duration_ms_.store(dur_ns / GST_MSECOND, std::memory_order_relaxed);
+  }
+}
+
 gboolean video_tick_cb(gpointer user_data) {
   auto* w = static_cast<WeakHub*>(user_data);
   std::shared_ptr<MediaHub> h = w != nullptr ? w->hub.lock() : nullptr;
@@ -719,7 +841,20 @@ gboolean video_tick_cb(gpointer user_data) {
     const auto& v = it->second;
     if (v && v->alive && v->playing) {
       any_playing = true;
-      emit_video_state(h.get(), v.get());
+      if (!v->pos_query_pending.exchange(true, std::memory_order_acq_rel)) {
+        std::weak_ptr<MediaHub> hub_weak = h;
+        std::weak_ptr<VideoInstance> inst_weak = v;
+        enqueue_video_cmd(v, [hub_weak, inst_weak]() {
+          std::shared_ptr<VideoInstance> self = inst_weak.lock();
+          if (!self) return;
+          self->pos_query_pending.store(false, std::memory_order_release);
+          if (!self->alive.load()) return;
+          refresh_video_clock_on_worker(self);
+          g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, emit_video_state_idle,
+                          new StateEmitData{hub_weak, inst_weak},
+                          delete_state_emit);
+        });
+      }
     }
   }
   if (!any_playing) {
@@ -747,7 +882,7 @@ gboolean video_bus_cb(GstBus* bus, GstMessage* msg, gpointer user_data) {
   (void)bus;
   auto* w = static_cast<WeakVideo*>(user_data);
   std::shared_ptr<VideoInstance> v = w != nullptr ? w->inst.lock() : nullptr;
-  if (!v || !v->alive.load() || v->pipeline == nullptr) {
+  if (!v || !v->alive.load()) {
     if (v) v->bus_watch_id = 0;
     return G_SOURCE_REMOVE;
   }
@@ -759,17 +894,37 @@ gboolean video_bus_cb(GstBus* bus, GstMessage* msg, gpointer user_data) {
 
   switch (GST_MESSAGE_TYPE(msg)) {
     case GST_MESSAGE_ASYNC_DONE: {
+      std::weak_ptr<MediaHub> hub_weak = h;
+      std::weak_ptr<VideoInstance> inst_weak = v;
       if (!v->initial_applied) {
         v->initial_applied = true;
-        if (std::fabs(v->speed - 1.0) > 0.001) {
-          apply_rate_seek(v->pipeline, v->speed, 0);
-        }
+        const double sp = v->speed_.load(std::memory_order_relaxed);
+        enqueue_video_cmd(v, [hub_weak, inst_weak, sp]() {
+          std::shared_ptr<VideoInstance> self = inst_weak.lock();
+          if (!self || !self->alive.load() || self->pipeline == nullptr) return;
+          if (std::fabs(sp - 1.0) > 0.001) {
+            apply_rate_seek(self->pipeline, sp, 0);
+          }
+          refresh_video_clock_on_worker(self);
+          g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, emit_video_state_idle,
+                          new StateEmitData{hub_weak, inst_weak},
+                          delete_state_emit);
+        });
+      } else {
+        enqueue_video_cmd(v, [hub_weak, inst_weak]() {
+          std::shared_ptr<VideoInstance> self = inst_weak.lock();
+          if (!self || !self->alive.load()) return;
+          refresh_video_clock_on_worker(self);
+          g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, emit_video_state_idle,
+                          new StateEmitData{hub_weak, inst_weak},
+                          delete_state_emit);
+        });
       }
-      emit_video_state(h.get(), v.get());
       break;
     }
     case GST_MESSAGE_STATE_CHANGED: {
-      if (GST_MESSAGE_SRC(msg) == GST_OBJECT(v->pipeline)) {
+      // Отслеживаем только смену состояния корневого элемента playbin.
+      if (std::strcmp(GST_OBJECT_NAME(GST_MESSAGE_SRC(msg)), "burrow_video") == 0) {
         GstState old_st = GST_STATE_NULL;
         GstState new_st = GST_STATE_NULL;
         gst_message_parse_state_changed(msg, &old_st, &new_st, nullptr);
@@ -786,14 +941,24 @@ gboolean video_bus_cb(GstBus* bus, GstMessage* msg, gpointer user_data) {
       break;
     }
     case GST_MESSAGE_EOS: {
-      if (v->looping) {
+      std::weak_ptr<VideoInstance> inst_weak = v;
+      if (v->looping_.load(std::memory_order_relaxed)) {
         v->completed = false;
-        apply_rate_seek(v->pipeline, v->speed, 0);
-        gst_element_set_state(v->pipeline, GST_STATE_PLAYING);
+        const double sp = v->speed_.load(std::memory_order_relaxed);
+        enqueue_video_cmd(v, [inst_weak, sp]() {
+          std::shared_ptr<VideoInstance> self = inst_weak.lock();
+          if (!self || !self->alive.load() || self->pipeline == nullptr) return;
+          apply_rate_seek(self->pipeline, sp, 0);
+          gst_element_set_state(self->pipeline, GST_STATE_PLAYING);
+        });
       } else {
         v->playing = false;
         v->completed = true;
-        gst_element_set_state(v->pipeline, GST_STATE_PAUSED);
+        enqueue_video_cmd(v, [inst_weak]() {
+          std::shared_ptr<VideoInstance> self = inst_weak.lock();
+          if (!self || !self->alive.load() || self->pipeline == nullptr) return;
+          gst_element_set_state(self->pipeline, GST_STATE_PAUSED);
+        });
         emit_video_state(h.get(), v.get());
       }
       break;
@@ -814,6 +979,107 @@ gboolean video_bus_cb(GstBus* bus, GstMessage* msg, gpointer user_data) {
       break;
   }
   return G_SOURCE_CONTINUE;
+}
+
+struct CreateDoneData {
+  std::weak_ptr<MediaHub> hub;
+  std::shared_ptr<VideoInstance> inst;
+  FlMethodCall* method_call = nullptr;
+  GstBus* bus = nullptr;
+  std::string err_code;
+  std::string err_msg;
+};
+
+void delete_create_done(gpointer data) {
+  auto* d = static_cast<CreateDoneData*>(data);
+  if (d != nullptr) {
+    g_clear_object(&d->method_call);
+    if (d->bus != nullptr) {
+      gst_object_unref(d->bus);
+      d->bus = nullptr;
+    }
+    delete d;
+  }
+}
+
+struct CreateMethodCallGuard {
+  FlMethodCall* call = nullptr;
+  ~CreateMethodCallGuard() {
+    if (call != nullptr) {
+      FlMethodCall* c = call;
+      call = nullptr;
+      g_idle_add_full(
+          G_PRIORITY_DEFAULT_IDLE,
+          [](gpointer data) -> gboolean {
+            auto* mc = static_cast<FlMethodCall*>(data);
+            fl_method_call_respond_error(mc, "disposed", "engine disposed",
+                                         nullptr, nullptr);
+            return G_SOURCE_REMOVE;
+          },
+          c, g_object_unref);
+    }
+  }
+  FlMethodCall* take() {
+    FlMethodCall* c = call;
+    call = nullptr;
+    return c;
+  }
+};
+
+gboolean on_create_done_idle(gpointer user_data) {
+  auto* d = static_cast<CreateDoneData*>(user_data);
+  std::shared_ptr<MediaHub> h = d->hub.lock();
+  if (!h || !h->alive || !d->inst || !d->inst->alive) {
+    if (h && d->inst) {
+      h->videos.erase(d->inst->id);
+      release_video_instance(d->inst);
+    }
+    if (d->method_call != nullptr) {
+      fl_method_call_respond_error(d->method_call, "disposed", "engine disposed",
+                                   nullptr, nullptr);
+    }
+    return G_SOURCE_REMOVE;
+  }
+
+  if (!d->err_code.empty()) {
+    h->videos.erase(d->inst->id);
+    release_video_instance(d->inst);
+    if (d->method_call != nullptr) {
+      fl_method_call_respond_error(d->method_call, d->err_code.c_str(),
+                                   d->err_msg.c_str(), nullptr, nullptr);
+    }
+    return G_SOURCE_REMOVE;
+  }
+
+  if (d->bus != nullptr) {
+    d->inst->bus_watch_id =
+        gst_bus_add_watch_full(d->bus, G_PRIORITY_DEFAULT, video_bus_cb,
+                               new WeakVideo{d->inst}, delete_weak_video);
+  }
+  if (d->inst->store && d->inst->registrar != nullptr &&
+      d->inst->texture != nullptr) {
+    bool has_frame = false;
+    {
+      std::lock_guard<std::mutex> lock(d->inst->store->mu);
+      has_frame = d->inst->store->dirty || !d->inst->store->front.empty();
+    }
+    if (has_frame) {
+      fl_texture_registrar_mark_texture_frame_available(
+          d->inst->registrar, FL_TEXTURE(d->inst->texture));
+    }
+  }
+
+  g_autoptr(FlValue) res = fl_value_new_map();
+  fl_value_set_string_take(res, "id", fl_value_new_int(d->inst->id));
+  fl_value_set_string_take(res, "textureId",
+                           fl_value_new_int(d->inst->texture_id));
+  fl_value_set_string_take(res, "width", fl_value_new_int(d->inst->width()));
+  fl_value_set_string_take(res, "height", fl_value_new_int(d->inst->height()));
+  fl_value_set_string_take(
+      res, "durationMs",
+      fl_value_new_int(d->inst->duration_ms_.load(std::memory_order_relaxed)));
+  fl_method_call_respond_success(d->method_call, res, nullptr);
+  return G_SOURCE_REMOVE;
 }
 
 int64_t read_int64_arg(FlValue* map, const char* key, int64_t def = 0) {
@@ -889,133 +1155,157 @@ void video_method_call_cb(FlMethodChannel* channel,
       return;
     }
 
-    GstElement* playbin = gst_element_factory_make("playbin", nullptr);
-    GstElementFactory* flip_fac = gst_element_factory_find("videoflip");
-    const bool has_flip = flip_fac != nullptr;
-    if (flip_fac != nullptr) gst_object_unref(flip_fac);
-    const char* plain_desc =
-        "videoscale ! videoconvert ! "
-        "video/x-raw,format=RGBA,pixel-aspect-ratio=1/1 ! "
-        "appsink name=vsink sync=true max-buffers=2 drop=true";
-    const char* flip_desc =
-        "videoflip video-direction=auto ! videoscale ! videoconvert ! "
-        "video/x-raw,format=RGBA,pixel-aspect-ratio=1/1 ! "
-        "appsink name=vsink sync=true max-buffers=2 drop=true";
-    GstElement* vsink_bin = gst_parse_bin_from_description(
-        has_flip ? flip_desc : plain_desc, TRUE, nullptr);
-    if (vsink_bin == nullptr && has_flip) {
-      vsink_bin = gst_parse_bin_from_description(plain_desc, TRUE, nullptr);
-    }
-    if (playbin == nullptr || vsink_bin == nullptr) {
-      if (playbin != nullptr) gst_object_unref(playbin);
-      if (vsink_bin != nullptr) gst_object_unref(vsink_bin);
-      fl_method_call_respond_error(method_call, "unsupported",
-                                   "gstreamer pipeline unavailable", nullptr,
-                                   nullptr);
-      return;
-    }
-
-    GstElement* appsink = gst_bin_get_by_name(GST_BIN(vsink_bin), "vsink");
-    if (appsink == nullptr) {
-      gst_object_unref(playbin);
-      gst_object_unref(vsink_bin);
-      fl_method_call_respond_error(method_call, "unsupported",
-                                   "appsink missing", nullptr, nullptr);
-      return;
-    }
-
     auto inst = std::make_shared<VideoInstance>();
     inst->id = h->next_video_id++;
     inst->hub = h;
-    inst->pipeline = playbin;
-    inst->appsink = appsink;
-    inst->looping = read_bool_arg(args, "looping", false);
-    inst->volume = read_bool_arg(args, "muted", false) ? 0.0 : 1.0;
-    inst->speed = clamp_speed(read_double_arg(args, "speed", 1.0));
+    inst->looping_.store(read_bool_arg(args, "looping", false),
+                         std::memory_order_relaxed);
+    const double init_vol = read_bool_arg(args, "muted", false) ? 0.0 : 1.0;
+    inst->volume_.store(init_vol, std::memory_order_relaxed);
+    inst->speed_.store(clamp_speed(read_double_arg(args, "speed", 1.0)),
+                       std::memory_order_relaxed);
     inst->registrar = h->registrar;
     inst->texture = BURROW_VIDEO_TEXTURE(
         g_object_new(burrow_video_texture_get_type(), nullptr));
 
-    if (!fl_texture_registrar_register_texture(inst->registrar,
+    if (inst->texture == nullptr || inst->texture->store_holder == nullptr ||
+        !fl_texture_registrar_register_texture(inst->registrar,
                                                FL_TEXTURE(inst->texture))) {
-      gst_object_unref(vsink_bin);
       release_video_instance(inst);
       fl_method_call_respond_error(method_call, "texture_error",
                                    "failed to register texture", nullptr,
                                    nullptr);
       return;
     }
+    inst->store = *inst->texture->store_holder;
     inst->texture_registered = true;
     inst->texture_id = fl_texture_get_id(FL_TEXTURE(inst->texture));
 
-    g_object_set(playbin, "uri", uri, "video-sink", vsink_bin, "volume",
-                 inst->volume, nullptr);
-    if (GstElement* audio_sink = build_safe_audio_sink()) {
-      g_object_set(playbin, "audio-sink", audio_sink, nullptr);
-    }
-    GstElement* audio_filter = build_scaletempo_filter();
-    if (audio_filter != nullptr) {
-      g_object_set(playbin, "audio-filter", audio_filter, nullptr);
-    }
-
-    g_object_set(appsink, "emit-signals", TRUE, nullptr);
-    inst->sample_handler_id = g_signal_connect_data(
-        appsink, "new-sample", G_CALLBACK(on_new_video_sample),
-        new WeakVideo{inst},
-        [](gpointer data, GClosure* closure) {
-          (void)closure;
-          delete_weak_video(data);
-        },
-        static_cast<GConnectFlags>(0));
-    inst->preroll_handler_id = g_signal_connect_data(
-        appsink, "new-preroll", G_CALLBACK(on_new_video_preroll),
-        new WeakVideo{inst},
-        [](gpointer data, GClosure* closure) {
-          (void)closure;
-          delete_weak_video(data);
-        },
-        static_cast<GConnectFlags>(0));
-
-    GstBus* bus = gst_element_get_bus(playbin);
-    inst->bus_watch_id =
-        gst_bus_add_watch_full(bus, G_PRIORITY_DEFAULT, video_bus_cb,
-                               new WeakVideo{inst}, delete_weak_video);
-    gst_object_unref(bus);
-
-    gst_element_set_state(playbin, GST_STATE_PAUSED);
-    // Недолго ждём preroll (до 1500 мс), чтобы сразу вернуть width/height/durationMs.
-    gst_element_get_state(playbin, nullptr, nullptr, 1500 * GST_MSECOND);
-    gint64 dur_ns = 0;
-    if (gst_element_query_duration(playbin, GST_FORMAT_TIME, &dur_ns) &&
-        dur_ns > 0) {
-      inst->duration_ms = dur_ns / GST_MSECOND;
-    }
-    GstPad* vpad = gst_element_get_static_pad(appsink, "sink");
-    if (vpad != nullptr) {
-      GstCaps* caps = gst_pad_get_current_caps(vpad);
-      if (caps != nullptr) {
-        GstVideoInfo info;
-        if (gst_video_info_from_caps(&info, caps)) {
-          inst->width_.store(GST_VIDEO_INFO_WIDTH(&info),
-                             std::memory_order_relaxed);
-          inst->height_.store(GST_VIDEO_INFO_HEIGHT(&info),
-                              std::memory_order_relaxed);
-        }
-        gst_caps_unref(caps);
-      }
-      gst_object_unref(vpad);
-    }
-
     h->videos[inst->id] = inst;
-    g_autoptr(FlValue) res = fl_value_new_map();
-    fl_value_set_string_take(res, "id", fl_value_new_int(inst->id));
-    fl_value_set_string_take(res, "textureId",
-                             fl_value_new_int(inst->texture_id));
-    fl_value_set_string_take(res, "width", fl_value_new_int(inst->width()));
-    fl_value_set_string_take(res, "height", fl_value_new_int(inst->height()));
-    fl_value_set_string_take(res, "durationMs",
-                             fl_value_new_int(inst->duration_ms));
-    fl_method_call_respond_success(method_call, res, nullptr);
+    start_video_worker(inst);
+
+    std::string uri_str(uri);
+    auto call_guard = std::make_shared<CreateMethodCallGuard>();
+    call_guard->call = FL_METHOD_CALL(g_object_ref(method_call));
+    std::weak_ptr<MediaHub> hub_weak = h;
+    enqueue_video_cmd(inst, [hub_weak, inst, call_guard, uri_str, init_vol]() {
+      auto* done = new CreateDoneData();
+      done->hub = hub_weak;
+      done->inst = inst;
+      done->method_call = call_guard->take();
+
+      if (!inst->alive.load()) {
+        g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, on_create_done_idle, done,
+                        delete_create_done);
+        return;
+      }
+
+      GstElement* playbin =
+          gst_element_factory_make("playbin", "burrow_video");
+      GstElementFactory* flip_fac = gst_element_factory_find("videoflip");
+      const bool has_flip = flip_fac != nullptr;
+      if (flip_fac != nullptr) gst_object_unref(flip_fac);
+      const char* plain_desc =
+          "videoconvert ! videoscale ! videoconvert ! "
+          "video/x-raw,format=RGBA,pixel-aspect-ratio=1/1 ! "
+          "appsink name=vsink sync=true max-buffers=2 drop=true qos=false";
+      const char* flip_desc =
+          "videoconvert ! videoflip video-direction=auto ! "
+          "videoscale ! videoconvert ! "
+          "video/x-raw,format=RGBA,pixel-aspect-ratio=1/1 ! "
+          "appsink name=vsink sync=true max-buffers=2 drop=true qos=false";
+      GstElement* vsink_bin = gst_parse_bin_from_description(
+          has_flip ? flip_desc : plain_desc, TRUE, nullptr);
+      if (vsink_bin == nullptr && has_flip) {
+        vsink_bin = gst_parse_bin_from_description(plain_desc, TRUE, nullptr);
+      }
+      if (playbin == nullptr || vsink_bin == nullptr) {
+        if (playbin != nullptr) gst_object_unref(playbin);
+        if (vsink_bin != nullptr) gst_object_unref(vsink_bin);
+        done->err_code = "unsupported";
+        done->err_msg = "gstreamer pipeline unavailable";
+        g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, on_create_done_idle, done,
+                        delete_create_done);
+        return;
+      }
+
+      GstElement* appsink = gst_bin_get_by_name(GST_BIN(vsink_bin), "vsink");
+      if (appsink == nullptr) {
+        gst_object_unref(playbin);
+        gst_object_unref(vsink_bin);
+        done->err_code = "unsupported";
+        done->err_msg = "appsink missing";
+        g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, on_create_done_idle, done,
+                        delete_create_done);
+        return;
+      }
+
+      inst->pipeline = playbin;
+      inst->appsink = appsink;
+
+      g_object_set(playbin, "uri", uri_str.c_str(), "video-sink", vsink_bin,
+                   "volume", init_vol, nullptr);
+      if (GstElement* audio_sink = build_safe_audio_sink()) {
+        g_object_set(playbin, "audio-sink", audio_sink, nullptr);
+      }
+      GstElement* audio_filter = build_scaletempo_filter();
+      if (audio_filter != nullptr) {
+        g_object_set(playbin, "audio-filter", audio_filter, nullptr);
+      }
+
+      g_object_set(appsink, "emit-signals", TRUE, nullptr);
+      inst->sample_handler_id = g_signal_connect_data(
+          appsink, "new-sample", G_CALLBACK(on_new_video_sample),
+          new WeakVideo{inst},
+          [](gpointer data, GClosure* closure) {
+            (void)closure;
+            delete_weak_video(data);
+          },
+          static_cast<GConnectFlags>(0));
+      inst->preroll_handler_id = g_signal_connect_data(
+          appsink, "new-preroll", G_CALLBACK(on_new_video_preroll),
+          new WeakVideo{inst},
+          [](gpointer data, GClosure* closure) {
+            (void)closure;
+            delete_weak_video(data);
+          },
+          static_cast<GConnectFlags>(0));
+
+      const GstStateChangeReturn st_ret =
+          gst_element_set_state(playbin, GST_STATE_PAUSED);
+      if (st_ret == GST_STATE_CHANGE_FAILURE) {
+        done->err_code = "unsupported";
+        done->err_msg = "failed to open video";
+        g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, on_create_done_idle, done,
+                        delete_create_done);
+        return;
+      }
+
+      // Ждём preroll в рабочем потоке (до 1500 мс), не блокируя главный поток GTK.
+      gst_element_get_state(playbin, nullptr, nullptr, 1500 * GST_MSECOND);
+      if (inst->alive.load()) {
+        refresh_video_clock_on_worker(inst);
+        GstPad* vpad = gst_element_get_static_pad(appsink, "sink");
+        if (vpad != nullptr) {
+          GstCaps* caps = gst_pad_get_current_caps(vpad);
+          if (caps != nullptr) {
+            GstVideoInfo info;
+            if (gst_video_info_from_caps(&info, caps)) {
+              inst->width_.store(GST_VIDEO_INFO_WIDTH(&info),
+                                 std::memory_order_relaxed);
+              inst->height_.store(GST_VIDEO_INFO_HEIGHT(&info),
+                                  std::memory_order_relaxed);
+            }
+            gst_caps_unref(caps);
+          }
+          gst_object_unref(vpad);
+        }
+        done->bus = gst_element_get_bus(playbin);
+      }
+
+      g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, on_create_done_idle, done,
+                      delete_create_done);
+    });
     return;
   }
 
@@ -1027,38 +1317,72 @@ void video_method_call_cb(FlMethodChannel* channel,
     return;
   }
   const std::shared_ptr<VideoInstance> v = it->second;
+  std::weak_ptr<VideoInstance> inst_weak = v;
 
   if (std::strcmp(method, "play") == 0) {
-    if (v->completed) {
-      v->completed = false;
-      apply_rate_seek(v->pipeline, v->speed, 0);
-    }
-    gst_element_set_state(v->pipeline, GST_STATE_PLAYING);
-  } else if (std::strcmp(method, "pause") == 0) {
-    gst_element_set_state(v->pipeline, GST_STATE_PAUSED);
-  } else if (std::strcmp(method, "seek") == 0) {
-    const gint64 pos_ms = std::max<gint64>(0, read_int64_arg(args, "positionMs", 0));
+    const bool was_completed = v->completed;
+    const double sp = v->speed_.load(std::memory_order_relaxed);
     v->completed = false;
-    apply_rate_seek(v->pipeline, v->speed, pos_ms);
-    emit_video_state(h.get(), v.get());
-  } else if (std::strcmp(method, "setSpeed") == 0) {
-    v->speed = clamp_speed(read_double_arg(args, "speed", 1.0));
-    if (v->initial_applied) {
-      gint64 pos_ns = 0;
-      gint64 pos_ms = 0;
-      if (gst_element_query_position(v->pipeline, GST_FORMAT_TIME, &pos_ns) &&
-          pos_ns >= 0) {
-        pos_ms = pos_ns / GST_MSECOND;
+    enqueue_video_cmd(v, [inst_weak, was_completed, sp]() {
+      std::shared_ptr<VideoInstance> self = inst_weak.lock();
+      if (!self || !self->alive.load() || self->pipeline == nullptr) return;
+      if (was_completed) {
+        apply_rate_seek(self->pipeline, sp, 0);
       }
-      apply_rate_seek(v->pipeline, v->speed, pos_ms);
+      gst_element_set_state(self->pipeline, GST_STATE_PLAYING);
+    });
+  } else if (std::strcmp(method, "pause") == 0) {
+    enqueue_video_cmd(v, [inst_weak]() {
+      std::shared_ptr<VideoInstance> self = inst_weak.lock();
+      if (!self || !self->alive.load() || self->pipeline == nullptr) return;
+      gst_element_set_state(self->pipeline, GST_STATE_PAUSED);
+    });
+  } else if (std::strcmp(method, "seek") == 0) {
+    const gint64 pos_ms =
+        std::max<gint64>(0, read_int64_arg(args, "positionMs", 0));
+    const double sp = v->speed_.load(std::memory_order_relaxed);
+    v->completed = false;
+    v->position_ms_.store(pos_ms, std::memory_order_relaxed);
+    emit_video_state(h.get(), v.get());
+    std::weak_ptr<MediaHub> hub_weak = h;
+    enqueue_video_cmd(v, [hub_weak, inst_weak, sp, pos_ms]() {
+      std::shared_ptr<VideoInstance> self = inst_weak.lock();
+      if (!self || !self->alive.load() || self->pipeline == nullptr) return;
+      apply_rate_seek(self->pipeline, sp, pos_ms);
+      refresh_video_clock_on_worker(self);
+      g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, emit_video_state_idle,
+                      new StateEmitData{hub_weak, inst_weak},
+                      delete_state_emit);
+    });
+  } else if (std::strcmp(method, "setSpeed") == 0) {
+    const double sp = clamp_speed(read_double_arg(args, "speed", 1.0));
+    v->speed_.store(sp, std::memory_order_relaxed);
+    if (v->initial_applied) {
+      enqueue_video_cmd(v, [inst_weak, sp]() {
+        std::shared_ptr<VideoInstance> self = inst_weak.lock();
+        if (!self || !self->alive.load() || self->pipeline == nullptr) return;
+        gint64 pos_ns = 0;
+        gint64 pos_ms = 0;
+        if (gst_element_query_position(self->pipeline, GST_FORMAT_TIME,
+                                       &pos_ns) &&
+            pos_ns >= 0) {
+          pos_ms = pos_ns / GST_MSECOND;
+        }
+        apply_rate_seek(self->pipeline, sp, pos_ms);
+      });
     }
   } else if (std::strcmp(method, "setVolume") == 0) {
-    v->volume = std::max(0.0, std::min(1.0, read_double_arg(args, "volume", 1.0)));
-    if (v->pipeline != nullptr) {
-      g_object_set(v->pipeline, "volume", v->volume, nullptr);
-    }
+    const double vol =
+        std::max(0.0, std::min(1.0, read_double_arg(args, "volume", 1.0)));
+    v->volume_.store(vol, std::memory_order_relaxed);
+    enqueue_video_cmd(v, [inst_weak, vol]() {
+      std::shared_ptr<VideoInstance> self = inst_weak.lock();
+      if (!self || !self->alive.load() || self->pipeline == nullptr) return;
+      g_object_set(self->pipeline, "volume", vol, nullptr);
+    });
   } else if (std::strcmp(method, "setLooping") == 0) {
-    v->looping = read_bool_arg(args, "looping", false);
+    v->looping_.store(read_bool_arg(args, "looping", false),
+                      std::memory_order_relaxed);
   } else if (std::strcmp(method, "dispose") == 0) {
     h->videos.erase(it);
     release_video_instance(v);
@@ -1080,6 +1404,27 @@ void burrow_media_player_channel_register(FlEngine* engine, GObject* owner) {
             reg, "openalsink", GST_TYPE_ELEMENT_FACTORY)) {
       gst_plugin_feature_set_rank(openal, GST_RANK_NONE);
       gst_object_unref(openal);
+    }
+    // Если есть программный декодер H.264, отключаем устаревший VAAPI: в паре с
+    // playbin/videoflip он часто вешает конвейер при повороте кружков с телефона.
+    bool has_sw_h264 = false;
+    for (const char* sw : {"avdec_h264", "openh264dec"}) {
+      if (GstPluginFeature* f =
+              gst_registry_find_feature(reg, sw, GST_TYPE_ELEMENT_FACTORY)) {
+        has_sw_h264 = true;
+        gst_object_unref(f);
+        break;
+      }
+    }
+    if (has_sw_h264) {
+      for (const char* vaapi :
+           {"vaapidecodebin", "vaapih264dec", "vaapipostproc"}) {
+        if (GstPluginFeature* f =
+                gst_registry_find_feature(reg, vaapi, GST_TYPE_ELEMENT_FACTORY)) {
+          gst_plugin_feature_set_rank(f, GST_RANK_NONE);
+          gst_object_unref(f);
+        }
+      }
     }
   }
 

@@ -12,6 +12,7 @@ import '../core/api/models.dart';
 import '../core/app_version.dart';
 import '../core/auth/session_store.dart';
 import '../core/db/database.dart';
+import '../core/desktop/tray.dart';
 import '../core/media/media_cache.dart';
 import '../core/push/notifications.dart';
 import '../core/push/push_prefs.dart';
@@ -235,13 +236,21 @@ Iterable<SyncEngine> get allEngines => _engines.values;
 /// Запущенный движок конкретного аккаунта (если открыт).
 SyncEngine? engineById(String id) => _engines[id];
 
-final _pendingNotifs = <(String, String), Timer>{};
+class _PendingNotif {
+  _PendingNotif(this.timer, this.latest, this.mention);
 
-void _cancelPendingNotif(String accountId, String chatId) => _pendingNotifs.remove((accountId, chatId))?.cancel();
+  final Timer timer;
+  Message latest;
+  bool mention;
+}
+
+final _pendingNotifs = <(String, String), _PendingNotif>{};
+
+void _cancelPendingNotif(String accountId, String chatId) => _pendingNotifs.remove((accountId, chatId))?.timer.cancel();
 
 void _cancelAccountNotifs(String accountId) {
   for (final k in _pendingNotifs.keys.where((k) => k.$1 == accountId).toList()) {
-    _pendingNotifs.remove(k)?.cancel();
+    _pendingNotifs.remove(k)?.timer.cancel();
   }
 }
 
@@ -307,32 +316,49 @@ final engineProvider = Provider<SyncEngine?>((ref) {
   return id == null ? null : ref.watch(engineForProvider(id));
 });
 
+/// Выключен ли звук в чате с учётом бессрочного режима (-1).
+bool isChatMuted(int mutedUntil, int nowMs) => mutedUntil == -1 || mutedUntil > nowMs;
+
 /// Непрочитанное в аккаунте — для переключателя аккаунтов.
 final unreadForProvider = StreamProvider.autoDispose.family<int, String>(
   (ref, id) => ref
       .watch(databaseProvider)
       .watchChats(id)
-      .map((l) => l.fold(0, (n, c) => c.mutedUntil > DateTime.now().millisecondsSinceEpoch ? n : n + c.unread)),
+      .map(
+        (l) => l.fold(0, (n, c) => isChatMuted(c.mutedUntil, DateTime.now().millisecondsSinceEpoch) ? n : n + c.unread),
+      ),
 );
 
-/// Приложение на переднем плане (окно в фокусе).
+/// Сумма непрочитанных по всем аккаунтам — для подсказки иконки в трее.
+final totalUnreadProvider = Provider<int>((ref) {
+  final accounts = ref.watch(sessionsProvider).value?.all ?? const <AccountInfo>[];
+  var total = 0;
+  for (final a in accounts) {
+    total += ref.watch(unreadForProvider(a.id)).value ?? 0;
+  }
+  return total;
+});
+
+/// Приложение на переднем плане (окно в фокусе и не скрыто в системный трей).
 bool appInForeground() =>
-    WidgetsBinding.instance.lifecycleState == null ||
-    WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    !DesktopTray.isHidden &&
+    (WidgetsBinding.instance.lifecycleState == null ||
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed);
 
 /// Нужен ли пуш по чату: не показываем для уже прочитанных и заглушённых (кроме @упоминания).
 bool shouldShowChatNotification(ChatRow? chat, int chatSeq, {required bool mention, required int nowMs}) {
   if (chat == null) return true;
   if (chat.readUpTo >= chatSeq) return false;
-  if (chat.mutedUntil > nowMs && !mention) return false;
+  if (isChatMuted(chat.mutedUntil, nowMs) && !mention) return false;
   return true;
 }
 
-/// Уведомление о новом сообщении, пока приложение свёрнуто, окно не в фокусе или пишет второй аккаунт.
+/// Уведомление о новом сообщении, пока приложение свёрнуто, окно не в фокусе, открыт другой чат или пишет второй аккаунт.
 Future<void> _notify(Ref ref, AccountInfo s, Message m) async {
-  // Сообщение в другой аккаунт показываем и при открытом приложении: иначе его не заметить.
+  // Подавляем уведомление только когда окно открыто на этом же аккаунте и в этом же чате.
   final other = ref.read(sessionProvider).value?.id != s.id;
-  if (appInForeground() && !other) return;
+  final activeEngine = engineById(s.id);
+  if (!other && appInForeground() && activeEngine?.activeChat == m.chatId) return;
   final db = ref.read(databaseProvider);
   final chat = await db.watchChat(s.id, m.chatId).first;
   if (!ref.mounted) return;
@@ -340,46 +366,62 @@ Future<void> _notify(Ref ref, AccountInfo s, Message m) async {
   if (!shouldShowChatNotification(chat, m.chatSeq, mention: mention, nowMs: DateTime.now().millisecondsSinceEpoch)) {
     return;
   }
-  Future<void> show() async {
+  Future<void> show(Message msg, bool hasMention) async {
     if (!ref.mounted) return;
-    final fresh = await db.watchChat(s.id, m.chatId).first;
+    final fresh = await db.watchChat(s.id, msg.chatId).first;
     if (!ref.mounted || fresh == null) return;
-    if (fresh.readUpTo >= m.chatSeq || fresh.unread == 0) return;
-    if (fresh.mutedUntil > DateTime.now().millisecondsSinceEpoch && !mention) return;
+    if (fresh.readUpTo >= msg.chatSeq) return;
+    if (isChatMuted(fresh.mutedUntil, DateTime.now().millisecondsSinceEpoch) && !hasMention) return;
     final title = cleanName(fresh.peerName?.isNotEmpty == true ? fresh.peerName! : fresh.title);
     final preview = await PushPrefs.preview();
-    final text = preview ? SyncEngine.previewOf(m.content, m.attachments) : 'Новое сообщение';
+    final text = preview ? SyncEngine.previewOf(msg.content, msg.attachments) : 'Новое сообщение';
     // В канале пишет сам канал: имя автора не нужно.
     final group = fresh.type == 'group';
-    var who = m.sender.split(':').first.replaceFirst('@', '');
+    var who = msg.sender.split(':').first.replaceFirst('@', '');
     if (group) {
-      for (final member in await db.knownMembers(s.id, m.chatId)) {
-        if (member.user.id == m.senderId) who = member.user.title;
+      for (final member in await db.knownMembers(s.id, msg.chatId)) {
+        if (member.user.id == msg.senderId) who = member.user.title;
       }
     }
     await Notifications.show(
-      chatId: m.chatId,
+      chatId: msg.chatId,
       account: s.id,
-      key: Notifications.keyFor(m.chatId, s.domain, s.userId),
+      key: Notifications.keyFor(msg.chatId, s.domain, s.userId),
       title: title.isEmpty ? 'Burrow' : title,
       body: group && preview ? '$who: $text' : text,
-      mention: mention,
+      mention: hasMention,
+      chatSeq: msg.chatSeq,
+      canReply: fresh.type != 'channel' || fresh.role == 'owner' || fresh.role == 'admin',
     );
   }
 
   if (!other) {
-    await show();
+    await show(m, mention);
     return;
   }
   // Второй аккаунт может быть прямо сейчас открыт на компьютере: даём 1.5 с на
-  // приход chat.read от ПК, чтобы не дублировать уведомление на телефон.
-  _cancelPendingNotif(s.id, m.chatId);
-  _pendingNotifs[(s.id, m.chatId)] = Timer(const Duration(milliseconds: 1500), () {
-    _pendingNotifs.remove((s.id, m.chatId));
-    if (!ref.mounted) return;
-    if (appInForeground() && ref.read(sessionProvider).value?.id == s.id) return;
-    unawaited(show());
-  });
+  // приход chat.read от ПК, не сбрасывая уже идущий таймер при потоке сообщений.
+  final key = (s.id, m.chatId);
+  final existing = _pendingNotifs[key];
+  if (existing != null) {
+    existing.latest = m;
+    existing.mention = existing.mention || mention;
+    return;
+  }
+  _pendingNotifs[key] = _PendingNotif(
+    Timer(const Duration(milliseconds: 1500), () {
+      final entry = _pendingNotifs.remove(key);
+      if (entry == null || !ref.mounted) return;
+      if (appInForeground() &&
+          ref.read(sessionProvider).value?.id == s.id &&
+          engineById(s.id)?.activeChat == entry.latest.chatId) {
+        return;
+      }
+      unawaited(show(entry.latest, entry.mention));
+    }),
+    m,
+    mention,
+  );
 }
 
 /// Заявки: админу — «Новая заявка в «…»» (нажатие открывает список заявок),

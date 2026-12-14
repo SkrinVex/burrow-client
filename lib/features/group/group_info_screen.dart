@@ -12,6 +12,7 @@ import '../../core/db/database.dart';
 import '../../core/text/last_seen.dart';
 import '../../core/text/mentions.dart';
 import '../../widgets/avatar.dart';
+import '../../widgets/member_tag.dart';
 import '../../widgets/panel.dart';
 import '../links/share_links.dart';
 import '../media/shared_media_screen.dart';
@@ -125,7 +126,12 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text('Добавить участников', style: Theme.of(context).textTheme.titleLarge),
+                Text(
+                  ref.read(chatInfoProvider(widget.chatId)).value?.type == 'channel'
+                      ? 'Добавить в канал'
+                      : 'Добавить участников',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
                 const SizedBox(height: 12),
                 PeoplePicker(selected: people, exclude: already, onChanged: (v) => set(() => people = v)),
                 const SizedBox(height: 16),
@@ -147,10 +153,18 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
   Future<void> _memberMenu(ChatRow chat, Member m) async {
     final api = ref.read(apiProvider);
     final myId = ref.read(sessionProvider).value?.userId;
-    if (api == null || m.user.id == myId) return;
+    final self = m.user.id == myId;
     final owner = chat.role == 'owner';
     final admin = owner || chat.role == 'admin';
+    final channel = chat.type == 'channel';
+    final linkPrivs = ref.read(activeSupportsProvider(ServerFeatures.linkPrivileges));
+    if (api == null || (self && !(admin && linkPrivs))) return;
     final bans = ref.read(activeSupportsProvider(ServerFeatures.chatBans));
+    final canEditTag = linkPrivs && (self || owner || (admin && !m.isAdmin));
+    final canKick =
+        !self &&
+        m.role != 'owner' &&
+        (owner || ((admin || chat.hasPrivilege(ChatPrivileges.banMembers)) && !m.isAdmin));
     final action = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
@@ -160,25 +174,31 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
           children: [
             ListTile(
               leading: const Icon(Icons.person_outline_rounded),
-              title: const Text('Профиль'),
-              onTap: () => Navigator.pop(context, 'profile'),
+              title: Text(self ? 'Мой профиль' : 'Профиль'),
+              onTap: () => Navigator.pop(context, self ? 'my_profile' : 'profile'),
             ),
-            if (owner && m.role != 'owner')
+            if (!self && owner && m.role != 'owner')
               ListTile(
                 leading: const Icon(Icons.shield_outlined),
                 title: Text(m.role == 'admin' ? 'Снять администратора' : 'Сделать администратором'),
                 onTap: () => Navigator.pop(context, 'role'),
               ),
-            if (m.role != 'owner' && (owner || (admin && !m.isAdmin)))
+            if (canEditTag)
+              ListTile(
+                leading: const Icon(Icons.label_outline_rounded),
+                title: Text(!channel && owner && m.role != 'owner' ? 'Изменить тег и права' : 'Изменить тег'),
+                onTap: () => Navigator.pop(context, 'tag'),
+              ),
+            if (canKick)
               ListTile(
                 leading: Icon(Icons.person_remove_outlined, color: Theme.of(context).colorScheme.error),
                 title: Text(
-                  chat.type == 'channel' ? 'Удалить из канала' : 'Удалить из группы',
+                  channel ? 'Удалить из канала' : 'Удалить из группы',
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
                 onTap: () => Navigator.pop(context, 'remove'),
               ),
-            if (m.role != 'owner' && (owner || (admin && !m.isAdmin)) && bans)
+            if (canKick && bans)
               ListTile(
                 leading: Icon(Icons.block_rounded, color: Theme.of(context).colorScheme.error),
                 title: Text('Удалить и заблокировать', style: TextStyle(color: Theme.of(context).colorScheme.error)),
@@ -190,6 +210,8 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
     );
     if (!mounted) return;
     switch (action) {
+      case 'my_profile':
+        unawaited(context.push('/profile'));
       case 'profile':
         unawaited(context.push('/user/${Uri.encodeComponent(m.user.address)}'));
       case 'role':
@@ -211,13 +233,15 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
           ),
         );
         if (ok == true) await _run(() => api.removeMember(widget.chatId, m.user.id));
+      case 'tag':
+        await _editMemberTag(chat, m);
       case 'ban':
         final ok = await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
             title: const Text('Удалить и заблокировать?'),
             content: Text(
-              '${m.user.title} будет удалён(а) из чата и не сможет вернуться ни по ссылке, '
+              '${m.user.title} будет удалён(а) ${channel ? 'из канала' : 'из группы'} и не сможет вернуться ни по ссылке, '
               'ни по публичному имени, ни по заявке, пока его не разблокируют. Ждущая заявка будет отклонена.',
             ),
             actions: [
@@ -236,6 +260,119 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
         if (ok == true && await _run(() => api.banMember(widget.chatId, m.user.id))) {
           _snack('${m.user.title} удалён(а) и заблокирован(а)');
         }
+    }
+  }
+
+  Future<void> _editMemberTag(ChatRow chat, Member m) async {
+    final api = ref.read(apiProvider);
+    if (api == null) return;
+    final channel = chat.type == 'channel';
+    final canEditPrivs = !channel && chat.role == 'owner' && m.role != 'owner';
+    final tagCtrl = TextEditingController(text: m.tag);
+    var color = m.tagColor;
+    final privs = m.privileges.toSet();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, set) {
+          final t = Theme.of(context);
+          final preview = tagCtrl.text.trim();
+          return AlertDialog(
+            title: Text(canEditPrivs ? 'Тег и привилегии' : 'Тег участника'),
+            content: SizedBox(
+              width: 360,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            m.user.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: t.textTheme.titleSmall,
+                          ),
+                        ),
+                        if (preview.isNotEmpty) ...[
+                          const SizedBox(width: 6),
+                          Flexible(
+                            flex: 0,
+                            child: MemberTagBadge(tag: preview, colorHex: color),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: tagCtrl,
+                      maxLength: 24,
+                      onChanged: (_) => set(() {}),
+                      decoration: InputDecoration(
+                        labelText: 'Тег',
+                        hintText: 'Например: Модератор',
+                        suffixIcon: tagCtrl.text.isEmpty
+                            ? null
+                            : IconButton(
+                                tooltip: 'Очистить тег',
+                                icon: const Icon(Icons.clear_rounded),
+                                onPressed: () => set(() => tagCtrl.clear()),
+                              ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text('Цвет тега', style: t.textTheme.labelMedium),
+                    const SizedBox(height: 8),
+                    TagColorPicker(selected: color, onSelected: (c) => set(() => color = c)),
+                    if (canEditPrivs) ...[
+                      const SizedBox(height: 16),
+                      Text('Привилегии', style: t.textTheme.labelMedium),
+                      const SizedBox(height: 4),
+                      if (m.isAdmin)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text(
+                            'Администратор уже обладает всеми правами',
+                            style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
+                          ),
+                        )
+                      else
+                        for (final p in ChatPrivileges.all)
+                          CheckboxListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            value: privs.contains(p),
+                            title: Text(privilegeLabel(p, channel: channel)),
+                            onChanged: (v) => set(() => v == true ? privs.add(p) : privs.remove(p)),
+                          ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Отмена')),
+              FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Сохранить')),
+            ],
+          );
+        },
+      ),
+    );
+    final newTag = tagCtrl.text.trim();
+    tagCtrl.dispose();
+    if (ok == true) {
+      await _run(
+        () => api.updateMemberTag(
+          widget.chatId,
+          m.user.id,
+          tag: newTag,
+          tagColor: color,
+          privileges: canEditPrivs && !m.isAdmin ? privs.toList() : null,
+        ),
+      );
+      ref.invalidate(chatInfoProvider(widget.chatId));
     }
   }
 
@@ -308,7 +445,7 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
   Future<void> _mute(ChatRow chat) async {
     final api = ref.read(apiProvider);
     if (api == null) return;
-    final muted = chat.mutedUntil > DateTime.now().millisecondsSinceEpoch;
+    final muted = chat.mutedUntil < 0 || chat.mutedUntil > DateTime.now().millisecondsSinceEpoch;
     await _run(() => api.chatPrefs(widget.chatId, mutedUntil: muted ? 0 : -1));
   }
 
@@ -327,12 +464,14 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
     }
     final channel = chat.type == 'channel';
     final admin = chat.role == 'owner' || chat.role == 'admin';
+    final canEditInfo = chat.hasPrivilege(ChatPrivileges.editInfo);
+    final linkPrivs = ref.watch(activeSupportsProvider(ServerFeatures.linkPrivileges));
     final canAdd = channel ? admin : chat.role != 'subscriber';
-    final muted = chat.mutedUntil > DateTime.now().millisecondsSinceEpoch;
+    final muted = chat.mutedUntil < 0 || chat.mutedUntil > DateTime.now().millisecondsSinceEpoch;
     final links = ref.watch(activeSupportsProvider(ServerFeatures.chatLinks));
     final info = links ? ref.watch(chatInfoProvider(widget.chatId)).value : null;
-    // Публичным чатом делится любой участник; приватным — тот, кто создаёт приглашения.
-    final canShare = info != null && (info.publicName != null || admin);
+    // Публичным чатом делится любой участник; приватным — тот, кто управляет ссылками.
+    final canShare = info != null && (info.publicName != null || chat.hasPrivilege(ChatPrivileges.manageLinks));
     final canDelete =
         ref.watch(activeSupportsProvider(ServerFeatures.chatDelete)) &&
         (chat.role == 'owner' || (ref.watch(meProvider).value?.isAdmin ?? false));
@@ -348,7 +487,7 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
       appBar: AppBar(
         title: Text(channel ? 'Канал' : 'Группа'),
         actions: [
-          if (admin)
+          if (canEditInfo)
             IconButton(tooltip: 'Изменить', icon: const Icon(Icons.edit_outlined), onPressed: () => _edit(chat)),
         ],
       ),
@@ -358,14 +497,15 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
           Center(
             child: InkWell(
               customBorder: const CircleBorder(),
-              onTap: admin && !_avatarBusy ? () => _avatar(chat) : null,
+              onTap: canEditInfo && !_avatarBusy ? () => _avatar(chat) : null,
               child: Stack(
                 alignment: Alignment.center,
                 children: [
                   Avatar(title: chat.title, seed: chat.id, mediaId: chat.avatarMedia, size: 104),
                   if (_avatarBusy)
                     const SizedBox.square(dimension: 104, child: CircularProgressIndicator(strokeWidth: 3)),
-                  if (admin && !_avatarBusy) const Positioned(right: 0, bottom: 0, child: AvatarEditBadge(radius: 16)),
+                  if (canEditInfo && !_avatarBusy)
+                    const Positioned(right: 0, bottom: 0, child: AvatarEditBadge(radius: 16)),
                 ],
               ),
             ),
@@ -424,7 +564,13 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
             ],
           ),
           if (chat.about.isNotEmpty) ...[const SizedBox(height: 12), Panel(child: SelectableText(chat.about))],
-          if (admin && links) _ManagePanel(chatId: widget.chatId),
+          if (links &&
+              (admin ||
+                  chat.hasPrivilege(ChatPrivileges.manageLinks) ||
+                  chat.hasPrivilege(ChatPrivileges.approveRequests) ||
+                  (chat.hasPrivilege(ChatPrivileges.banMembers) &&
+                      ref.watch(activeSupportsProvider(ServerFeatures.chatBans)))))
+            _ManagePanel(chatId: widget.chatId),
           SharedMediaSection(chatId: widget.chatId, title: chat.title),
           if (!channel || admin) ...[
             SectionLabel(channel ? 'Подписчики и администраторы' : 'Участники'),
@@ -450,7 +596,9 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
                             m: m,
                             me: m.user.id == session?.userId,
                             domain: session?.domain ?? '',
-                            onTap: () => m.user.id == session?.userId ? context.push('/profile') : _memberMenu(chat, m),
+                            onTap: () => m.user.id == session?.userId && !(admin && linkPrivs)
+                                ? context.push('/profile')
+                                : _memberMenu(chat, m),
                           ),
                       ],
                     ),
@@ -478,7 +626,7 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
   }
 }
 
-/// Управление вступлением (владелец и админы): тип чата, ссылки, заявки, блокировки.
+/// Управление вступлением и правами: тип чата, ссылки, заявки, блокировки.
 class _ManagePanel extends ConsumerWidget {
   const _ManagePanel({required this.chatId});
 
@@ -487,8 +635,19 @@ class _ManagePanel extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = Theme.of(context);
+    final chat = ref.watch(chatProvider(chatId)).value;
     final info = ref.watch(chatInfoProvider(chatId)).value;
-    final requests = ref.watch(joinRequestCountProvider(chatId)).value ?? 0;
+    final channel = (info?.type ?? chat?.type) == 'channel';
+    final admin = chat?.isChatAdmin ?? false;
+    final canLinks = chat?.hasPrivilege(ChatPrivileges.manageLinks) ?? false;
+    final canRequests = chat?.hasPrivilege(ChatPrivileges.approveRequests) ?? false;
+    final canBans =
+        (chat?.hasPrivilege(ChatPrivileges.banMembers) ?? false) &&
+        ref.watch(activeSupportsProvider(ServerFeatures.chatBans));
+    if (!admin && !canLinks && !canRequests && !canBans) {
+      return const SizedBox.shrink();
+    }
+    final requests = canRequests ? (ref.watch(joinRequestCountProvider(chatId)).value ?? 0) : 0;
     final base = '/chat/${Uri.encodeComponent(chatId)}/info';
     final type = info == null ? '' : chatAccessLabel(info);
     return Padding(
@@ -497,37 +656,40 @@ class _ManagePanel extends ConsumerWidget {
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Column(
           children: [
-            ListTile(
-              leading: const Icon(Icons.public_rounded),
-              title: const Text('Тип чата'),
-              subtitle: type.isEmpty ? null : Text(type),
-              trailing: const Icon(Icons.chevron_right_rounded),
-              onTap: () => context.push('$base/type'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.link_rounded),
-              title: const Text('Пригласительные ссылки'),
-              trailing: const Icon(Icons.chevron_right_rounded),
-              onTap: () => context.push('$base/links'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.how_to_reg_outlined),
-              title: const Text('Заявки'),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (requests > 0)
-                    Badge(
-                      label: Text('$requests'),
-                      backgroundColor: t.colorScheme.primary,
-                      textColor: t.colorScheme.onPrimary,
-                    ),
-                  const Icon(Icons.chevron_right_rounded),
-                ],
+            if (admin)
+              ListTile(
+                leading: const Icon(Icons.public_rounded),
+                title: Text(channel ? 'Тип канала' : 'Тип группы'),
+                subtitle: type.isEmpty ? null : Text(type),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => context.push('$base/type'),
               ),
-              onTap: () => context.push('$base/requests'),
-            ),
-            if (ref.watch(activeSupportsProvider(ServerFeatures.chatBans)))
+            if (canLinks)
+              ListTile(
+                leading: const Icon(Icons.link_rounded),
+                title: const Text('Пригласительные ссылки'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => context.push('$base/links'),
+              ),
+            if (canRequests)
+              ListTile(
+                leading: const Icon(Icons.how_to_reg_outlined),
+                title: const Text('Заявки'),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (requests > 0)
+                      Badge(
+                        label: Text('$requests'),
+                        backgroundColor: t.colorScheme.primary,
+                        textColor: t.colorScheme.onPrimary,
+                      ),
+                    const Icon(Icons.chevron_right_rounded),
+                  ],
+                ),
+                onTap: () => context.push('$base/requests'),
+              ),
+            if (canBans)
               ListTile(
                 leading: const Icon(Icons.block_rounded),
                 title: const Text('Заблокированные'),
@@ -597,7 +759,18 @@ class _MemberTile extends ConsumerWidget {
     return ListTile(
       onTap: onTap,
       leading: Avatar(title: m.user.title, seed: m.user.id, mediaId: m.user.avatarMedia, size: 42, online: online),
-      title: Text(m.user.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      title: Row(
+        children: [
+          Flexible(child: Text(m.user.title, maxLines: 1, overflow: TextOverflow.ellipsis)),
+          if (m.tag.isNotEmpty) ...[
+            const SizedBox(width: 6),
+            Flexible(
+              flex: 0,
+              child: MemberTagBadge(tag: m.tag, colorHex: m.tagColor, compact: true),
+            ),
+          ],
+        ],
+      ),
       subtitle: Text(
         online ? status : '${displayAddress(m.user.address, domain)} · $status',
         maxLines: 1,

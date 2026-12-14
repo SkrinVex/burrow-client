@@ -5,9 +5,13 @@
 #include <flutter/encodable_value.h>
 #include <flutter/flutter_view_controller.h>
 #include <flutter/method_channel.h>
+#include <flutter/plugin_registrar_windows.h>
 
 #include <memory>
 
+#include "camera_channel.h"
+#include "media_player_channel.h"
+#include "tray_channel.h"
 #include "win32_window.h"
 
 // A window that does nothing but host a Flutter view.
@@ -31,6 +35,11 @@ class FlutterWindow : public Win32Window {
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> clipboard_channel_;
+  std::unique_ptr<TrayController> tray_controller_;
+  std::unique_ptr<flutter::PluginRegistrarWindows> media_registrar_;
+  std::unique_ptr<MediaPlayerController> media_controller_;
+  std::unique_ptr<flutter::PluginRegistrarWindows> camera_registrar_;
+  std::unique_ptr<CameraController> camera_controller_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

@@ -59,9 +59,9 @@ abstract class VoiceBackend {
   Future<void> stop();
 }
 
-/// Android: воспроизведение через нативный Media3 ExoPlayer по каналу `burrow/voice`.
-class _AndroidVoiceBackend implements VoiceBackend {
-  _AndroidVoiceBackend() {
+/// Android / Linux / Windows: воспроизведение через нативный канал `burrow/voice` с сохранением высоты тона.
+class _NativeVoiceBackend implements VoiceBackend {
+  _NativeVoiceBackend() {
     _ch.setMethodCallHandler(_onCall);
   }
 
@@ -136,6 +136,87 @@ class _AndroidVoiceBackend implements VoiceBackend {
     _ready = false;
     await _ch.invokeMethod<void>('stop');
   }
+}
+
+/// Откатывается на _AudioplayersBackend, если нативный декодер вернул unsupported/MissingPluginException.
+class _FallbackVoiceBackend implements VoiceBackend {
+  _FallbackVoiceBackend(this._primary, this._fallback) {
+    _wire(_primary);
+  }
+
+  final VoiceBackend _primary;
+  final VoiceBackend _fallback;
+  late VoiceBackend _active = _primary;
+
+  void _wire(VoiceBackend b) {
+    b.onPosition = (d) {
+      if (identical(_active, b)) onPosition?.call(d);
+    };
+    b.onDuration = (d) {
+      if (identical(_active, b)) onDuration?.call(d);
+    };
+    b.onPlaying = (v) {
+      if (identical(_active, b)) onPlaying?.call(v);
+    };
+    b.onComplete = () {
+      if (identical(_active, b)) onComplete?.call();
+    };
+    b.onError = (m) {
+      if (identical(_active, b)) onError?.call(m);
+    };
+  }
+
+  @override
+  void Function(Duration)? onPosition;
+
+  @override
+  void Function(Duration)? onDuration;
+
+  @override
+  void Function(bool playing)? onPlaying;
+
+  @override
+  void Function()? onComplete;
+
+  @override
+  void Function(String message)? onError;
+
+  @override
+  bool get ready => _active.ready;
+
+  @override
+  Future<bool> play(File file, {required Duration from, required double speed}) async {
+    try {
+      await _fallback.stop().catchError((_) {});
+      _active = _primary;
+      _wire(_primary);
+      return await _primary.play(file, from: from, speed: speed);
+    } on MissingPluginException {
+      _active = _fallback;
+      _wire(_fallback);
+      return _fallback.play(file, from: from, speed: speed);
+    } on PlatformException catch (e) {
+      if (e.code != 'unsupported') rethrow;
+      _active = _fallback;
+      _wire(_fallback);
+      return _fallback.play(file, from: from, speed: speed);
+    }
+  }
+
+  @override
+  Future<void> pause() => _active.pause();
+
+  @override
+  Future<void> resume() => _active.resume();
+
+  @override
+  Future<void> seek(Duration position) => _active.seek(position);
+
+  @override
+  Future<void> setSpeed(double speed) => _active.setSpeed(speed);
+
+  @override
+  Future<void> stop() => _active.stop();
 }
 
 /// Десктоп и iOS: audioplayers без принудительного time-stretch на 1×.
@@ -291,6 +372,9 @@ class VoicePlayer extends ChangeNotifier {
   /// Чужое голосовое начали слушать: отметить на сервере и обновить точку.
   void Function(VoiceTrack t)? onHeard;
 
+  /// Вызывается перед началом воспроизведения (чтобы поставить кружок на паузу).
+  void Function()? onBeforePlay;
+
   VoiceBackend? _backend;
   _Handler? _handler;
 
@@ -376,7 +460,11 @@ class VoicePlayer extends ChangeNotifier {
   VoiceBackend _ensureBackend() {
     final existing = _backend;
     if (existing != null) return existing;
-    final b = Platform.isAndroid ? _AndroidVoiceBackend() : _AudioplayersBackend();
+    final b = Platform.isAndroid
+        ? _NativeVoiceBackend()
+        : (Platform.isLinux || Platform.isWindows)
+        ? _FallbackVoiceBackend(_NativeVoiceBackend(), _AudioplayersBackend())
+        : _AudioplayersBackend();
     _attachBackend(b);
     _backend = b;
     return b;
@@ -455,6 +543,7 @@ class VoicePlayer extends ChangeNotifier {
 
   Future<void> play(VoiceTrack t, {Duration from = Duration.zero}) async {
     final g = ++_gen;
+    onBeforePlay?.call();
     // Прошлое голосовое молчит, пока качается новое.
     if (playing) unawaited(_backend?.pause().catchError((_) {}));
     current = t;
@@ -514,6 +603,7 @@ class VoicePlayer extends ChangeNotifier {
 
   Future<void> resume() async {
     if (current == null || loading) return;
+    onBeforePlay?.call();
     final b = _backend;
     if (b == null || !b.ready || error != null) return play(current!, from: position);
     await b.resume();
@@ -534,6 +624,14 @@ class VoicePlayer extends ChangeNotifier {
   Future<void> seekTrack(VoiceTrack t, double fraction) async {
     if (t.same(current)) return seek(fraction);
     await play(t, from: Duration(milliseconds: (t.durationMs * fraction.clamp(0.0, 1.0)).round()));
+  }
+
+  /// Задать скорость воспроизведения (0.5×, 1×, 1.5×, 2×).
+  Future<void> setSpeed(double value) async {
+    speed = value.clamp(0.5, 2.0);
+    notifyListeners();
+    await _backend?.setSpeed(speed);
+    _publish();
   }
 
   /// 1× → 1.5× → 2× → 1×.

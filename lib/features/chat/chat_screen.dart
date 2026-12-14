@@ -16,16 +16,20 @@ import '../../core/api/models.dart';
 import '../../core/api/server_features.dart';
 import '../../core/db/database.dart';
 import '../../core/db/shared_media.dart';
+import '../../core/links/burrow_links.dart';
 import '../../core/links/link_previewer.dart';
+import '../../core/media/camera_bridge.dart' show VideoNoteResult;
 import '../../core/sync/sync_engine.dart' show AccountInfo, ConnState, SyncEngine;
 import '../../core/text/last_seen.dart';
 import '../../core/text/links.dart' show containsWholeLink;
 import '../../core/text/mentions.dart';
 import '../../widgets/avatar.dart';
 import '../../widgets/burrow_logo.dart';
+import '../../widgets/member_tag.dart';
 import '../../widgets/panel.dart';
 import '../../widgets/skeleton.dart';
 import '../chats/chats_screen.dart';
+import '../forward/chat_picker_sheet.dart';
 import '../media/media_gallery.dart' show openGallery;
 import 'attachments.dart' show saveAs;
 import 'chat_menu.dart';
@@ -67,6 +71,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   MessageRow? _replyTo; // на что отвечаем
   MessageRow? _editing; // что правим
   String? _editText; // текст правки, которая не ушла (нет сети) — чтобы не пропал
+  final Set<String> _selected = <String>{}; // clientMsgId выбранных сообщений
+  bool get _selecting => _selected.isNotEmpty;
   String? _highlight; // clientMsgId оригинала, к которому перешли по цитате
   Timer? _highlightTimer;
   final _scroll = ScrollController();
@@ -88,13 +94,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   void _cancelNotifications() =>
       unawaited(Notifications.cancelChat(widget.chatId, server: _account?.domain, userId: _account?.userId));
 
+  bool _routeReady = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _routeReady = true;
+    _syncActiveChat();
+  }
+
   void _syncActiveChat([SyncEngine? current]) {
     final target = mounted ? (current ?? ref.read(engineProvider)) : null;
     if (!identical(_activeChatEngine, target)) {
       _activeChatEngine?.setActiveChat(null);
       _activeChatEngine = target;
     }
-    final active = mounted && appInForeground() && !_farFromBottom;
+    final isCurrent = _routeReady && (ModalRoute.of(context)?.isCurrent ?? true);
+    final active = mounted && isCurrent && appInForeground() && !_farFromBottom;
     _activeChatEngine?.setActiveChat(active ? widget.chatId : null);
   }
 
@@ -106,7 +122,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final engine = ref.read(engineProvider);
     _account = ref.read(sessionProvider).value;
     _cancelNotifications();
-    _syncActiveChat(engine);
     unawaited(
       engine
           ?.loadHistory(widget.chatId)
@@ -144,6 +159,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   @override
   void didUpdateWidget(ChatScreen old) {
     super.didUpdateWidget(old);
+    if (widget.chatId != old.chatId) {
+      _selected.clear();
+      _replyTo = null;
+      _editing = null;
+      _editText = null;
+      _limit = 100;
+    }
     // Тот же чат открыли снова, но уже с переходом к сообщению.
     if (widget.focusMessage != old.focusMessage) _focusOn(widget.focusMessage);
   }
@@ -178,6 +200,44 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       try {
         final att = await api.upload(r.file, name: r.name, mime: r.mime);
         await engine.sendVoice(widget.chatId, att, durationMs: r.durationMs, waveform: r.waveform, replyTo: replyTo);
+        if (mounted) {
+          setState(() {
+            if (_replyTo?.id == replyTo) _replyTo = null;
+          });
+          _toBottom();
+        }
+        return null;
+      } on ApiException catch (e) {
+        final transient = e.status == 0 || e.status == 429 || e.status >= 500;
+        if (!transient || attempt >= 3) return e.status == 0 ? 'нет связи' : e.message;
+        await Future<void>.delayed(Duration(seconds: 2 * attempt));
+      }
+    }
+  }
+
+  /// Загрузить видеокружок (и обложку) и отправить в чат.
+  Future<String?> _sendVideoNote(VideoNoteResult r) async {
+    final api = ref.read(apiProvider);
+    final engine = ref.read(engineProvider);
+    if (api == null || engine == null) return 'нет связи с сервером';
+    final replyTo = _replyTo?.id;
+    final stamp = DateTime.now().millisecondsSinceEpoch;
+    for (var attempt = 1; ; attempt++) {
+      try {
+        final videoAtt = await api.upload(r.videoFile, name: 'videonote-$stamp.mp4', mime: 'video/mp4');
+        Attachment? thumbAtt;
+        if (r.thumbFile != null && await r.thumbFile!.exists()) {
+          try {
+            thumbAtt = await api.upload(r.thumbFile!, name: 'videonote-thumb-$stamp.jpg', mime: 'image/jpeg');
+          } catch (_) {}
+        }
+        await engine.sendVideoNote(
+          widget.chatId,
+          videoAtt,
+          thumbnail: thumbAtt,
+          durationMs: r.durationMs,
+          replyTo: replyTo,
+        );
         if (mounted) {
           setState(() {
             if (_replyTo?.id == replyTo) _replyTo = null;
@@ -258,8 +318,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   }
 
   void _markRead(List<MessageRow> msgs, ChatRow chat) {
-    // Окно свёрнуто или не в фокусе — пользователь не видит сообщений: не читаем за него.
-    if (!appInForeground() || !mounted) return;
+    // Окно свёрнуто, не в фокусе или экран перекрыт — пользователь не видит сообщений.
+    final isCurrent = _routeReady && (ModalRoute.of(context)?.isCurrent ?? true);
+    if (!appInForeground() || !mounted || !isCurrent) return;
     // Человек листает историю далеко наверху — новые внизу он ещё не видел: они ждут
     // со счётчиком на кнопке «вниз» и прочитаются, когда он туда вернётся.
     if (_farFromBottom) return;
@@ -278,10 +339,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     for (final m in msgs) {
       if (m.deleted) continue;
       final atts = Attachment.listFromJson(jsonDecode(m.attachments));
-      if (atts.every((a) => !a.isImage)) continue;
+      if (atts.every((a) => !a.isPreviewableImage)) continue;
       final content = Content.fromJson(jsonDecode(m.content) as Map<String, dynamic>);
       for (final a in atts) {
-        if (!a.isImage) continue;
+        if (!a.isPreviewableImage) continue;
         if (m.clientMsgId == target.clientMsgId && a.id == tapped.id) targetIndex = items.length;
         items.add(SharedItem(message: m, attachment: a, content: content));
       }
@@ -404,7 +465,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   KeyEventResult _onKey(FocusNode _, KeyEvent e) {
     if (e is! KeyDownEvent || e.logicalKey != LogicalKeyboardKey.escape) return KeyEventResult.ignored;
     if (!(ModalRoute.of(context)?.isCurrent ?? false)) return KeyEventResult.ignored;
-    if (_replyTo != null || _editing != null) {
+    if (_selecting) {
+      setState(() => _selected.clear());
+    } else if (_replyTo != null || _editing != null) {
       setState(() {
         _replyTo = null;
         _editing = null;
@@ -506,6 +569,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                       title: const Text('Ответить'),
                       onTap: () => Navigator.pop(context, 'reply'),
                     ),
+                  if (sent)
+                    ListTile(
+                      leading: const Icon(Icons.shortcut_rounded),
+                      title: const Text('Переслать'),
+                      onTap: () => Navigator.pop(context, 'forward'),
+                    ),
+                  ListTile(
+                    leading: const Icon(Icons.check_circle_outline_rounded),
+                    title: const Text('Выбрать'),
+                    onTap: () => Navigator.pop(context, 'select'),
+                  ),
                   if (sent && mine && editable && canPost)
                     ListTile(
                       leading: const Icon(Icons.edit_outlined),
@@ -567,6 +641,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
           _editing = null;
           _replyTo = m;
         });
+      case 'forward':
+        await _forward([m]);
+      case 'select':
+        setState(() => _selected.add(m.clientMsgId));
       case 'edit':
         setState(() {
           _replyTo = null;
@@ -583,29 +661,178 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
           ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Текст скопирован')));
         }
       case 'delete':
-        final forAll = await _confirmDelete(canForAll: mine || admin || moderator, direct: chat?.type == 'direct');
+        final members = ref.read(membersProvider(widget.chatId)).value ?? const <String, Member>{};
+        final canDeleteOthers = admin || moderator || (chat?.hasPrivilege(ChatPrivileges.deleteMessages) ?? false);
+        final canForAll = mine || admin || moderator || (canDeleteOthers && !(members[m.senderId]?.isAdmin ?? false));
+        final forAll = await _confirmDelete(
+          canForAll: canForAll,
+          direct: chat?.type == 'direct',
+          channel: chat?.type == 'channel',
+          saved: chat?.type == 'saved',
+        );
         if (forAll == null || engine == null) return;
         await _run(() => engine.deleteMessage(m.id!, forAll: forAll));
     }
   }
 
-  /// null — передумали; true — у всех; false — только у себя.
-  Future<bool?> _confirmDelete({required bool canForAll, required bool direct}) => showDialog<bool>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: const Text('Удалить сообщение?'),
-      content: Text(
-        canForAll
-            ? (direct ? 'Можно удалить у себя или у обоих.' : 'Можно удалить у себя или у всех участников.')
-            : 'Сообщение пропадёт только у вас.',
+  Future<void> _forward(List<MessageRow> sources) async {
+    final ordered = [...sources]..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    final acc = ref.read(sessionProvider).value;
+    final api = ref.read(apiProvider);
+    final engine = ref.read(engineProvider);
+    if (ordered.isEmpty || acc == null || api == null || engine == null) return;
+    final db = ref.read(databaseProvider);
+    final choice = await showForwardPickerSheet(context, accountId: acc.id, db: db, messages: ordered);
+    if (choice == null || choice.targets.isEmpty || !mounted) return;
+    final cache = ref.read(mediaCacheProvider);
+    String? singleOtherId;
+    var ok = false;
+    await _run(() async {
+      for (final target in choice.targets) {
+        final targetId = await resolveTargetChatId(target, api, myUsername: acc.username);
+        if (choice.targets.length == 1 && targetId != widget.chatId) {
+          singleOtherId = targetId;
+        }
+        await engine.forwardMessages(
+          toChatId: targetId,
+          sources: ordered,
+          hideSender: choice.hideSender,
+          hideCaption: choice.hideCaption,
+          comment: choice.comment.isEmpty ? null : choice.comment,
+          mediaCache: cache,
+        );
+      }
+      ok = true;
+    });
+    if (!mounted || !ok) return;
+    setState(() => _selected.clear());
+    final dest = singleOtherId;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          choice.targets.length == 1 ? 'Сообщение переслано' : 'Переслано в чаты: ${choice.targets.length}',
+        ),
+        action: dest != null
+            ? SnackBarAction(
+                label: 'Открыть',
+                onPressed: () {
+                  if (mounted) context.go('/chat/$dest');
+                },
+              )
+            : null,
       ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Отмена')),
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('У себя')),
-        if (canForAll)
-          TextButton(onPressed: () => Navigator.pop(context, true), child: Text(direct ? 'У обоих' : 'У всех')),
-      ],
-    ),
+    );
+  }
+
+  void _onForwardTap(ForwardInfo info) {
+    final acc = ref.read(sessionProvider).value;
+    if (info.chatId.isNotEmpty && acc != null) {
+      unawaited(() async {
+        final c = await ref.read(databaseProvider).watchChat(acc.id, info.chatId).first;
+        if (!mounted) return;
+        if (c != null) {
+          if (c.id != widget.chatId) context.go('/chat/${c.id}');
+          return;
+        }
+        if (info.chatPublicName.isNotEmpty) {
+          await openBurrowLink(Uri.parse('burrow://${acc.domain}/c/${info.chatPublicName}'));
+          return;
+        }
+        if (info.senderAddress.isNotEmpty) _showProfile(info.senderAddress);
+      }());
+      return;
+    }
+    if (info.chatPublicName.isNotEmpty && acc != null) {
+      unawaited(openBurrowLink(Uri.parse('burrow://${acc.domain}/c/${info.chatPublicName}')));
+      return;
+    }
+    if (info.senderAddress.isNotEmpty) _showProfile(info.senderAddress);
+  }
+
+  Future<void> _copySelected(List<MessageRow> items) async {
+    final ordered = [...items]..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    final texts = <String>[
+      for (final m in ordered)
+        if ((Content.fromJson(jsonDecode(m.content) as Map<String, dynamic>)).text.trim().isNotEmpty)
+          (Content.fromJson(jsonDecode(m.content) as Map<String, dynamic>)).text.trim(),
+    ];
+    if (texts.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: texts.join('\n\n')));
+    if (!mounted) return;
+    setState(() => _selected.clear());
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Скопировано')));
+  }
+
+  Future<void> _deleteSelected(List<MessageRow> items, ChatRow? chat, String myId, bool moderator) async {
+    final engine = ref.read(engineProvider);
+    if (engine == null || items.isEmpty) return;
+    final admin = chat?.role == 'owner' || chat?.role == 'admin';
+    final members = ref.read(membersProvider(widget.chatId)).value ?? const <String, Member>{};
+    final canDeleteOthers = admin || moderator || (chat?.hasPrivilege(ChatPrivileges.deleteMessages) ?? false);
+    final canForAll =
+        admin ||
+        moderator ||
+        items.every((m) => m.senderId == myId || (canDeleteOthers && !(members[m.senderId]?.isAdmin ?? false)));
+    final forAll = await _confirmDelete(
+      canForAll: canForAll,
+      direct: chat?.type == 'direct',
+      channel: chat?.type == 'channel',
+      saved: chat?.type == 'saved',
+      count: items.length,
+    );
+    if (forAll == null || !mounted) return;
+    await _run(() async {
+      for (final m in items) {
+        if (m.id != null) await engine.deleteMessage(m.id!, forAll: forAll);
+      }
+    });
+    if (mounted) setState(() => _selected.clear());
+  }
+
+  /// null — передумали; true — у всех; false — только у себя.
+  Future<bool?> _confirmDelete({
+    required bool canForAll,
+    required bool direct,
+    bool channel = false,
+    bool saved = false,
+    int count = 1,
+  }) => showDialog<bool>(
+    context: context,
+    builder: (context) {
+      if (saved) {
+        return AlertDialog(
+          title: Text(count > 1 ? 'Удалить сообщения ($count)?' : 'Удалить сообщение?'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Отмена')),
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
+              child: const Text('Удалить'),
+            ),
+          ],
+        );
+      }
+      final title = channel
+          ? (count > 1 ? 'Удалить посты ($count)?' : 'Удалить пост?')
+          : (count > 1 ? 'Удалить сообщения ($count)?' : 'Удалить сообщение?');
+      final content = canForAll
+          ? (direct
+                ? 'Можно удалить у себя или у обоих.'
+                : (channel
+                      ? 'Можно удалить у себя или у всех подписчиков.'
+                      : 'Можно удалить у себя или у всех участников.'))
+          : (channel ? 'Пост пропадёт только у вас.' : 'Сообщение пропадёт только у вас.');
+      return AlertDialog(
+        title: Text(title),
+        content: Text(content),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Отмена')),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('У себя')),
+          if (canForAll)
+            TextButton(onPressed: () => Navigator.pop(context, true), child: Text(direct ? 'У обоих' : 'У всех')),
+        ],
+      );
+    },
   );
 
   /// Отправил — лента едет вниз, даже если листал историю.
@@ -747,23 +974,47 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final me = ref.watch(meProvider).value;
     final mediaCache = ref.watch(mediaCacheProvider);
     final supportsVoiceListened = ref.watch(activeSupportsProvider(ServerFeatures.voiceListened));
+    final supportsVideoNotes = ref.watch(activeSupportsProvider(ServerFeatures.videoNotes));
     final peerOnline = conn == null && (peerLive?.online ?? false);
-    final muted = (chat?.mutedUntil ?? 0) > DateTime.now().millisecondsSinceEpoch;
+    final muted = isChatMuted(chat?.mutedUntil ?? 0, DateTime.now().millisecondsSinceEpoch);
     final canPost = !gone && chat != null && (chat.type != 'channel' || chat.role == 'owner' || chat.role == 'admin');
     final byId = {for (final m in msgs) ?m.id: m};
     final myId = session?.userId ?? '';
     final domain = session?.domain ?? '';
     final replyTo = _replyTo;
     final firstUnread = _firstUnread(msgs, myId);
+    final selectedMsgs = _selecting
+        ? [
+            for (final m in msgs)
+              if (_selected.contains(m.clientMsgId) && !m.deleted) m,
+          ]
+        : const <MessageRow>[];
+    final canCopySelected = selectedMsgs.any((m) {
+      final c = Content.fromJson(jsonDecode(m.content) as Map<String, dynamic>);
+      return c.text.trim().isNotEmpty;
+    });
+    final canForwardSelected = selectedMsgs.any((m) => m.id != null);
+    final moderator =
+        (chat?.type == 'group' || chat?.type == 'channel') &&
+        (me?.isAdmin ?? false) &&
+        ref.watch(activeSupportsProvider(ServerFeatures.chatDelete));
+    final canDeleteSelected =
+        selectedMsgs.isNotEmpty &&
+        selectedMsgs.every((m) => m.id != null) &&
+        (chat?.role == 'owner' || chat?.role == 'admin' || moderator || selectedMsgs.every((m) => m.senderId == myId));
 
-    // Системная «назад» на телефоне сначала отменяет ответ или правку, как Esc на компьютере.
+    // Системная «назад» на телефоне сначала снимает выделение или отменяет ответ/правку.
     return PopScope(
-      canPop: _replyTo == null && _editing == null,
+      canPop: !_selecting && _replyTo == null && _editing == null,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) {
           setState(() {
-            _replyTo = null;
-            _editing = null;
+            if (_selecting) {
+              _selected.clear();
+            } else {
+              _replyTo = null;
+              _editing = null;
+            }
           });
         }
       },
@@ -772,71 +1023,101 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         autofocus: true,
         onKeyEvent: _onKey,
         child: Scaffold(
-          appBar: AppBar(
-            titleSpacing: 0,
-            title: InkWell(
-              borderRadius: BorderRadius.circular(12),
-              onTap: chat == null ? null : () => _openInfo(chat),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Row(
-                  children: [
-                    Avatar(
-                      title: title,
-                      seed: chat?.peerId ?? chat?.id,
-                      size: 40,
-                      mediaId: chat?.avatarMedia ?? chat?.peerAvatar,
-                      online: peerOnline,
-                      icon: chat?.type == 'saved' ? Icons.bookmark_outline : null,
+          appBar: _selecting
+              ? AppBar(
+                  leading: IconButton(
+                    tooltip: 'Отменить выбор',
+                    icon: const Icon(Icons.close_rounded),
+                    onPressed: () => setState(() => _selected.clear()),
+                  ),
+                  title: Text('Выбрано: ${_selected.length}'),
+                  actions: [
+                    if (canCopySelected)
+                      IconButton(
+                        tooltip: 'Копировать',
+                        icon: const Icon(Icons.copy_rounded),
+                        onPressed: () => _copySelected(selectedMsgs),
+                      ),
+                    IconButton(
+                      tooltip: 'Переслать',
+                      icon: const Icon(Icons.shortcut_rounded),
+                      onPressed: canForwardSelected
+                          ? () => _forward(selectedMsgs.where((m) => m.id != null).toList())
+                          : null,
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                    if (canDeleteSelected)
+                      IconButton(
+                        tooltip: 'Удалить',
+                        icon: const Icon(Icons.delete_outline_rounded),
+                        onPressed: () => _deleteSelected(selectedMsgs, chat, myId, moderator),
+                      ),
+                  ],
+                )
+              : AppBar(
+                  titleSpacing: 0,
+                  title: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: chat == null ? null : () => _openInfo(chat),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
                         children: [
-                          Row(
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 17),
-                                ),
-                              ),
-                              if (muted) ...[
-                                const SizedBox(width: 4),
-                                Icon(Icons.volume_off_rounded, size: 16, color: t.colorScheme.onSurfaceVariant),
-                              ],
-                            ],
+                          Avatar(
+                            title: title,
+                            seed: chat?.peerId ?? chat?.id,
+                            size: 40,
+                            mediaId: chat?.avatarMedia ?? chat?.peerAvatar,
+                            online: peerOnline,
+                            icon: chat?.type == 'saved' ? Icons.bookmark_outline : null,
                           ),
-                          if (subtitle != null && subtitle.isNotEmpty)
-                            Text(
-                              subtitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: t.textTheme.bodySmall?.copyWith(
-                                color: peerOnline || typingLabel != null
-                                    ? t.colorScheme.primary
-                                    : t.colorScheme.onSurfaceVariant,
-                              ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontSize: 17),
+                                      ),
+                                    ),
+                                    if (muted) ...[
+                                      const SizedBox(width: 4),
+                                      Icon(Icons.volume_off_rounded, size: 16, color: t.colorScheme.onSurfaceVariant),
+                                    ],
+                                  ],
+                                ),
+                                if (subtitle != null && subtitle.isNotEmpty)
+                                  Text(
+                                    subtitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: t.textTheme.bodySmall?.copyWith(
+                                      color: peerOnline || typingLabel != null
+                                          ? t.colorScheme.primary
+                                          : t.colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                              ],
                             ),
+                          ),
                         ],
                       ),
                     ),
+                  ),
+                  actions: [
+                    if (chat != null && chat.type != 'saved')
+                      IconButton(
+                        tooltip: 'Меню чата',
+                        icon: const Icon(Icons.more_vert_rounded),
+                        onPressed: () => _menu(chat),
+                      ),
                   ],
                 ),
-              ),
-            ),
-            actions: [
-              if (chat != null && chat.type != 'saved')
-                IconButton(
-                  tooltip: 'Меню чата',
-                  icon: const Icon(Icons.more_vert_rounded),
-                  onPressed: () => _menu(chat),
-                ),
-            ],
-          ),
           body: Column(
             children: [
               if (gone)
@@ -902,9 +1183,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                           final senderTitle = names[m.senderId] ?? displayAddress(m.sender, domain);
                           final senderAvatarTitle =
                               names[m.senderId] ?? displayAddress(m.sender, domain).replaceFirst('@', '');
+                          ForwardInfo? forward;
+                          if (m.forwardMetaJson != null) {
+                            try {
+                              forward = ForwardInfo.fromJson(jsonDecode(m.forwardMetaJson!) as Map<String, dynamic>);
+                            } catch (_) {}
+                          }
                           final bubble = _SwipeToReply(
                             key: _keys.putIfAbsent(m.clientMsgId, GlobalKey.new),
-                            enabled: canPost && m.id != null && !m.deleted,
+                            enabled: !_selecting && canPost && m.id != null && !m.deleted,
                             onReply: () => setState(() => _replyTo = m),
                             child: MessageBubble(
                               message: m,
@@ -924,12 +1211,31 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                               faces: chat?.type != 'channel',
                               // В группе имя автора — только у первого сообщения пачки; в канале — имя не нужно.
                               senderName: isGroupIncoming && !m.deleted && !sameAsOlder ? senderTitle : null,
+                              senderTag: isGroupIncoming && !m.deleted && !sameAsOlder
+                                  ? members[m.senderId]?.tag
+                                  : null,
+                              senderTagColor: isGroupIncoming && !m.deleted && !sameAsOlder
+                                  ? (members[m.senderId]?.tagColor ?? '')
+                                  : '',
                               showAvatarSlot: isGroupIncoming,
                               showAvatar: isGroupIncoming && !m.deleted && !sameAsNewer,
                               senderAvatarTitle: senderAvatarTitle,
                               senderAvatarMedia: senderMember?.user.avatarMedia,
                               onSenderTap: isGroupIncoming && !m.deleted ? () => _showProfile(senderAddr) : null,
                               hasTail: !sameAsNewer,
+                              forward: forward,
+                              onForwardTap: forward == null ? null : () => _onForwardTap(forward!),
+                              selecting: _selecting,
+                              selected: _selected.contains(m.clientMsgId),
+                              onSelectToggle: m.deleted
+                                  ? null
+                                  : () => setState(() {
+                                      if (_selected.contains(m.clientMsgId)) {
+                                        _selected.remove(m.clientMsgId);
+                                      } else {
+                                        _selected.add(m.clientMsgId);
+                                      }
+                                    }),
                               reply: m.replyTo == null
                                   ? null
                                   : ReplyPreview(
@@ -974,6 +1280,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                 ),
               if (canPost)
                 Composer(
+                  key: ValueKey(widget.chatId),
                   chatId: widget.chatId,
                   api: ref.watch(apiProvider),
                   myUserId: session?.userId ?? '',
@@ -1024,14 +1331,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                       _editing = null;
                     });
                   },
-                  onSendMedia: (files, caption) {
-                    engine?.sendMedia(widget.chatId, files, caption: caption, replyTo: _replyTo?.id);
+                  onSendMediaWithMeta: (files, caption, meta) {
+                    engine?.sendMedia(widget.chatId, files, caption: caption, replyTo: _replyTo?.id, mediaMeta: meta);
                     _toBottom();
                     setState(() => _replyTo = null);
                   },
                   onRecording: () => engine?.sendTyping(widget.chatId, kind: 'voice'),
                   onUploading: () => engine?.sendTyping(widget.chatId, kind: 'upload'),
                   onSendVoice: (r) => _sendVoice(r),
+                  supportsVideoNotes: supportsVideoNotes,
+                  onSendVideoNote: _sendVideoNote,
+                  onRecordingVideoNote: () => engine?.sendTyping(widget.chatId, kind: 'video_note'),
                 )
               else if (!gone && chat?.type == 'channel')
                 // Подписчик писать не может: внизу — звук канала, как в Telegram.
@@ -1212,6 +1522,7 @@ class _ToBottomButton extends StatelessWidget {
 
 String _doing(String? kind) => switch (kind) {
   'voice' => 'записывает голосовое…',
+  'video_note' => 'записывает кружок…',
   'upload' => 'отправляет файл…',
   _ => 'печатает…',
 };

@@ -15,6 +15,7 @@ class MediaCache {
   final String accountId;
   final Future<Directory> Function() _root;
   final _inflight = <String, Future<File>>{};
+  final _thumbInflight = <String, Future<File?>>{};
 
   // Без «:» — в именах файлов Windows он запрещён (а id аккаунта — «имя:сервер»).
   static String _safe(String s) {
@@ -28,9 +29,13 @@ class MediaCache {
 
   /// Аватарки лежат отдельно: «Очистить кеш» их не трогает, иначе без сети все станут буквами.
   static const avatarsDir = 'avatars';
+  static const thumbsDir = 'thumbs';
 
   Future<File> _path(String mediaId, {bool avatar = false}) async =>
       File('${(await dirFor(accountId, root: _root)).path}/${avatar ? '$avatarsDir/' : ''}${_safe(mediaId)}');
+
+  Future<File> _thumbPath(String mediaId) async =>
+      File('${(await dirFor(accountId, root: _root)).path}/$thumbsDir/${_safe(mediaId)}.jpg');
 
   /// Уже скачан?
   Future<File?> cached(String mediaId, {bool avatar = false}) async {
@@ -46,7 +51,8 @@ class MediaCache {
 
   /// Файл на диске; скачивается один раз, даже если его просят несколько виджетов.
   Future<File> get(String mediaId, {void Function(int got, int total)? onProgress, bool avatar = false}) {
-    return _inflight[mediaId] ??= () async {
+    final key = avatar ? 'avatar:$mediaId' : mediaId;
+    return _inflight[key] ??= () async {
       try {
         final f = await _path(mediaId, avatar: avatar);
         if (await f.exists()) return f;
@@ -54,7 +60,30 @@ class MediaCache {
         await _api.download(mediaId, f.path, onProgress: onProgress);
         return f;
       } finally {
-        unawaited(Future(() => _inflight.remove(mediaId)));
+        unawaited(Future(() => _inflight.remove(key)));
+      }
+    }();
+  }
+
+  /// Миниатюра видео или изображения (`/media/{id}/thumb` либо отдельное вложение [thumbMediaId]).
+  Future<File?> getThumb(String mediaId, {String? thumbMediaId}) {
+    final key = thumbMediaId != null && thumbMediaId.isNotEmpty ? '$mediaId:$thumbMediaId' : mediaId;
+    return _thumbInflight[key] ??= () async {
+      try {
+        if (thumbMediaId != null && thumbMediaId.isNotEmpty) {
+          try {
+            return await get(thumbMediaId);
+          } catch (_) {}
+        }
+        final f = await _thumbPath(mediaId);
+        if (await f.exists()) return f;
+        await f.parent.create(recursive: true);
+        final ok = await _api.downloadThumb(mediaId, f.path);
+        return ok && await f.exists() ? f : null;
+      } catch (_) {
+        return null;
+      } finally {
+        unawaited(Future(() => _thumbInflight.remove(key)));
       }
     }();
   }

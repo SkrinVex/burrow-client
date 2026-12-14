@@ -7,6 +7,7 @@ import '../../core/api/models.dart';
 import '../../core/links/burrow_links.dart';
 import '../../core/text/last_seen.dart';
 import '../../widgets/avatar.dart';
+import '../../widgets/member_tag.dart';
 import '../group/delete_chat.dart';
 import 'share_links.dart';
 
@@ -232,6 +233,20 @@ class _JoinChatSheetState extends State<JoinChatSheet> {
               '@${c.publicName}',
               textAlign: TextAlign.center,
               style: TextStyle(color: t.colorScheme.primary, fontWeight: FontWeight.w600),
+            ),
+          ],
+          if (c.tag.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  c.isChannel ? 'Тег при подписке:' : 'Тег при вступлении:',
+                  style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
+                ),
+                const SizedBox(width: 6),
+                MemberTagBadge(tag: c.tag, colorHex: c.tagColor),
+              ],
             ),
           ],
           if (c.about.isNotEmpty) ...[

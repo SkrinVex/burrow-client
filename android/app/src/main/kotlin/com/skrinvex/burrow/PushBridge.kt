@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.app.RemoteInput
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -17,12 +18,17 @@ import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 import android.util.Base64
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
 import io.flutter.plugin.common.MethodChannel
+import java.security.KeyStore
 import java.security.SecureRandom
 import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import java.io.File
@@ -39,10 +45,12 @@ import org.json.JSONObject
 object PushBridge {
     const val CHANNEL = "burrow/fcm"
     const val EXTRA_CHAT = "burrow_chat"
-    private const val EXTRA_SERVER = "burrow_server"
-    private const val EXTRA_TO = "burrow_to"
+    const val EXTRA_SERVER = "burrow_server"
+    const val EXTRA_TO = "burrow_to"
     private const val EXTRA_OPEN = "burrow_open"
     private const val PREFS = "burrow_push"
+    private const val CRED_PREFS = "burrow_push_creds"
+    private const val KEYSTORE_ALIAS = "burrow_push_cred_key"
     private const val AAD = "burrow-push-key-v1"
 
     /** Приложение на экране: тогда сообщения приходят по сокету, пуш не нужен. */
@@ -50,6 +58,80 @@ object PushBridge {
     @Volatile var channel: MethodChannel? = null
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private fun credPrefs(ctx: Context) = ctx.getSharedPreferences(CRED_PREFS, Context.MODE_PRIVATE)
+
+    fun keyFor(chatId: String, server: String, to: String) =
+        if (to.isEmpty()) chatId else "$server/$to/$chatId"
+
+    fun cancelChatNotification(ctx: Context, key: String) {
+        clearChat(ctx, key)
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.cancel(notificationId(key))
+    }
+
+    private fun credKey(): SecretKey? {
+        if (Build.VERSION.SDK_INT < 23) return null
+        return try {
+            val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            (ks.getKey(KEYSTORE_ALIAS, null) as? SecretKey) ?: run {
+                val kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+                kg.init(
+                    KeyGenParameterSpec.Builder(
+                        KEYSTORE_ALIAS,
+                        KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+                    )
+                        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                        .setKeySize(256)
+                        .build(),
+                )
+                kg.generateKey()
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Сохраняет адрес API и токен аккаунта в AndroidKeyStore AES-256-GCM для фоновых ответов из уведомления. */
+    fun syncAccount(ctx: Context, server: String, user: String, apiBase: String, token: String) {
+        if (server.isEmpty() || user.isEmpty() || apiBase.isEmpty() || token.isEmpty()) return
+        val k = credKey() ?: return
+        try {
+            val payload = JSONObject().put("api", apiBase).put("tok", token).toString().toByteArray(Charsets.UTF_8)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, k)
+            val iv = cipher.iv
+            val ct = cipher.doFinal(payload)
+            val packed = ByteArray(iv.size + ct.size)
+            System.arraycopy(iv, 0, packed, 0, iv.size)
+            System.arraycopy(ct, 0, packed, iv.size, ct.size)
+            credPrefs(ctx).edit().putString("c:$server|$user", Base64.encodeToString(packed, Base64.NO_WRAP)).apply()
+        } catch (_: Exception) {}
+    }
+
+    /** Извлекает (apiBase, token) для фонового POST из уведомления; null если нет или не найдено. */
+    fun getAccountCreds(ctx: Context, server: String, to: String): Pair<String, String>? {
+        val k = credKey() ?: return null
+        val cp = credPrefs(ctx)
+        val encoded = if (to.isNotEmpty()) {
+            cp.getString("c:$server|$to", null)
+        } else {
+            val entry = cp.all.entries.firstOrNull { it.key.startsWith("c:$server|") && it.value is String }
+            entry?.value as? String
+        } ?: return null
+        return try {
+            val raw = Base64.decode(encoded, Base64.NO_WRAP)
+            if (raw.size <= 12) return null
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, k, GCMParameterSpec(128, raw, 0, 12))
+            val j = JSONObject(String(cipher.doFinal(raw, 12, raw.size - 12), Charsets.UTF_8))
+            val api = j.optString("api")
+            val tok = j.optString("tok")
+            if (api.isEmpty() || tok.isEmpty()) null else api to tok
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     /** Firebase настроен в этой сборке (есть google-services.json). */
     fun available(ctx: Context): Boolean = FirebaseApp.getApps(ctx).isNotEmpty()
@@ -123,10 +205,12 @@ object PushBridge {
         val acc = accounts(ctx).filter { it != "$server|$user" && it != "$server|*" }.toSet()
         if (acc.none { it.startsWith("$server|") }) keys.remove(server)
         save(ctx, keys, acc)
+        credPrefs(ctx).edit().remove("c:$server|$user").apply()
     }
 
     fun forget(ctx: Context) {
         prefs(ctx).edit().clear().apply()
+        credPrefs(ctx).edit().clear().apply()
         if (available(ctx)) {
             try {
                 FirebaseMessaging.getInstance().deleteToken()
@@ -158,6 +242,7 @@ object PushBridge {
         val to: String,
         val chatId: String,
         val mention: Boolean,
+        val chatSeq: Long = 0L,
         val messageId: String = "",
         val chatType: String = "",
         val chatTitle: String = "",
@@ -230,6 +315,7 @@ object PushBridge {
             to = str("to", 64),
             chatId = chat,
             mention = json.optBoolean("mention"),
+            chatSeq = json.optLong("chat_seq", 0L),
             messageId = str("message_id", 64),
             chatType = str("chat_type", 16),
             chatTitle = str("chat_title", 128),
@@ -449,6 +535,43 @@ object PushBridge {
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
             .setContentIntent(pi)
+        if (Build.VERSION.SDK_INT >= 24) {
+            val readIntent = Intent(ctx, NotificationActionReceiver::class.java)
+                .setAction(NotificationActionReceiver.ACTION_MARK_READ)
+                .putExtra(EXTRA_CHAT, p.chatId)
+                .putExtra(EXTRA_SERVER, p.server)
+                .putExtra(EXTRA_TO, p.to)
+                .putExtra(NotificationActionReceiver.EXTRA_CHAT_SEQ, p.chatSeq)
+            val readPi = PendingIntent.getBroadcast(
+                ctx,
+                id xor 0x10001,
+                readIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            @Suppress("DEPRECATION")
+            b.addAction(Notification.Action.Builder(0, "Прочитано", readPi).build())
+
+            if (p.chatType != "channel") {
+                val replyIntent = Intent(ctx, NotificationActionReceiver::class.java)
+                    .setAction(NotificationActionReceiver.ACTION_REPLY)
+                    .putExtra(EXTRA_CHAT, p.chatId)
+                    .putExtra(EXTRA_SERVER, p.server)
+                    .putExtra(EXTRA_TO, p.to)
+                    .putExtra(NotificationActionReceiver.EXTRA_CHAT_SEQ, p.chatSeq)
+                val mutableFlag = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+                val replyPi = PendingIntent.getBroadcast(
+                    ctx,
+                    id xor 0x20002,
+                    replyIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or mutableFlag,
+                )
+                val remoteInput = RemoteInput.Builder(NotificationActionReceiver.KEY_REMOTE_REPLY)
+                    .setLabel("Ответить…")
+                    .build()
+                @Suppress("DEPRECATION")
+                b.addAction(Notification.Action.Builder(0, "Ответить", replyPi).addRemoteInput(remoteInput).build())
+            }
+        }
         @Suppress("DEPRECATION")
         if (Build.VERSION.SDK_INT < 26) b.setPriority(Notification.PRIORITY_HIGH)
         try {

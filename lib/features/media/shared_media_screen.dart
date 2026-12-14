@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
@@ -575,6 +576,7 @@ class MediaThumb extends StatefulWidget {
 
 class _MediaThumbState extends State<MediaThumb> {
   File? _file;
+  bool _svgOk = false;
 
   @override
   void initState() {
@@ -584,7 +586,14 @@ class _MediaThumbState extends State<MediaThumb> {
 
   Future<void> _init() async {
     final c = widget.cache;
-    if (c == null || !widget.a.isImage) return;
+    if (c == null) return;
+    if (widget.a.isVideo) {
+      final th = await c.getThumb(widget.a.id);
+      if (mounted && th != null) setState(() => _file = th);
+      return;
+    }
+    if (!widget.a.isPreviewableImage) return;
+    if (widget.a.isSvg && widget.a.size > maxInlineSvgBytes) return;
     var f = await c.cached(widget.a.id);
     if (f == null && widget.a.size <= autoDownloadBytes) {
       try {
@@ -593,7 +602,21 @@ class _MediaThumbState extends State<MediaThumb> {
         // Без сети — остаётся заглушка; откроется по нажатию, когда связь появится.
       }
     }
-    if (mounted && f != null) setState(() => _file = f);
+    if (f == null) return;
+    var svgOk = false;
+    if (widget.a.isSvg) {
+      try {
+        final len = await f.length();
+        svgOk = len > 0 && len <= maxInlineSvgBytes;
+      } catch (_) {}
+      if (!svgOk) return;
+    }
+    if (mounted) {
+      setState(() {
+        _file = f;
+        _svgOk = svgOk;
+      });
+    }
   }
 
   @override
@@ -601,10 +624,11 @@ class _MediaThumbState extends State<MediaThumb> {
     final t = Theme.of(context);
     final f = _file;
     final video = widget.a.isVideo;
+    final svg = widget.a.isSvg && f != null && _svgOk;
     return ClipRRect(
       borderRadius: BorderRadius.circular(10),
       child: Material(
-        color: t.colorScheme.surfaceContainerHighest,
+        color: svg ? const Color(0xFFF5F5F5) : t.colorScheme.surfaceContainerHighest,
         child: InkWell(
           onTap: widget.onTap,
           onLongPress: widget.onMenu,
@@ -612,7 +636,16 @@ class _MediaThumbState extends State<MediaThumb> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              if (f != null)
+              if (svg)
+                Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: SvgPicture.file(
+                    f,
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, _, _) => const Center(child: Icon(Icons.broken_image_rounded)),
+                  ),
+                )
+              else if (f != null)
                 Image.file(
                   f,
                   fit: BoxFit.cover,

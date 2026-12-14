@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +11,7 @@ import '../../core/api/models.dart';
 import '../../core/api/server_features.dart';
 import '../../core/links/burrow_links.dart';
 import '../../core/links/link_previewer.dart';
+import '../../core/media/camera_bridge.dart';
 import '../../core/media/clipboard_files.dart';
 import '../../core/text/links.dart';
 import '../../core/text/mentions.dart';
@@ -21,6 +23,7 @@ import '../voice/player.dart';
 import '../voice/recorder.dart';
 import '../voice/voice_widgets.dart';
 import 'uploads.dart';
+import 'video_note_bubble.dart' show VideoNotePlayback;
 
 /// Поле ввода — нижняя плашка, скруглена только сверху.
 ///
@@ -43,11 +46,15 @@ class Composer extends StatefulWidget {
     this.onCancelReply,
     this.editing,
     this.onSendMedia,
+    this.onSendMediaWithMeta,
     this.loadDraft,
     this.saveDraft,
     this.onSendVoice,
     this.onRecording,
     this.onUploading,
+    this.supportsVideoNotes = false,
+    this.onSendVideoNote,
+    this.onRecordingVideoNote,
   });
 
   final String chatId;
@@ -69,6 +76,9 @@ class Composer extends StatefulWidget {
   /// Отправить загруженные файлы с подписью. null — прикреплять нельзя.
   final void Function(List<Attachment> files, String caption)? onSendMedia;
 
+  /// Отправить загруженные файлы с подписью и извлечёнными метаданными.
+  final void Function(List<Attachment> files, String caption, Map<String, MediaMeta> meta)? onSendMediaWithMeta;
+
   /// Черновик: недописанный текст восстанавливается при входе в чат
   /// и сохраняется, пока печатаешь, и при выходе.
   final Future<String?> Function()? loadDraft;
@@ -82,6 +92,15 @@ class Composer extends StatefulWidget {
 
   /// Грузятся файлы — собеседник видит «отправляет файл».
   final VoidCallback? onUploading;
+
+  /// Сервер поддерживает видеосообщения-кружки (`features: video_notes`).
+  final bool supportsVideoNotes;
+
+  /// Загрузить и отправить видеосообщение-кружок; вернуть текст ошибки или null.
+  final Future<String?> Function(VideoNoteResult r)? onSendVideoNote;
+
+  /// Идёт запись кружка — собеседник видит «записывает кружок».
+  final VoidCallback? onRecordingVideoNote;
 
   @override
   State<Composer> createState() => _ComposerState();
@@ -99,6 +118,8 @@ class _ServerSuggestion extends _Suggestion {
   final String domain;
 }
 
+enum _AttachPick { camera, media, file }
+
 class _ComposerState extends State<Composer> {
   final _text = TextEditingController();
   late final _focus = FocusNode(onKeyEvent: _onKey);
@@ -107,6 +128,15 @@ class _ComposerState extends State<Composer> {
   bool _voiceSending = false;
   String? _voiceError;
   VoiceRecording? _voiceFailed; // не отправилось — можно повторить
+  VideoNoteResult? _vnFailed;
+  bool _videoNoteMode = false;
+  bool _vnStarting = false;
+  VideoNoteSession? _vnSession;
+  Timer? _vnTimer;
+  DateTime? _vnStartedAt;
+  int _vnElapsedMs = 0;
+  OverlayEntry? _vnOverlay;
+  static const _vnMaxMs = 60000;
   bool _recWasOn = false;
   Timer? _recTyping; // «записывает голосовое» собеседнику, пока идёт запись
 
@@ -141,7 +171,10 @@ class _ComposerState extends State<Composer> {
   );
 
   static bool get _desktop => Platform.isWindows || Platform.isLinux || Platform.isMacOS;
-  bool get _canAttach => widget.onSendMedia != null && widget.editing == null && widget.api != null;
+  bool get _canAttach =>
+      (widget.onSendMedia != null || widget.onSendMediaWithMeta != null) &&
+      widget.editing == null &&
+      widget.api != null;
 
   static bool _isPasteKey(KeyEvent e) =>
       e.logicalKey == LogicalKeyboardKey.keyV || e.physicalKey == PhysicalKeyboardKey.keyV;
@@ -540,11 +573,16 @@ class _ComposerState extends State<Composer> {
   void _send() {
     final t = _text.text.trim();
     if (!_canSend) return;
-    if (!_uploads.isEmpty && widget.onSendMedia != null) {
+    if (!_uploads.isEmpty && (widget.onSendMediaWithMeta != null || widget.onSendMedia != null)) {
       final files = _uploads.ready;
+      final meta = _uploads.readyMeta;
       _text.clear();
       _uploads.clear();
-      widget.onSendMedia!(files, t);
+      if (widget.onSendMediaWithMeta != null) {
+        widget.onSendMediaWithMeta!(files, t, meta);
+      } else {
+        widget.onSendMedia!(files, t);
+      }
       if (_desktop) _focus.requestFocus();
       return;
     }
@@ -728,15 +766,252 @@ class _ComposerState extends State<Composer> {
 
   void _dropFailedVoice() {
     final f = _voiceFailed;
+    final vf = _vnFailed;
     setState(() {
       _voiceFailed = null;
+      _vnFailed = null;
       _voiceError = null;
     });
     if (f != null) unawaited(f.file.delete().then((_) {}, onError: (_) {}));
+    if (vf != null) {
+      unawaited(vf.videoFile.delete().then((_) {}, onError: (_) {}));
+      unawaited(vf.thumbFile?.delete().then((_) {}, onError: (_) {}));
+    }
+  }
+
+  Future<void> _startVideoNote() async {
+    if (_vnStarting || _vnSession != null || _recorder.recording || _vnFailed != null || _voiceFailed != null) {
+      return;
+    }
+    _vnStarting = true;
+    try {
+      VideoNotePlayback.instance.pauseActive();
+      if (VoicePlayer.instance.playing || VoicePlayer.instance.loading) {
+        try {
+          await VoicePlayer.instance.pause();
+        } catch (_) {}
+      }
+      final sess = await CameraBridge.startVideoNote(camera: 'front', maxDurationMs: _vnMaxMs);
+      if (!mounted) {
+        unawaited(CameraBridge.cancelVideoNote());
+        return;
+      }
+      setState(() {
+        _vnSession = sess;
+        _vnStartedAt = DateTime.now();
+        _vnElapsedMs = 0;
+      });
+      widget.onRecordingVideoNote?.call();
+      _showVnOverlay();
+      var lastTypingMs = 0;
+      _vnTimer = Timer.periodic(const Duration(milliseconds: 100), (_) {
+        if (!mounted || _vnSession == null || _vnStartedAt == null) return;
+        final elapsed = DateTime.now().difference(_vnStartedAt!).inMilliseconds;
+        _vnElapsedMs = elapsed;
+        if (elapsed - lastTypingMs >= 3000) {
+          lastTypingMs = elapsed;
+          widget.onRecordingVideoNote?.call();
+        }
+        _vnOverlay?.markNeedsBuild();
+        if (elapsed >= _vnMaxMs) {
+          unawaited(_stopAndSendVideoNote());
+        }
+      });
+    } on PlatformException catch (e) {
+      if (mounted) _toast(e.message ?? 'Не удалось запустить камеру');
+    } catch (_) {
+      if (mounted) _toast('Не удалось запустить камеру');
+    } finally {
+      _vnStarting = false;
+    }
+  }
+
+  Future<void> _flipVideoNoteCamera() async {
+    final cur = _vnSession;
+    if (cur == null) return;
+    try {
+      final next = await CameraBridge.flipCamera(current: cur);
+      if (next != null && mounted && _vnSession != null) {
+        setState(() => _vnSession = next);
+        _vnOverlay?.markNeedsBuild();
+      }
+    } on PlatformException catch (e) {
+      if (mounted) _toast(e.message ?? 'Не удалось переключить камеру');
+    } catch (_) {}
+  }
+
+  Future<void> _cancelVideoNote() async {
+    _vnTimer?.cancel();
+    _vnTimer = null;
+    _removeVnOverlay();
+    setState(() {
+      _vnSession = null;
+      _vnStartedAt = null;
+      _vnElapsedMs = 0;
+    });
+    await CameraBridge.cancelVideoNote();
+  }
+
+  Future<void> _stopAndSendVideoNote() async {
+    if (_vnSession == null) return;
+    _vnTimer?.cancel();
+    _vnTimer = null;
+    _removeVnOverlay();
+    setState(() {
+      _vnSession = null;
+      _vnStartedAt = null;
+      _vnElapsedMs = 0;
+    });
+    try {
+      final res = await CameraBridge.stopVideoNote();
+      if (res != null) {
+        await _deliverVideoNote(res);
+      }
+    } on PlatformException catch (e) {
+      if (mounted) _toast(e.message ?? 'Не удалось записать кружок');
+    } catch (_) {
+      if (mounted) _toast('Не удалось записать кружок');
+    }
+  }
+
+  Future<void> _deliverVideoNote(VideoNoteResult r) async {
+    final send = widget.onSendVideoNote;
+    if (send == null) return;
+    setState(() {
+      _voiceSending = true;
+      _voiceError = null;
+      _vnFailed = null;
+    });
+    final err = await send(r);
+    if (!mounted) {
+      unawaited(r.videoFile.delete().then((_) {}, onError: (_) {}));
+      unawaited(r.thumbFile?.delete().then((_) {}, onError: (_) {}));
+      return;
+    }
+    setState(() {
+      _voiceSending = false;
+      _voiceError = err;
+      _vnFailed = err == null ? null : r;
+    });
+    if (err == null) {
+      unawaited(r.videoFile.delete().then((_) {}, onError: (_) {}));
+      unawaited(r.thumbFile?.delete().then((_) {}, onError: (_) {}));
+    }
+  }
+
+  void _removeVnOverlay() {
+    _vnOverlay?.remove();
+    _vnOverlay = null;
+  }
+
+  void _showVnOverlay() {
+    _removeVnOverlay();
+    final entry = OverlayEntry(
+      builder: (ctx) {
+        final s = _vnSession;
+        if (s == null) return const SizedBox.shrink();
+        final progress = (_vnElapsedMs / _vnMaxMs).clamp(0.0, 1.0);
+        return Material(
+          color: const Color(0x88000000),
+          child: SafeArea(
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: 248,
+                    height: 248,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Positioned.fill(
+                          child: Padding(
+                            padding: const EdgeInsets.all(6),
+                            child: ClipOval(
+                              child: FittedBox(
+                                fit: BoxFit.cover,
+                                clipBehavior: Clip.hardEdge,
+                                child: SizedBox(
+                                  width: s.width > 0 ? s.width.toDouble() : 480,
+                                  height: s.height > 0 ? s.height.toDouble() : 480,
+                                  child: Texture(textureId: s.textureId),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        Positioned.fill(
+                          child: IgnorePointer(
+                            child: CustomPaint(
+                              painter: _VnRingPainter(progress: progress, color: Theme.of(ctx).colorScheme.primary),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                    decoration: BoxDecoration(color: const Color(0xAA000000), borderRadius: BorderRadius.circular(18)),
+                    child: Text(
+                      '${formatDuration(_vnElapsedMs)} / 1:00',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton.filledTonal(
+                        tooltip: 'Отмена',
+                        iconSize: 26,
+                        style: IconButton.styleFrom(minimumSize: const Size(52, 52)),
+                        onPressed: () => unawaited(_cancelVideoNote()),
+                        icon: const Icon(Icons.delete_outline_rounded),
+                      ),
+                      const SizedBox(width: 16),
+                      IconButton.filledTonal(
+                        tooltip: 'Переключить камеру',
+                        iconSize: 26,
+                        style: IconButton.styleFrom(minimumSize: const Size(52, 52)),
+                        onPressed: () => unawaited(_flipVideoNoteCamera()),
+                        icon: const Icon(Icons.cameraswitch_rounded),
+                      ),
+                      const SizedBox(width: 16),
+                      IconButton.filled(
+                        tooltip: 'Отправить кружок',
+                        iconSize: 26,
+                        style: IconButton.styleFrom(minimumSize: const Size(56, 56)),
+                        onPressed: () => unawaited(_stopAndSendVideoNote()),
+                        icon: const Icon(Icons.arrow_upward_rounded),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    _vnOverlay = entry;
+    Overlay.of(context, rootOverlay: true).insert(entry);
   }
 
   @override
   void dispose() {
+    _vnTimer?.cancel();
+    _removeVnOverlay();
+    if (_vnSession != null) {
+      _vnSession = null;
+      unawaited(CameraBridge.cancelVideoNote());
+    }
     _recTyping?.cancel();
     _drag.dispose();
     _recorder
@@ -761,7 +1036,8 @@ class _ComposerState extends State<Composer> {
     final s = Theme.of(context).colorScheme;
     final canSend = _canSend;
     final canAttach = _canAttach;
-    // Пустое поле — вместо «отправить» микрофон, как в Telegram.
+    final canVideoNote = widget.supportsVideoNotes && widget.onSendVideoNote != null;
+    // Пустое поле — вместо «отправить» микрофон или камера, как в Telegram.
     final canVoice =
         widget.onSendVoice != null &&
         widget.editing == null &&
@@ -769,7 +1045,8 @@ class _ComposerState extends State<Composer> {
         _uploads.isEmpty &&
         _text.text.trim().isEmpty &&
         !_voiceSending &&
-        _voiceFailed == null;
+        _voiceFailed == null &&
+        _vnFailed == null;
     return BottomBar(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -821,12 +1098,14 @@ class _ComposerState extends State<Composer> {
             duration: const Duration(milliseconds: 180),
             curve: Curves.easeOutCubic,
             alignment: Alignment.bottomCenter,
-            child: _voiceSending || _voiceFailed != null
+            child: _voiceSending || _voiceFailed != null || _vnFailed != null
                 ? _VoiceStatus(
                     sending: _voiceSending,
                     error: _voiceError,
-                    onRetry: _voiceFailed == null ? null : () => _deliverVoice(_voiceFailed!),
-                    onDrop: _voiceFailed == null ? null : _dropFailedVoice,
+                    onRetry: _voiceFailed != null
+                        ? () => _deliverVoice(_voiceFailed!)
+                        : (_vnFailed != null ? () => _deliverVideoNote(_vnFailed!) : null),
+                    onDrop: (_voiceFailed != null || _vnFailed != null) ? _dropFailedVoice : null,
                   )
                 : const SizedBox(width: double.infinity),
           ),
@@ -843,6 +1122,22 @@ class _ComposerState extends State<Composer> {
                           drag: _drag,
                           cancelAt: _cancelAt,
                           onCancel: _recorder.cancel,
+                        )
+                      : _vnSession != null
+                      ? SizedBox(
+                          height: 52,
+                          child: Row(
+                            children: [
+                              IconButton(
+                                tooltip: 'Удалить кружок',
+                                iconSize: 26,
+                                onPressed: () => unawaited(_cancelVideoNote()),
+                                icon: Icon(Icons.delete_outline_rounded, color: s.error),
+                              ),
+                              const SizedBox(width: 8),
+                              const Text('Запись кружка…', style: TextStyle(fontWeight: FontWeight.w600)),
+                            ],
+                          ),
                         )
                       : Row(
                           crossAxisAlignment: CrossAxisAlignment.end,
@@ -897,6 +1192,16 @@ class _ComposerState extends State<Composer> {
                                     border: _round,
                                     enabledBorder: _round,
                                     focusedBorder: _round,
+                                    suffixIcon: canVoice && canVideoNote
+                                        ? IconButton(
+                                            tooltip: _videoNoteMode ? 'Режим голосовых' : 'Записать кружок',
+                                            icon: Icon(
+                                              _videoNoteMode ? Icons.mic_rounded : Icons.videocam_outlined,
+                                              color: _videoNoteMode ? s.primary : s.onSurfaceVariant,
+                                            ),
+                                            onPressed: () => setState(() => _videoNoteMode = !_videoNoteMode),
+                                          )
+                                        : null,
                                   ),
                                 ),
                               ),
@@ -905,7 +1210,23 @@ class _ComposerState extends State<Composer> {
                         ),
                 ),
                 const SizedBox(width: 8),
-                if (canVoice || _recorder.recording || _holding)
+                if (_vnSession != null)
+                  IconButton.filled(
+                    tooltip: 'Отправить кружок',
+                    iconSize: 24,
+                    style: IconButton.styleFrom(minimumSize: const Size(52, 52)),
+                    onPressed: () => unawaited(_stopAndSendVideoNote()),
+                    icon: const Icon(Icons.arrow_upward_rounded),
+                  )
+                else if (canVoice && _videoNoteMode && canVideoNote && !_recorder.recording && !_holding)
+                  IconButton.filled(
+                    tooltip: 'Записать кружок',
+                    iconSize: 24,
+                    style: IconButton.styleFrom(minimumSize: const Size(52, 52)),
+                    onPressed: () => unawaited(_startVideoNote()),
+                    icon: const Icon(Icons.videocam_rounded),
+                  )
+                else if (canVoice || _recorder.recording || _holding)
                   HoldMic(
                     recorder: _recorder,
                     holding: _holding,
@@ -941,7 +1262,7 @@ class _ComposerState extends State<Composer> {
   }
 
   Future<void> _attach() async {
-    final media = await showModalBottomSheet<bool>(
+    final pick = await showModalBottomSheet<_AttachPick>(
       context: context,
       showDragHandle: true,
       builder: (context) => SafeArea(
@@ -949,25 +1270,45 @@ class _ComposerState extends State<Composer> {
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
+              leading: const Icon(Icons.photo_camera_rounded),
+              title: const Text('Камера'),
+              subtitle: const Text('Сделать фотографию'),
+              onTap: () => Navigator.pop(context, _AttachPick.camera),
+            ),
+            ListTile(
               leading: const Icon(Icons.photo_library_rounded),
               title: const Text('Фото или видео'),
               subtitle: const Text('Фото уменьшаются, геометка и данные камеры удаляются'),
-              onTap: () => Navigator.pop(context, true),
+              onTap: () => Navigator.pop(context, _AttachPick.media),
             ),
             ListTile(
               leading: const Icon(Icons.insert_drive_file_rounded),
               title: const Text('Файл'),
               subtitle: const Text('Без изменений, как есть'),
-              onTap: () => Navigator.pop(context, false),
+              onTap: () => Navigator.pop(context, _AttachPick.file),
             ),
             const SizedBox(height: 8),
           ],
         ),
       ),
     );
-    if (media == null) return;
-    await _uploads.pick(media: media);
-    _focus.requestFocus();
+    if (pick == null || !mounted) return;
+    if (pick == _AttachPick.camera) {
+      final photo = await CameraBridge.takePhoto(context);
+      if (photo != null && mounted) {
+        unawaited(
+          _uploads.addLocalFile(
+            photo,
+            name: 'photo-${DateTime.now().millisecondsSinceEpoch}.jpg',
+            mimeHint: 'image/jpeg',
+            temporary: true,
+          ),
+        );
+      }
+    } else {
+      await _uploads.pick(media: pick == _AttachPick.media);
+    }
+    if (mounted) _focus.requestFocus();
   }
 
   Widget _tile(_Suggestion x) {
@@ -1134,4 +1475,32 @@ class _ComposerContextMenuState extends State<_ComposerContextMenu> {
       buttonItems: items,
     );
   }
+}
+
+class _VnRingPainter extends CustomPainter {
+  const _VnRingPainter({required this.progress, required this.color});
+
+  final double progress;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Rect.fromLTWH(2, 2, size.width - 4, size.height - 4);
+    final track = Paint()
+      ..color = Colors.white24
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3.5;
+    canvas.drawArc(rect, 0, 2 * math.pi, false, track);
+    if (progress > 0) {
+      final paint = Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3.5
+        ..strokeCap = StrokeCap.round;
+      canvas.drawArc(rect, -math.pi / 2, 2 * math.pi * progress, false, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_VnRingPainter old) => old.progress != progress || old.color != color;
 }

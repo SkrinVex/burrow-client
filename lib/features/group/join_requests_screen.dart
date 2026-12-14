@@ -46,8 +46,13 @@ class _JoinRequestsScreenState extends ConsumerState<JoinRequestsScreen> {
     setState(() => _done.add(r.user.id));
     try {
       await api.decideJoinRequest(widget.chatId, r.user.id, approve: approve);
+      final channel = ref.read(chatInfoProvider(widget.chatId)).value?.type == 'channel';
       messenger.showSnackBar(
-        SnackBar(content: Text(approve ? '${r.user.title} теперь в чате' : 'Заявка ${r.user.title} отклонена')),
+        SnackBar(
+          content: Text(
+            approve ? '${r.user.title} теперь в ${channel ? 'канале' : 'группе'}' : 'Заявка ${r.user.title} отклонена',
+          ),
+        ),
       );
       if (approve) ref.invalidate(membersProvider(widget.chatId));
     } on ApiException catch (e) {

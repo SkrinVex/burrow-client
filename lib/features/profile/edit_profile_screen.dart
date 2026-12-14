@@ -49,6 +49,10 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
     try {
       // Соцсети: ошибки ввода подсвечены в своих строках, сохранять рано.
       final editor = _links.currentState;
+      if (editor != null && editor.changed && editor.hasNotFound) {
+        editor.setError('Исправьте или уберите несуществующие ссылки перед сохранением');
+        return;
+      }
       final links = editor != null && editor.changed ? editor.collect() : null;
       if (editor != null && editor.changed && links == null) return;
       // Сначала соцсети: их сервер проверяет строже, и при отказе остальное не сохранится наполовину.
@@ -57,7 +61,7 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
       ref.invalidate(meProvider);
       if (mounted) Navigator.of(context).pop();
     } on ApiException catch (e) {
-      if (e.code == 'invalid_links' || e.code == 'unsupported') {
+      if (e.code == 'invalid_links' || e.code == 'link_not_found' || e.code == 'unsupported') {
         _links.currentState?.setError(e.message.isNotEmpty ? e.message : 'Сервер не принял ссылки');
       } else {
         setState(() => _error = e.message);
@@ -188,7 +192,12 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                 if (ref.watch(activeSupportsProvider(ServerFeatures.profileLinks))) ...[
                   const SectionLabel('Соцсети и сайт'),
                   Panel(
-                    child: SocialLinksEditor(key: _links, initial: me.links),
+                    child: SocialLinksEditor(
+                      key: _links,
+                      initial: me.links,
+                      api: ref.watch(apiProvider),
+                      verifySupported: ref.watch(activeSupportsProvider(ServerFeatures.profileLinksVerify)),
+                    ),
                   ),
                 ],
                 const SectionLabel('Кто видит, когда я был в сети'),

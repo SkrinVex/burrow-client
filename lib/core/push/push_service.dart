@@ -119,6 +119,7 @@ class PushService {
     await _stopUnifiedPush(_legacyInstance);
     final mode = await PushPrefs.mode();
     await Fcm.setPreview(await PushPrefs.preview());
+    await Fcm.syncAccount(server: acc.domain, userId: acc.userId, apiBase: acc.apiBase, token: acc.token);
     try {
       if (mode == PushMode.off) {
         await _stopUnifiedPush(_instanceOf(acc));
@@ -244,6 +245,8 @@ class PushService {
       title: p.group && p.chatTitle.isNotEmpty ? p.chatTitle : (p.sender.isNotEmpty ? p.sender : 'Burrow'),
       body: p.group && p.sender.isNotEmpty && preview ? '${p.sender}: $line' : line,
       mention: p.mention,
+      chatSeq: p.chatSeq,
+      canReply: p.chatType != 'channel',
     );
   }
 }

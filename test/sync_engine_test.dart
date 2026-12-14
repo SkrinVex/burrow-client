@@ -24,6 +24,8 @@ class FakeApi implements BurrowApi {
   Object? sendError;
   String? lastReplyTo;
   Content? lastContent;
+  String? lastForwardedFrom;
+  bool? lastHideForwardSender;
 
   Map<String, dynamic> msgJson(String clientId, String sender, String text, {int? seq, int revision = 0}) => {
     'id': 'srv-$clientId',
@@ -57,10 +59,19 @@ class FakeApi implements BurrowApi {
   }
 
   @override
-  Future<Message> send(String chatId, String clientMsgId, Content content, {String? replyTo}) async {
+  Future<Message> send(
+    String chatId,
+    String clientMsgId,
+    Content content, {
+    String? replyTo,
+    String? forwardedFrom,
+    bool hideForwardSender = false,
+  }) async {
     sendCalls++;
     lastReplyTo = replyTo;
     lastContent = content;
+    lastForwardedFrom = forwardedFrom;
+    lastHideForwardSender = hideForwardSender;
     if (sendError != null) throw sendError!;
     final existing = log.where((e) => e.type == 'message.new' && e.data['client_msg_id'] == clientMsgId);
     final json = existing.isNotEmpty
@@ -657,6 +668,43 @@ void main() {
         },
       ]),
     );
+  });
+
+  test('retry сохраняет forwardedFrom и hideForwardSender при анонимной пересылке', () async {
+    await db
+        .into(db.messages)
+        .insert(
+          MessagesCompanion.insert(
+            accountId: acc,
+            clientMsgId: 'orig-cmid',
+            id: const Value('orig-srv-1'),
+            chatId: chatId,
+            senderId: peer,
+            sender: '@peer:test.local',
+            createdAt: 1,
+            content: jsonEncode({'type': 'text', 'text': 'оригинал'}),
+          ),
+        );
+    final origRow = await (db.select(db.messages)..where((r) => r.clientMsgId.equals('orig-cmid'))).getSingle();
+
+    api.supportedFeatures.add('message_forward');
+    api.sendError = ApiException(400, 'bad_request', 'boom');
+    await engine.forwardMessages(toChatId: chatId, sources: [origRow], hideSender: true);
+    await engine.pumpOutbox();
+
+    var all = await rows();
+    final fwd = all.firstWhere((r) => r.clientMsgId != 'orig-cmid');
+    expect(fwd.status, MsgStatus.failed);
+    expect(fwd.forwardedFrom, 'orig-srv-1');
+    expect(fwd.hideForwardSender, isTrue);
+    expect(fwd.forwardMetaJson, isNull);
+
+    api.sendError = null;
+    await engine.retry(fwd.clientMsgId);
+    await engine.pumpOutbox();
+
+    expect(api.lastForwardedFrom, 'orig-srv-1');
+    expect(api.lastHideForwardSender, isTrue);
   });
 }
 

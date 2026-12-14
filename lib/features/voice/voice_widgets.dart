@@ -176,14 +176,32 @@ class VoiceMessageView extends StatelessWidget {
                         ],
                         const Spacer(),
                         if (current)
-                          InkWell(
-                            borderRadius: BorderRadius.circular(8),
-                            onTap: player.cycleSpeed,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                              child: Text(
-                                _speed(player.speed),
-                                style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w700),
+                          GestureDetector(
+                            onLongPressStart: (details) async {
+                              final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
+                              if (overlay == null) return;
+                              final pos = details.globalPosition;
+                              final chosen = await showMenu<double>(
+                                context: context,
+                                position: RelativeRect.fromRect(pos & const Size(1, 1), Offset.zero & overlay.size),
+                                items: const [
+                                  PopupMenuItem(value: 0.5, child: Text('0,5×')),
+                                  PopupMenuItem(value: 1.0, child: Text('1×')),
+                                  PopupMenuItem(value: 1.5, child: Text('1,5×')),
+                                  PopupMenuItem(value: 2.0, child: Text('2×')),
+                                ],
+                              );
+                              if (chosen != null) await player.setSpeed(chosen);
+                            },
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: player.cycleSpeed,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                                child: Text(
+                                  _speed(player.speed),
+                                  style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w700),
+                                ),
                               ),
                             ),
                           ),
@@ -200,7 +218,7 @@ class VoiceMessageView extends StatelessWidget {
   }
 }
 
-String _speed(double v) => v == 1 ? '1×' : (v == 1.5 ? '1,5×' : '2×');
+String _speed(double v) => v == 0.5 ? '0,5×' : (v == 1 ? '1×' : (v == 1.5 ? '1,5×' : '2×'));
 
 /// Плашка «сейчас играет» сверху приложения: кто, пауза, скорость, закрыть.
 class NowPlayingBar extends StatelessWidget {

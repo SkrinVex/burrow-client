@@ -129,8 +129,15 @@ object ShareBridge {
             if (displayName.isEmpty()) {
                 displayName = uri.lastPathSegment?.substringAfterLast('/') ?: "file"
             }
-            val safe = displayName.replace(Regex("[^A-Za-z0-9_.а-яА-ЯёЁ-]"), "_").take(80)
-                .ifEmpty { "file" }
+            val rawSafe = displayName.replace(Regex("[^A-Za-z0-9_.а-яА-ЯёЁ-]"), "_")
+            val dot = rawSafe.lastIndexOf('.')
+            val safe = if (dot > 0 && rawSafe.length - dot <= 16) {
+                val ext = rawSafe.substring(dot)
+                val stem = rawSafe.substring(0, dot).take((80 - ext.length).coerceAtLeast(1))
+                "$stem$ext"
+            } else {
+                rawSafe.take(80)
+            }.ifEmpty { "file" }
             val unique = UUID.randomUUID().toString().take(8)
             val dst = File(dir, "${System.currentTimeMillis()}-$unique-$safe")
             var total = 0L

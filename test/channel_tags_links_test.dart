@@ -258,4 +258,64 @@ void main() {
     expect(find.byType(TagColorPicker), findsOneWidget);
     expect(find.text('Привилегии по ссылке'), findsOneWidget);
   });
+
+  test('canEditChatLink ограничивает редактирование чужих или более высоких по правам ссылок', () {
+    ChatRow row({required String role, List<String> privs = const []}) => ChatRow(
+      accountId: 'acc',
+      id: 'ch-1',
+      type: 'group',
+      title: 'Группа',
+      lastChatSeq: 1,
+      readUpTo: 1,
+      peerReadUpTo: 1,
+      unread: 0,
+      unreadMentions: 0,
+      pinned: false,
+      role: role,
+      lastText: '',
+      lastAt: 1,
+      about: '',
+      memberCount: 2,
+      mutedUntil: 0,
+      archived: false,
+      myTag: '',
+      myTagColor: '',
+      myPrivilegesJson: '["${privs.join('","')}"]'.replaceAll('[""]', '[]'),
+    );
+
+    final adminGrantLink = ChatLink.fromJson({'code': 'a', 'grant_role': 'admin'});
+    final invitePrivLink = ChatLink.fromJson({
+      'code': 'b',
+      'privileges': ['invite_users'],
+    });
+    final banPrivLink = ChatLink.fromJson({
+      'code': 'c',
+      'privileges': ['ban_users'],
+    });
+
+    expect(canEditChatLink(adminGrantLink, chat: row(role: 'owner')), isTrue);
+    expect(canEditChatLink(adminGrantLink, chat: row(role: 'admin')), isFalse);
+    expect(canEditChatLink(invitePrivLink, chat: row(role: 'admin')), isTrue);
+    expect(
+      canEditChatLink(
+        invitePrivLink,
+        chat: row(role: 'member', privs: ['invite_users']),
+      ),
+      isFalse,
+    );
+    expect(
+      canEditChatLink(
+        invitePrivLink,
+        chat: row(role: 'member', privs: ['manage_links', 'invite_users']),
+      ),
+      isTrue,
+    );
+    expect(
+      canEditChatLink(
+        banPrivLink,
+        chat: row(role: 'member', privs: ['manage_links', 'invite_users']),
+      ),
+      isFalse,
+    );
+  });
 }

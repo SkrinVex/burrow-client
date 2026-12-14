@@ -47,7 +47,7 @@ class IncomingSharePayload {
     final filePaths = {for (final f in files) f.path};
     final extraText = [
       for (final p in paths)
-        if (!filePaths.contains(p)) p,
+        if (!filePaths.contains(p) && !p.startsWith('-')) p,
     ].join('\n').trim();
     return (files: files, text: extraText);
   }

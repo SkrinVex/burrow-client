@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:ui' show IsolateNameServer;
 
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:material_ui/material_ui.dart' show Color, debugPrint;
@@ -75,12 +77,26 @@ NotifAction? parseNotificationResponse({
   return OpenChatAction(OpenChat(chatId, account: account, requests: base['open'] == 'requests'));
 }
 
+const _bgActionPortName = 'burrow.notifications.bg_action';
+
+@pragma('vm:entry-point')
+void notificationTapBackground(NotificationResponse response) {
+  final port = IsolateNameServer.lookupPortByName(_bgActionPortName);
+  port?.send(<String, dynamic>{
+    'actionId': response.actionId,
+    'payload': response.payload,
+    'input': response.input,
+    'data': response.data,
+  });
+}
+
 /// Системные уведомления: от кого, текст, кнопки «Прочитано» и «Ответить».
 class Notifications {
   Notifications._();
 
   static final _plugin = FlutterLocalNotificationsPlugin();
   static bool _ready = false;
+  static ReceivePort? _bgPort;
 
   /// Нажали на уведомление — открыть чат (задаётся приложением).
   static void Function(OpenChat target)? onOpenChat;
@@ -109,10 +125,31 @@ class Notifications {
     return null;
   }
 
+  static void _registerBgPort() {
+    _bgPort?.close();
+    final port = ReceivePort();
+    _bgPort = port;
+    IsolateNameServer.removePortNameMapping(_bgActionPortName);
+    IsolateNameServer.registerPortWithName(port.sendPort, _bgActionPortName);
+    port.listen((msg) {
+      if (msg is! Map) return;
+      final rawData = msg['data'];
+      final data = rawData is Map ? Map<String, dynamic>.from(rawData) : const <String, dynamic>{};
+      final act = parseNotificationResponse(
+        actionId: msg['actionId'] as String?,
+        payload: msg['payload'] as String?,
+        input: msg['input'] as String?,
+        data: data,
+      );
+      _handleAction(act);
+    });
+  }
+
   static Future<void> init() async {
     if (_ready) return;
+    _registerBgPort();
     try {
-      await _plugin.initialize(
+      final ok = await _plugin.initialize(
         settings: InitializationSettings(
           android: const AndroidInitializationSettings('@drawable/ic_stat_burrow'),
           linux: const LinuxInitializationSettings(defaultActionName: 'Открыть'),
@@ -124,7 +161,9 @@ class Notifications {
           ),
         ),
         onDidReceiveNotificationResponse: _handleResponse,
+        onDidReceiveBackgroundNotificationResponse: notificationTapBackground,
       );
+      if (ok == false) return;
       _ready = true;
     } catch (e) {
       // Нет службы уведомлений (Linux без D-Bus, тесты) — живём без них.
@@ -157,6 +196,10 @@ class Notifications {
 
   static void _handleResponse(NotificationResponse r) {
     final act = parseNotificationResponse(actionId: r.actionId, payload: r.payload, input: r.input, data: r.data);
+    _handleAction(act);
+  }
+
+  static void _handleAction(NotifAction? act) {
     switch (act) {
       case OpenChatAction(:final target):
         unawaited(DesktopTray.showWindow());

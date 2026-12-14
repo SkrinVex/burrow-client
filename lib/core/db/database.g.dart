@@ -2046,6 +2046,21 @@ class $MessagesTable extends Messages
     ),
     defaultValue: const Constant(false),
   );
+  static const VerificationMeta _anonymousForwardMeta = const VerificationMeta(
+    'anonymousForward',
+  );
+  @override
+  late final GeneratedColumn<bool> anonymousForward = GeneratedColumn<bool>(
+    'anonymous_forward',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("anonymous_forward" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     accountId,
@@ -2070,6 +2085,7 @@ class $MessagesTable extends Messages
     forwardedFrom,
     forwardMetaJson,
     hideForwardSender,
+    anonymousForward,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -2244,6 +2260,15 @@ class $MessagesTable extends Messages
         ),
       );
     }
+    if (data.containsKey('anonymous_forward')) {
+      context.handle(
+        _anonymousForwardMeta,
+        anonymousForward.isAcceptableOrUnknown(
+          data['anonymous_forward']!,
+          _anonymousForwardMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -2341,6 +2366,10 @@ class $MessagesTable extends Messages
         DriftSqlType.bool,
         data['${effectivePrefix}hide_forward_sender'],
       )!,
+      anonymousForward: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}anonymous_forward'],
+      )!,
     );
   }
 
@@ -2373,6 +2402,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
   final String? forwardedFrom;
   final String? forwardMetaJson;
   final bool hideForwardSender;
+  final bool anonymousForward;
   const MessageRow({
     required this.accountId,
     required this.clientMsgId,
@@ -2396,6 +2426,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
     this.forwardedFrom,
     this.forwardMetaJson,
     required this.hideForwardSender,
+    required this.anonymousForward,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -2436,6 +2467,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
       map['forward_meta_json'] = Variable<String>(forwardMetaJson);
     }
     map['hide_forward_sender'] = Variable<bool>(hideForwardSender);
+    map['anonymous_forward'] = Variable<bool>(anonymousForward);
     return map;
   }
 
@@ -2475,6 +2507,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
           ? const Value.absent()
           : Value(forwardMetaJson),
       hideForwardSender: Value(hideForwardSender),
+      anonymousForward: Value(anonymousForward),
     );
   }
 
@@ -2506,6 +2539,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
       forwardedFrom: serializer.fromJson<String?>(json['forwardedFrom']),
       forwardMetaJson: serializer.fromJson<String?>(json['forwardMetaJson']),
       hideForwardSender: serializer.fromJson<bool>(json['hideForwardSender']),
+      anonymousForward: serializer.fromJson<bool>(json['anonymousForward']),
     );
   }
   @override
@@ -2534,6 +2568,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
       'forwardedFrom': serializer.toJson<String?>(forwardedFrom),
       'forwardMetaJson': serializer.toJson<String?>(forwardMetaJson),
       'hideForwardSender': serializer.toJson<bool>(hideForwardSender),
+      'anonymousForward': serializer.toJson<bool>(anonymousForward),
     };
   }
 
@@ -2560,6 +2595,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
     Value<String?> forwardedFrom = const Value.absent(),
     Value<String?> forwardMetaJson = const Value.absent(),
     bool? hideForwardSender,
+    bool? anonymousForward,
   }) => MessageRow(
     accountId: accountId ?? this.accountId,
     clientMsgId: clientMsgId ?? this.clientMsgId,
@@ -2587,6 +2623,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
         ? forwardMetaJson.value
         : this.forwardMetaJson,
     hideForwardSender: hideForwardSender ?? this.hideForwardSender,
+    anonymousForward: anonymousForward ?? this.anonymousForward,
   );
   MessageRow copyWithCompanion(MessagesCompanion data) {
     return MessageRow(
@@ -2624,6 +2661,9 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
       hideForwardSender: data.hideForwardSender.present
           ? data.hideForwardSender.value
           : this.hideForwardSender,
+      anonymousForward: data.anonymousForward.present
+          ? data.anonymousForward.value
+          : this.anonymousForward,
     );
   }
 
@@ -2651,7 +2691,8 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
           ..write('voiceListened: $voiceListened, ')
           ..write('forwardedFrom: $forwardedFrom, ')
           ..write('forwardMetaJson: $forwardMetaJson, ')
-          ..write('hideForwardSender: $hideForwardSender')
+          ..write('hideForwardSender: $hideForwardSender, ')
+          ..write('anonymousForward: $anonymousForward')
           ..write(')'))
         .toString();
   }
@@ -2680,6 +2721,7 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
     forwardedFrom,
     forwardMetaJson,
     hideForwardSender,
+    anonymousForward,
   ]);
   @override
   bool operator ==(Object other) =>
@@ -2706,7 +2748,8 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
           other.voiceListened == this.voiceListened &&
           other.forwardedFrom == this.forwardedFrom &&
           other.forwardMetaJson == this.forwardMetaJson &&
-          other.hideForwardSender == this.hideForwardSender);
+          other.hideForwardSender == this.hideForwardSender &&
+          other.anonymousForward == this.anonymousForward);
 }
 
 class MessagesCompanion extends UpdateCompanion<MessageRow> {
@@ -2732,6 +2775,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
   final Value<String?> forwardedFrom;
   final Value<String?> forwardMetaJson;
   final Value<bool> hideForwardSender;
+  final Value<bool> anonymousForward;
   final Value<int> rowid;
   const MessagesCompanion({
     this.accountId = const Value.absent(),
@@ -2756,6 +2800,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     this.forwardedFrom = const Value.absent(),
     this.forwardMetaJson = const Value.absent(),
     this.hideForwardSender = const Value.absent(),
+    this.anonymousForward = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   MessagesCompanion.insert({
@@ -2781,6 +2826,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     this.forwardedFrom = const Value.absent(),
     this.forwardMetaJson = const Value.absent(),
     this.hideForwardSender = const Value.absent(),
+    this.anonymousForward = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : accountId = Value(accountId),
        clientMsgId = Value(clientMsgId),
@@ -2812,6 +2858,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     Expression<String>? forwardedFrom,
     Expression<String>? forwardMetaJson,
     Expression<bool>? hideForwardSender,
+    Expression<bool>? anonymousForward,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -2837,6 +2884,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
       if (forwardedFrom != null) 'forwarded_from': forwardedFrom,
       if (forwardMetaJson != null) 'forward_meta_json': forwardMetaJson,
       if (hideForwardSender != null) 'hide_forward_sender': hideForwardSender,
+      if (anonymousForward != null) 'anonymous_forward': anonymousForward,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -2864,6 +2912,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     Value<String?>? forwardedFrom,
     Value<String?>? forwardMetaJson,
     Value<bool>? hideForwardSender,
+    Value<bool>? anonymousForward,
     Value<int>? rowid,
   }) {
     return MessagesCompanion(
@@ -2889,6 +2938,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
       forwardedFrom: forwardedFrom ?? this.forwardedFrom,
       forwardMetaJson: forwardMetaJson ?? this.forwardMetaJson,
       hideForwardSender: hideForwardSender ?? this.hideForwardSender,
+      anonymousForward: anonymousForward ?? this.anonymousForward,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -2962,6 +3012,9 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     if (hideForwardSender.present) {
       map['hide_forward_sender'] = Variable<bool>(hideForwardSender.value);
     }
+    if (anonymousForward.present) {
+      map['anonymous_forward'] = Variable<bool>(anonymousForward.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -2993,6 +3046,7 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
           ..write('forwardedFrom: $forwardedFrom, ')
           ..write('forwardMetaJson: $forwardMetaJson, ')
           ..write('hideForwardSender: $hideForwardSender, ')
+          ..write('anonymousForward: $anonymousForward, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -3107,6 +3161,21 @@ class $OutboxTable extends Outbox with TableInfo<$OutboxTable, OutboxRow> {
     ),
     defaultValue: const Constant(false),
   );
+  static const VerificationMeta _anonymousForwardMeta = const VerificationMeta(
+    'anonymousForward',
+  );
+  @override
+  late final GeneratedColumn<bool> anonymousForward = GeneratedColumn<bool>(
+    'anonymous_forward',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("anonymous_forward" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     accountId,
@@ -3118,6 +3187,7 @@ class $OutboxTable extends Outbox with TableInfo<$OutboxTable, OutboxRow> {
     nextAttemptAt,
     forwardedFrom,
     hideForwardSender,
+    anonymousForward,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -3205,6 +3275,15 @@ class $OutboxTable extends Outbox with TableInfo<$OutboxTable, OutboxRow> {
         ),
       );
     }
+    if (data.containsKey('anonymous_forward')) {
+      context.handle(
+        _anonymousForwardMeta,
+        anonymousForward.isAcceptableOrUnknown(
+          data['anonymous_forward']!,
+          _anonymousForwardMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -3250,6 +3329,10 @@ class $OutboxTable extends Outbox with TableInfo<$OutboxTable, OutboxRow> {
         DriftSqlType.bool,
         data['${effectivePrefix}hide_forward_sender'],
       )!,
+      anonymousForward: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}anonymous_forward'],
+      )!,
     );
   }
 
@@ -3269,6 +3352,7 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
   final int nextAttemptAt;
   final String? forwardedFrom;
   final bool hideForwardSender;
+  final bool anonymousForward;
   const OutboxRow({
     required this.accountId,
     required this.clientMsgId,
@@ -3279,6 +3363,7 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
     required this.nextAttemptAt,
     this.forwardedFrom,
     required this.hideForwardSender,
+    required this.anonymousForward,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -3296,6 +3381,7 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
       map['forwarded_from'] = Variable<String>(forwardedFrom);
     }
     map['hide_forward_sender'] = Variable<bool>(hideForwardSender);
+    map['anonymous_forward'] = Variable<bool>(anonymousForward);
     return map;
   }
 
@@ -3314,6 +3400,7 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
           ? const Value.absent()
           : Value(forwardedFrom),
       hideForwardSender: Value(hideForwardSender),
+      anonymousForward: Value(anonymousForward),
     );
   }
 
@@ -3332,6 +3419,7 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
       nextAttemptAt: serializer.fromJson<int>(json['nextAttemptAt']),
       forwardedFrom: serializer.fromJson<String?>(json['forwardedFrom']),
       hideForwardSender: serializer.fromJson<bool>(json['hideForwardSender']),
+      anonymousForward: serializer.fromJson<bool>(json['anonymousForward']),
     );
   }
   @override
@@ -3347,6 +3435,7 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
       'nextAttemptAt': serializer.toJson<int>(nextAttemptAt),
       'forwardedFrom': serializer.toJson<String?>(forwardedFrom),
       'hideForwardSender': serializer.toJson<bool>(hideForwardSender),
+      'anonymousForward': serializer.toJson<bool>(anonymousForward),
     };
   }
 
@@ -3360,6 +3449,7 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
     int? nextAttemptAt,
     Value<String?> forwardedFrom = const Value.absent(),
     bool? hideForwardSender,
+    bool? anonymousForward,
   }) => OutboxRow(
     accountId: accountId ?? this.accountId,
     clientMsgId: clientMsgId ?? this.clientMsgId,
@@ -3372,6 +3462,7 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
         ? forwardedFrom.value
         : this.forwardedFrom,
     hideForwardSender: hideForwardSender ?? this.hideForwardSender,
+    anonymousForward: anonymousForward ?? this.anonymousForward,
   );
   OutboxRow copyWithCompanion(OutboxCompanion data) {
     return OutboxRow(
@@ -3392,6 +3483,9 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
       hideForwardSender: data.hideForwardSender.present
           ? data.hideForwardSender.value
           : this.hideForwardSender,
+      anonymousForward: data.anonymousForward.present
+          ? data.anonymousForward.value
+          : this.anonymousForward,
     );
   }
 
@@ -3406,7 +3500,8 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
           ..write('attempts: $attempts, ')
           ..write('nextAttemptAt: $nextAttemptAt, ')
           ..write('forwardedFrom: $forwardedFrom, ')
-          ..write('hideForwardSender: $hideForwardSender')
+          ..write('hideForwardSender: $hideForwardSender, ')
+          ..write('anonymousForward: $anonymousForward')
           ..write(')'))
         .toString();
   }
@@ -3422,6 +3517,7 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
     nextAttemptAt,
     forwardedFrom,
     hideForwardSender,
+    anonymousForward,
   );
   @override
   bool operator ==(Object other) =>
@@ -3435,7 +3531,8 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
           other.attempts == this.attempts &&
           other.nextAttemptAt == this.nextAttemptAt &&
           other.forwardedFrom == this.forwardedFrom &&
-          other.hideForwardSender == this.hideForwardSender);
+          other.hideForwardSender == this.hideForwardSender &&
+          other.anonymousForward == this.anonymousForward);
 }
 
 class OutboxCompanion extends UpdateCompanion<OutboxRow> {
@@ -3448,6 +3545,7 @@ class OutboxCompanion extends UpdateCompanion<OutboxRow> {
   final Value<int> nextAttemptAt;
   final Value<String?> forwardedFrom;
   final Value<bool> hideForwardSender;
+  final Value<bool> anonymousForward;
   final Value<int> rowid;
   const OutboxCompanion({
     this.accountId = const Value.absent(),
@@ -3459,6 +3557,7 @@ class OutboxCompanion extends UpdateCompanion<OutboxRow> {
     this.nextAttemptAt = const Value.absent(),
     this.forwardedFrom = const Value.absent(),
     this.hideForwardSender = const Value.absent(),
+    this.anonymousForward = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   OutboxCompanion.insert({
@@ -3471,6 +3570,7 @@ class OutboxCompanion extends UpdateCompanion<OutboxRow> {
     this.nextAttemptAt = const Value.absent(),
     this.forwardedFrom = const Value.absent(),
     this.hideForwardSender = const Value.absent(),
+    this.anonymousForward = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : accountId = Value(accountId),
        clientMsgId = Value(clientMsgId),
@@ -3486,6 +3586,7 @@ class OutboxCompanion extends UpdateCompanion<OutboxRow> {
     Expression<int>? nextAttemptAt,
     Expression<String>? forwardedFrom,
     Expression<bool>? hideForwardSender,
+    Expression<bool>? anonymousForward,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -3498,6 +3599,7 @@ class OutboxCompanion extends UpdateCompanion<OutboxRow> {
       if (nextAttemptAt != null) 'next_attempt_at': nextAttemptAt,
       if (forwardedFrom != null) 'forwarded_from': forwardedFrom,
       if (hideForwardSender != null) 'hide_forward_sender': hideForwardSender,
+      if (anonymousForward != null) 'anonymous_forward': anonymousForward,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -3512,6 +3614,7 @@ class OutboxCompanion extends UpdateCompanion<OutboxRow> {
     Value<int>? nextAttemptAt,
     Value<String?>? forwardedFrom,
     Value<bool>? hideForwardSender,
+    Value<bool>? anonymousForward,
     Value<int>? rowid,
   }) {
     return OutboxCompanion(
@@ -3524,6 +3627,7 @@ class OutboxCompanion extends UpdateCompanion<OutboxRow> {
       nextAttemptAt: nextAttemptAt ?? this.nextAttemptAt,
       forwardedFrom: forwardedFrom ?? this.forwardedFrom,
       hideForwardSender: hideForwardSender ?? this.hideForwardSender,
+      anonymousForward: anonymousForward ?? this.anonymousForward,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -3558,6 +3662,9 @@ class OutboxCompanion extends UpdateCompanion<OutboxRow> {
     if (hideForwardSender.present) {
       map['hide_forward_sender'] = Variable<bool>(hideForwardSender.value);
     }
+    if (anonymousForward.present) {
+      map['anonymous_forward'] = Variable<bool>(anonymousForward.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -3576,6 +3683,7 @@ class OutboxCompanion extends UpdateCompanion<OutboxRow> {
           ..write('nextAttemptAt: $nextAttemptAt, ')
           ..write('forwardedFrom: $forwardedFrom, ')
           ..write('hideForwardSender: $hideForwardSender, ')
+          ..write('anonymousForward: $anonymousForward, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -5650,6 +5758,7 @@ typedef $$MessagesTableCreateCompanionBuilder = MessagesCompanion Function({
   Value<String?> forwardedFrom,
   Value<String?> forwardMetaJson,
   Value<bool> hideForwardSender,
+  Value<bool> anonymousForward,
   Value<int> rowid,
 });
 typedef $$MessagesTableUpdateCompanionBuilder = MessagesCompanion Function({
@@ -5675,6 +5784,7 @@ typedef $$MessagesTableUpdateCompanionBuilder = MessagesCompanion Function({
   Value<String?> forwardedFrom,
   Value<String?> forwardMetaJson,
   Value<bool> hideForwardSender,
+  Value<bool> anonymousForward,
   Value<int> rowid,
 });
 
@@ -5794,6 +5904,11 @@ class $$MessagesTableFilterComposer
 
   ColumnFilters<bool> get hideForwardSender => $composableBuilder(
     column: $table.hideForwardSender,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get anonymousForward => $composableBuilder(
+    column: $table.anonymousForward,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -5916,6 +6031,11 @@ class $$MessagesTableOrderingComposer
     column: $table.hideForwardSender,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<bool> get anonymousForward => $composableBuilder(
+    column: $table.anonymousForward,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$MessagesTableAnnotationComposer
@@ -6004,6 +6124,11 @@ class $$MessagesTableAnnotationComposer
     column: $table.hideForwardSender,
     builder: (column) => column,
   );
+
+  GeneratedColumn<bool> get anonymousForward => $composableBuilder(
+    column: $table.anonymousForward,
+    builder: (column) => column,
+  );
 }
 
 class $$MessagesTableTableManager
@@ -6059,6 +6184,7 @@ class $$MessagesTableTableManager
                 Value<String?> forwardedFrom = const Value.absent(),
                 Value<String?> forwardMetaJson = const Value.absent(),
                 Value<bool> hideForwardSender = const Value.absent(),
+                Value<bool> anonymousForward = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => MessagesCompanion(
                 accountId: accountId,
@@ -6083,6 +6209,7 @@ class $$MessagesTableTableManager
                 forwardedFrom: forwardedFrom,
                 forwardMetaJson: forwardMetaJson,
                 hideForwardSender: hideForwardSender,
+                anonymousForward: anonymousForward,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -6109,6 +6236,7 @@ class $$MessagesTableTableManager
                 Value<String?> forwardedFrom = const Value.absent(),
                 Value<String?> forwardMetaJson = const Value.absent(),
                 Value<bool> hideForwardSender = const Value.absent(),
+                Value<bool> anonymousForward = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => MessagesCompanion.insert(
                 accountId: accountId,
@@ -6133,6 +6261,7 @@ class $$MessagesTableTableManager
                 forwardedFrom: forwardedFrom,
                 forwardMetaJson: forwardMetaJson,
                 hideForwardSender: hideForwardSender,
+                anonymousForward: anonymousForward,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
@@ -6176,6 +6305,7 @@ typedef $$OutboxTableCreateCompanionBuilder = OutboxCompanion Function({
   Value<int> nextAttemptAt,
   Value<String?> forwardedFrom,
   Value<bool> hideForwardSender,
+  Value<bool> anonymousForward,
   Value<int> rowid,
 });
 typedef $$OutboxTableUpdateCompanionBuilder = OutboxCompanion Function({
@@ -6188,6 +6318,7 @@ typedef $$OutboxTableUpdateCompanionBuilder = OutboxCompanion Function({
   Value<int> nextAttemptAt,
   Value<String?> forwardedFrom,
   Value<bool> hideForwardSender,
+  Value<bool> anonymousForward,
   Value<int> rowid,
 });
 
@@ -6242,6 +6373,11 @@ class $$OutboxTableFilterComposer
 
   ColumnFilters<bool> get hideForwardSender => $composableBuilder(
     column: $table.hideForwardSender,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get anonymousForward => $composableBuilder(
+    column: $table.anonymousForward,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -6299,6 +6435,11 @@ class $$OutboxTableOrderingComposer
     column: $table.hideForwardSender,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<bool> get anonymousForward => $composableBuilder(
+    column: $table.anonymousForward,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$OutboxTableAnnotationComposer
@@ -6344,6 +6485,11 @@ class $$OutboxTableAnnotationComposer
     column: $table.hideForwardSender,
     builder: (column) => column,
   );
+
+  GeneratedColumn<bool> get anonymousForward => $composableBuilder(
+    column: $table.anonymousForward,
+    builder: (column) => column,
+  );
 }
 
 class $$OutboxTableTableManager
@@ -6383,6 +6529,7 @@ class $$OutboxTableTableManager
                 Value<int> nextAttemptAt = const Value.absent(),
                 Value<String?> forwardedFrom = const Value.absent(),
                 Value<bool> hideForwardSender = const Value.absent(),
+                Value<bool> anonymousForward = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => OutboxCompanion(
                 accountId: accountId,
@@ -6394,6 +6541,7 @@ class $$OutboxTableTableManager
                 nextAttemptAt: nextAttemptAt,
                 forwardedFrom: forwardedFrom,
                 hideForwardSender: hideForwardSender,
+                anonymousForward: anonymousForward,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -6407,6 +6555,7 @@ class $$OutboxTableTableManager
                 Value<int> nextAttemptAt = const Value.absent(),
                 Value<String?> forwardedFrom = const Value.absent(),
                 Value<bool> hideForwardSender = const Value.absent(),
+                Value<bool> anonymousForward = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => OutboxCompanion.insert(
                 accountId: accountId,
@@ -6418,6 +6567,7 @@ class $$OutboxTableTableManager
                 nextAttemptAt: nextAttemptAt,
                 forwardedFrom: forwardedFrom,
                 hideForwardSender: hideForwardSender,
+                anonymousForward: anonymousForward,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

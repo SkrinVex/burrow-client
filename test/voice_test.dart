@@ -222,7 +222,8 @@ void main() {
       await pumpEventQueue();
       expect(p.current, isNull);
       expect(p.playing, isFalse);
-      expect(backend.stopCalls, 1);
+      // 1-й stop при переключении с k1 на k2, 2-й — после завершения k2.
+      expect(backend.stopCalls, 2);
 
       // Ошибка при воспроизведении: статус сбрасывается, повторный resume переигрывает с текущей позиции.
       await p.play(t1);
@@ -302,6 +303,51 @@ void main() {
       await p.play(incoming);
       expect(heardTracks, ['peer-key']);
       expect(p.heard, contains('peer-key'));
+    });
+
+    test('сбрасывает прошлый трек до загрузки, игнорирует seek при loading и не автопереключает audio-файл', () async {
+      final p = VoicePlayer.instance;
+      final t1 = track('k1');
+      final slow = Completer<File?>();
+      await p.play(t1);
+      final initialStops = backend.stopCalls;
+
+      p.resolveFile = (_) => slow.future;
+      final nextCall = p.play(track('k2'));
+      expect(p.loading, isTrue);
+      expect(backend.stopCalls, greaterThan(initialStops));
+
+      // seek во время loading не меняет позицию.
+      final posBeforeSeek = p.position;
+      await p.seek(0.75);
+      expect(p.position, posBeforeSeek);
+
+      await p.pause();
+      slow.complete(File('${tmp.path}/m_k2'));
+      await nextCall;
+
+      // autoAdvance: false останавливается без вызова nextTrack.
+      var nextAsked = false;
+      p.nextTrack = (_) async {
+        nextAsked = true;
+        return t1;
+      };
+      p.resolveFile = (t) async => File('${tmp.path}/${t.mediaId}');
+      const audioFileTrack = VoiceTrack(
+        accountId: 'a',
+        chatId: 'c1',
+        messageKey: 'file-1',
+        mine: true,
+        autoAdvance: false,
+        mediaId: 'm_k1',
+        createdAt: 5000,
+        durationMs: 3000,
+      );
+      await p.play(audioFileTrack);
+      backend.onComplete?.call();
+      await pumpEventQueue();
+      expect(nextAsked, isFalse);
+      expect(p.current, isNull);
     });
   });
 

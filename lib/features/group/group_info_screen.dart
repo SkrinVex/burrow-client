@@ -299,7 +299,6 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
                         if (preview.isNotEmpty) ...[
                           const SizedBox(width: 6),
                           Flexible(
-                            flex: 0,
                             child: MemberTagBadge(tag: preview, colorHex: color),
                           ),
                         ],
@@ -765,7 +764,6 @@ class _MemberTile extends ConsumerWidget {
           if (m.tag.isNotEmpty) ...[
             const SizedBox(width: 6),
             Flexible(
-              flex: 0,
               child: MemberTagBadge(tag: m.tag, colorHex: m.tagColor, compact: true),
             ),
           ],

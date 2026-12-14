@@ -1,8 +1,10 @@
 import 'dart:convert';
 
 import 'package:burrow/app/theme.dart';
+import 'package:burrow/core/api/api_client.dart';
 import 'package:burrow/core/api/models.dart';
 import 'package:burrow/core/db/database.dart';
+import 'package:burrow/core/sync/sync_engine.dart';
 import 'package:burrow/features/chat/message_bubble.dart';
 import 'package:burrow/features/forward/chat_picker_sheet.dart';
 import 'package:drift/drift.dart' show Value;
@@ -37,7 +39,17 @@ MessageRow _msg({
   forwardedFrom: forwardedFrom,
   forwardMetaJson: forwardMetaJson,
   hideForwardSender: false,
+  anonymousForward: false,
 );
+
+class _StubSavedApi extends ApiClient {
+  _StubSavedApi(this.savedChat) : super(apiBase: 'http://localhost');
+
+  final Chat savedChat;
+
+  @override
+  Future<List<Chat>> chats() async => [savedChat];
+}
 
 void main() {
   test('ForwardInfo и Message корректно разбирают атрибуцию пересылки', () {
@@ -131,7 +143,7 @@ void main() {
     });
   });
 
-  testWidgets('showForwardPickerSheet показывает Избранное наверху и скрывает read-only каналы', (t) async {
+  testWidgets('showForwardPickerSheet показывает живое превью и 3 режима пересылки', (t) async {
     final db = AppDatabase(NativeDatabase.memory());
     addTearDown(db.close);
 
@@ -198,17 +210,98 @@ void main() {
     expect(find.text('Рабочая группа'), findsOneWidget);
     expect(find.text('Мой канал'), findsOneWidget);
     expect(find.text('Чужой канал'), findsNothing);
+    // Живой предпросмотр показывает плашку с именем автора по умолчанию.
+    expect(find.text('Переслано от @bob:test.local'), findsOneWidget);
+
+    // Снимаем «Показывать имя отправителя» -> остаётся плашка «Переслано» (anonymousForward).
+    await t.tap(find.text('Показывать имя отправителя'));
+    await t.pump();
+    expect(find.text('Переслано'), findsOneWidget);
 
     await t.tap(find.text('Избранное'));
-    await t.pump();
-    await t.tap(find.text('Скрыть имя отправителя'));
     await t.pump();
     await t.tap(find.text('Переслать'));
     await t.pumpAndSettle();
 
     expect(result, isNotNull);
-    expect(result!.hideSender, isTrue);
+    expect(result!.showForwarded, isTrue);
+    expect(result!.showSenderName, isFalse);
+    expect(result!.anonymousForward, isTrue);
+    expect(result!.hideSender, isFalse);
     expect(result!.targets.single.id, virtualSavedChatId);
+
+    // Снимаем «Показывать, что переслано» -> плашка в превью исчезает, возвращается hideSender: true.
+    await t.tap(find.text('Выбрать'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Показывать, что переслано'));
+    await t.pump();
+    expect(find.text('Переслано'), findsNothing);
+    await t.tap(find.text('Рабочая группа'));
+    await t.pump();
+    await t.tap(find.text('Переслать'));
+    await t.pumpAndSettle();
+    expect(result!.hideSender, isTrue);
+    expect(result!.anonymousForward, isFalse);
+  });
+
+  test('resolveTargetChatId кэширует Избранное в базе через engine.ensureChatCached', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final savedChat = Chat(
+      id: 'srv-saved-1',
+      type: 'saved',
+      title: 'Избранное',
+      lastChatSeq: 0,
+      readUpTo: 0,
+      unread: 0,
+      unreadMentions: 0,
+      pinned: false,
+      archived: false,
+      role: 'owner',
+      createdAt: 1000,
+    );
+    final api = _StubSavedApi(savedChat);
+    final engine = SyncEngine(
+      api: api,
+      db: db,
+      account: const AccountInfo(
+        id: 'acc',
+        userId: 'u1',
+        username: 'alice',
+        domain: 'test.local',
+        apiBase: 'http://localhost',
+        token: 't',
+        deviceId: 'd',
+      ),
+    );
+    final virtual = ChatRow(
+      accountId: 'acc',
+      id: virtualSavedChatId,
+      type: 'saved',
+      title: 'Избранное',
+      lastChatSeq: 0,
+      readUpTo: 0,
+      peerReadUpTo: 0,
+      unread: 0,
+      unreadMentions: 0,
+      pinned: false,
+      role: 'owner',
+      lastText: '',
+      lastAt: 0,
+      about: '',
+      memberCount: 1,
+      mutedUntil: 0,
+      archived: false,
+      myTag: '',
+      myTagColor: '',
+      myPrivilegesJson: '[]',
+    );
+    final resolvedId = await resolveTargetChatId(virtual, api, engine: engine, myUsername: 'alice');
+    expect(resolvedId, 'srv-saved-1');
+    final row = await db.savedChat('acc');
+    expect(row, isNotNull);
+    expect(row!.type, 'saved');
+    expect(row.id, 'srv-saved-1');
   });
 
   test('describeIncomingShare формирует читаемую сводку', () {

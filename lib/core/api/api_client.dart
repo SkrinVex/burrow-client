@@ -22,6 +22,7 @@ abstract interface class BurrowApi {
     String? replyTo,
     String? forwardedFrom,
     bool hideForwardSender = false,
+    bool anonymousForward = false,
   });
   Future<void> markRead(String chatId, int upTo);
   Future<Message> edit(String messageId, String text, {LinkPreview? preview});
@@ -481,8 +482,11 @@ class ApiClient implements BurrowApi {
     String? replyTo,
     String? forwardedFrom,
     bool hideForwardSender = false,
+    bool anonymousForward = false,
   }) => _call(() async {
     final canForward = forwardedFrom != null && await supports(ServerFeatures.messageForward);
+    final canAnon = canForward && await supports(ServerFeatures.messageForwardAnonymous);
+    final hideOnOldServer = anonymousForward && !canAnon;
     final r = await _dio.post<Map<String, dynamic>>(
       '/chats/${_seg(chatId)}/messages',
       data: {
@@ -490,7 +494,8 @@ class ApiClient implements BurrowApi {
         'content': await _gated(content.toJson()),
         'reply_to': ?replyTo,
         if (canForward) 'forwarded_from': forwardedFrom,
-        if (canForward && hideForwardSender) 'hide_forward_sender': true,
+        if (canForward && (hideForwardSender || hideOnOldServer)) 'hide_forward_sender': true,
+        if (canForward && canAnon && anonymousForward && !hideForwardSender) 'anonymous_forward': true,
       },
     );
     return Message.fromJson(r.data!);

@@ -2,6 +2,7 @@ import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kPrimaryMouseButton;
 import 'package:flutter/scheduler.dart' show Ticker;
 
 import 'package:material_ui/material_ui.dart';
@@ -556,6 +557,11 @@ class HoldMic extends StatefulWidget {
     required this.onUp,
     required this.onCancelPointer,
     this.lockAt = 90,
+    this.icon = Icons.mic_rounded,
+    this.idleSemanticLabel = 'Записать голосовое: удерживайте',
+    this.lockedSemanticLabel = 'Отправить голосовое',
+    this.showOverlay = true,
+    this.tooltip,
   });
 
   final VoiceRecorder recorder;
@@ -567,6 +573,11 @@ class HoldMic extends StatefulWidget {
   final VoidCallback onUp;
   final VoidCallback onCancelPointer;
   final double lockAt;
+  final IconData icon;
+  final String idleSemanticLabel;
+  final String lockedSemanticLabel;
+  final bool showOverlay;
+  final String? tooltip;
 
   @override
   State<HoldMic> createState() => _HoldMicState();
@@ -578,6 +589,7 @@ class _HoldMicState extends State<HoldMic> with SingleTickerProviderStateMixin {
   late final Ticker _ticker = createTicker(_tick);
   final _level = ValueNotifier<double>(0);
   Offset? _start;
+  int? _pointer;
   Duration _last = Duration.zero;
 
   void _tick(Duration t) {
@@ -591,7 +603,7 @@ class _HoldMicState extends State<HoldMic> with SingleTickerProviderStateMixin {
   void didUpdateWidget(HoldMic old) {
     super.didUpdateWidget(old);
     // Показывать/прятать Overlay во время сборки кадра нельзя — после кадра.
-    if (old.holding != widget.holding || old.locked != widget.locked) {
+    if (old.holding != widget.holding || old.locked != widget.locked || old.showOverlay != widget.showOverlay) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _sync());
     }
   }
@@ -604,7 +616,7 @@ class _HoldMicState extends State<HoldMic> with SingleTickerProviderStateMixin {
 
   void _sync() {
     if (!mounted) return;
-    final show = widget.holding && !widget.locked;
+    final show = widget.showOverlay && widget.holding && !widget.locked;
     if (show && !_portal.isShowing) {
       _portal.show();
       _last = Duration.zero;
@@ -626,45 +638,57 @@ class _HoldMicState extends State<HoldMic> with SingleTickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     final s = Theme.of(context).colorScheme;
+    final hideCircle = widget.holding && widget.showOverlay && !widget.locked;
     final button = Container(
       width: 52,
       height: 52,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: widget.locked ? s.primary : (widget.holding ? Colors.transparent : s.secondaryContainer),
+        color: widget.locked ? s.primary : (hideCircle ? Colors.transparent : s.secondaryContainer),
       ),
       child: Icon(
-        widget.locked ? Icons.arrow_upward_rounded : Icons.mic_rounded,
+        widget.locked ? Icons.arrow_upward_rounded : widget.icon,
         size: widget.locked ? 24 : 26,
-        color: widget.locked ? s.onPrimary : (widget.holding ? Colors.transparent : s.onSecondaryContainer),
-        semanticLabel: widget.locked ? 'Отправить голосовое' : 'Записать голосовое: удерживайте',
+        color: widget.locked ? s.onPrimary : (hideCircle ? Colors.transparent : s.onSecondaryContainer),
+        semanticLabel: widget.locked ? widget.lockedSemanticLabel : widget.idleSemanticLabel,
       ),
+    );
+    final trigger = Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: (e) {
+        if (_pointer != null) return;
+        if (e.kind == PointerDeviceKind.mouse && (e.buttons & kPrimaryMouseButton) == 0) return;
+        _pointer = e.pointer;
+        _start = e.position;
+        widget.onDown();
+      },
+      onPointerMove: (e) {
+        if (e.pointer != _pointer) return;
+        final st = _start;
+        if (st != null) widget.onMove(e.position - st);
+      },
+      onPointerUp: (e) {
+        if (e.pointer != _pointer) return;
+        _pointer = null;
+        _start = null;
+        widget.onUp();
+      },
+      onPointerCancel: (e) {
+        if (e.pointer != _pointer) return;
+        _pointer = null;
+        _start = null;
+        widget.onCancelPointer();
+      },
+      child: MouseRegion(cursor: SystemMouseCursors.click, child: button),
     );
     return CompositedTransformTarget(
       link: _link,
       child: OverlayPortal(
         controller: _portal,
         overlayChildBuilder: (context) => _overlay(context, s),
-        child: Listener(
-          behavior: HitTestBehavior.opaque,
-          onPointerDown: (e) {
-            _start = e.position;
-            widget.onDown();
-          },
-          onPointerMove: (e) {
-            final st = _start;
-            if (st != null) widget.onMove(e.position - st);
-          },
-          onPointerUp: (_) {
-            _start = null;
-            widget.onUp();
-          },
-          onPointerCancel: (_) {
-            _start = null;
-            widget.onCancelPointer();
-          },
-          child: MouseRegion(cursor: SystemMouseCursors.click, child: button),
-        ),
+        child: widget.tooltip == null
+            ? trigger
+            : Tooltip(message: widget.tooltip!, triggerMode: TooltipTriggerMode.manual, child: trigger),
       ),
     );
   }
@@ -738,7 +762,7 @@ class _HoldMicState extends State<HoldMic> with SingleTickerProviderStateMixin {
                               width: 84,
                               height: 84,
                               decoration: BoxDecoration(shape: BoxShape.circle, color: s.primary),
-                              child: Icon(Icons.mic_rounded, size: 34, color: s.onPrimary),
+                              child: Icon(widget.icon, size: 34, color: s.onPrimary),
                             ),
                           ],
                         ),

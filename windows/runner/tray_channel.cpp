@@ -8,21 +8,32 @@
 #include <utility>
 #include <variant>
 
+#include "app_messages.h"
 #include "resource.h"
 
 namespace {
 
-constexpr UINT kTrayCallbackMsg = WM_APP + 101;
-constexpr UINT kTrayRestoreMsg = WM_APP + 102;
 constexpr UINT kTrayIconId = 1;
 constexpr UINT kMenuOpenId = 1001;
 constexpr UINT kMenuQuitId = 1002;
 constexpr DWORD kShareCopyDataMagic = 0x42525753;
 
+bool StartsWithBurrowScheme(const std::string& s) {
+  static constexpr char kScheme[] = "burrow://";
+  static constexpr size_t kLen = sizeof(kScheme) - 1;
+  if (s.size() < kLen) return false;
+  for (size_t i = 0; i < kLen; ++i) {
+    char c = s[i];
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    if (c != kScheme[i]) return false;
+  }
+  return true;
+}
+
 std::vector<std::string> FilterShareArgs(const std::vector<std::string>& args) {
   std::vector<std::string> out;
   for (const auto& s : args) {
-    if (s.rfind("burrow://", 0) == 0 || s.empty()) {
+    if (s.empty() || s[0] == '-' || s[0] == '/' || StartsWithBurrowScheme(s)) {
       continue;
     }
     out.push_back(s);
@@ -304,7 +315,7 @@ std::optional<LRESULT> TrayController::HandleMessage(HWND hwnd, UINT message,
           cds->lpData != nullptr && cds->cbData > 0) {
         std::string raw(static_cast<const char*>(cds->lpData),
                         static_cast<size_t>(cds->cbData));
-        std::vector<std::string> items;
+        std::vector<std::string> raw_items;
         size_t start = 0;
         while (start <= raw.size()) {
           size_t end = raw.find('\n', start);
@@ -312,16 +323,14 @@ std::optional<LRESULT> TrayController::HandleMessage(HWND hwnd, UINT message,
             end = raw.size();
           }
           if (end > start) {
-            std::string one = raw.substr(start, end - start);
-            if (one.rfind("burrow://", 0) != 0) {
-              items.push_back(std::move(one));
-            }
+            raw_items.push_back(raw.substr(start, end - start));
           }
           if (end >= raw.size()) {
             break;
           }
           start = end + 1;
         }
+        const auto items = FilterShareArgs(raw_items);
         if (!items.empty() && share_channel_) {
           flutter::EncodableMap args;
           args[flutter::EncodableValue("paths")] = StringsToList(items);

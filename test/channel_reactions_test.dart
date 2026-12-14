@@ -24,6 +24,7 @@ MessageRow _row() => MessageRow(
   attachments: '[]',
   voiceListened: false,
   hideForwardSender: false,
+  anonymousForward: false,
 );
 
 void main() {

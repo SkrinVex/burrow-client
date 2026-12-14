@@ -139,6 +139,29 @@ class SocialLinksEditorState extends State<SocialLinksEditor> {
   late final List<_Row> _rows = [for (final l in widget.initial) _Row(l.kind, l.value)];
   bool _verifyingAll = false;
 
+  int _verifyAllSeq = 0;
+
+  @override
+  void didUpdateWidget(SocialLinksEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.verifySupported != widget.verifySupported || oldWidget.api != widget.api) {
+      for (final r in _rows) {
+        r.cancelVerify();
+        r.verifySeq++;
+        if (!widget.verifySupported) {
+          r.verifiedKey = null;
+          r.verifyStatus = null;
+          r.verifyReason = '';
+        } else if (r.verifyStatus == 'checking') {
+          r.verifyStatus = null;
+          r.verifyReason = '';
+        }
+      }
+      _verifyAllSeq++;
+      _verifyingAll = false;
+    }
+  }
+
   @override
   void dispose() {
     for (final r in _rows) {
@@ -160,6 +183,7 @@ class SocialLinksEditorState extends State<SocialLinksEditor> {
 
   void _scheduleVerify(_Row r) {
     r.cancelVerify();
+    r.verifySeq++;
     if (!widget.verifySupported || widget.api == null) return;
     final raw = r.text.text;
     if (raw.trim().isEmpty || validateSocial(r.kind, raw) != null) {
@@ -187,6 +211,7 @@ class SocialLinksEditorState extends State<SocialLinksEditor> {
     setState(() {
       r.verifyStatus = 'checking';
       r.verifyReason = '';
+      _listError = null;
     });
     try {
       final results = await api.verifyProfileLinks([link]);
@@ -197,10 +222,20 @@ class SocialLinksEditorState extends State<SocialLinksEditor> {
         r.verifyStatus = res?.status ?? 'unverifiable';
         r.verifyReason = res?.reason ?? '';
       });
+    } on ApiException catch (e) {
+      if (!mounted || !_rows.contains(r) || r.verifySeq != seq) return;
+      final limited = e.code == 'rate_limited';
+      final msg = limited
+          ? (e.message.isNotEmpty ? e.message : 'Слишком много проверок — подождите немного')
+          : 'Не удалось проверить';
+      setState(() {
+        r.verifyStatus = 'unverifiable';
+        r.verifyReason = msg;
+        if (limited) _listError = msg;
+      });
     } catch (_) {
       if (!mounted || !_rows.contains(r) || r.verifySeq != seq) return;
       setState(() {
-        r.verifiedKey = key;
         r.verifyStatus = 'unverifiable';
         r.verifyReason = 'Не удалось проверить';
       });
@@ -226,10 +261,14 @@ class SocialLinksEditorState extends State<SocialLinksEditor> {
       targets.add((r, '${r.kind}\u0000${link.value}', link, seq));
     }
     if (targets.isEmpty) {
-      setState(() {});
+      setState(() => _listError = null);
       return;
     }
-    setState(() => _verifyingAll = true);
+    final allSeq = ++_verifyAllSeq;
+    setState(() {
+      _verifyingAll = true;
+      _listError = null;
+    });
     try {
       final results = await api.verifyProfileLinks([for (final t in targets) t.$3]);
       if (!mounted) return;
@@ -243,18 +282,31 @@ class SocialLinksEditorState extends State<SocialLinksEditor> {
           target.$1.verifyReason = res?.reason ?? '';
         }
       });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      final limited = e.code == 'rate_limited';
+      final msg = limited
+          ? (e.message.isNotEmpty ? e.message : 'Слишком много проверок — подождите немного')
+          : 'Не удалось проверить';
+      setState(() {
+        if (limited) _listError = msg;
+        for (final target in targets) {
+          if (!_rows.contains(target.$1) || target.$1.verifySeq != target.$4) continue;
+          target.$1.verifyStatus = 'unverifiable';
+          target.$1.verifyReason = msg;
+        }
+      });
     } catch (_) {
       if (!mounted) return;
       setState(() {
         for (final target in targets) {
           if (!_rows.contains(target.$1) || target.$1.verifySeq != target.$4) continue;
-          target.$1.verifiedKey = target.$2;
           target.$1.verifyStatus = 'unverifiable';
           target.$1.verifyReason = 'Не удалось проверить';
         }
       });
     } finally {
-      if (mounted) setState(() => _verifyingAll = false);
+      if (mounted && _verifyAllSeq == allSeq) setState(() => _verifyingAll = false);
     }
   }
 
@@ -290,11 +342,14 @@ class SocialLinksEditorState extends State<SocialLinksEditor> {
   Future<void> _changeKind(_Row r) async {
     final kind = await _pickKind(context, current: r.kind);
     if (kind == null || !mounted) return;
+    r.cancelVerify();
+    r.verifySeq++;
     setState(() {
       r.kind = kind;
       r.verifiedKey = null;
       r.verifyStatus = null;
       r.verifyReason = '';
+      _listError = null;
       r.error = r.text.text.trim().isEmpty ? null : validateSocial(kind, r.text.text);
     });
     if (r.text.text.trim().isNotEmpty && r.error == null) {
@@ -356,8 +411,10 @@ class SocialLinksEditorState extends State<SocialLinksEditor> {
                     onChanged: (v) {
                       final curKey = _rowKey(r);
                       setState(() {
+                        _listError = null;
                         if (r.error != null) r.error = validateSocial(r.kind, v);
                         if (r.verifiedKey != curKey) {
+                          r.verifySeq++;
                           r.verifyStatus = null;
                           r.verifyReason = '';
                         }
@@ -383,7 +440,11 @@ class SocialLinksEditorState extends State<SocialLinksEditor> {
                     tooltip: 'Убрать',
                     onPressed: () {
                       r.cancelVerify();
-                      setState(() => _rows.remove(r));
+                      r.verifySeq++;
+                      setState(() {
+                        _listError = null;
+                        _rows.remove(r);
+                      });
                       // Поле ещё на экране до конца кадра — контроллер освобождаем после.
                       WidgetsBinding.instance.addPostFrameCallback((_) => r.text.dispose());
                     },

@@ -760,15 +760,24 @@ class SyncEngine {
       db.messages,
     )..where((r) => r.accountId.equals(_acc) & r.clientMsgId.equals(m.clientMsgId))).getSingleOrNull();
 
-    // Правило 4: опоздавшая старая версия не перетирает новую.
+    // Правило 4: опоздавшая старая версия не перетирает новую; удаление необратимо.
     final stale = existing != null && existing.chatSeq != null && existing.revision > m.revision;
     final status = max(existing?.status ?? MsgStatus.sent, MsgStatus.sent);
     final keep = keepReactions && existing != null;
+    final isDeleted = (existing?.deleted ?? false) || m.deleted;
 
-    final fwdFrom = stale ? existing.forwardedFrom : (m.deleted ? null : m.forwardedFrom);
-    final fwdMetaJson = stale
-        ? existing.forwardMetaJson
-        : (m.deleted || m.forwardInfo == null ? null : jsonEncode(m.forwardInfo!.toJson()));
+    final fwdFrom = isDeleted ? null : (stale ? existing.forwardedFrom : m.forwardedFrom);
+    final fwdMetaJson = isDeleted
+        ? null
+        : (stale ? existing.forwardMetaJson : (m.forwardInfo == null ? null : jsonEncode(m.forwardInfo!.toJson())));
+    final contentJson = isDeleted
+        ? jsonEncode(Content(type: 'system').toJson())
+        : (stale ? existing.content : jsonEncode(m.content.toJson()));
+    final reactionsJson = isDeleted ? '{}' : (keep ? existing.reactions : jsonEncode(m.reactions));
+    final reactedByJson = isDeleted ? '{}' : (keep ? existing.reactedBy : jsonEncode(m.reactedBy));
+    final attachmentsJson = isDeleted
+        ? '[]'
+        : (stale ? existing.attachments : jsonEncode([for (final a in m.attachments) a.toJson()]));
 
     await db
         .into(db.messages)
@@ -784,16 +793,17 @@ class SyncEngine {
             createdAt: m.createdAt,
             editedAt: Value(stale ? existing.editedAt : m.editedAt),
             revision: Value(stale ? existing.revision : m.revision),
-            deleted: Value(stale ? existing.deleted : m.deleted),
-            content: stale ? existing.content : jsonEncode(m.content.toJson()),
-            reactions: keep ? Value(existing.reactions) : Value(jsonEncode(m.reactions)),
+            deleted: Value(isDeleted),
+            content: contentJson,
+            reactions: Value(reactionsJson),
             status: Value(status),
             replyTo: Value(m.replyTo),
             forwardedFrom: Value(fwdFrom),
             forwardMetaJson: Value(fwdMetaJson),
             hideForwardSender: const Value(false),
-            reactedBy: keep ? Value(existing.reactedBy) : Value(jsonEncode(m.reactedBy)),
-            attachments: Value(jsonEncode([for (final a in m.attachments) a.toJson()])),
+            anonymousForward: const Value(false),
+            reactedBy: Value(reactedByJson),
+            attachments: Value(attachmentsJson),
             voiceListened: Value((existing?.voiceListened ?? false) || m.voiceListened),
           ),
         );
@@ -811,7 +821,7 @@ class SyncEngine {
     // повторная доставка и проигрывание журнала после загрузки списка не считаются дважды.
     final isNewForMe =
         fromEvent &&
-        !m.deleted &&
+        !isDeleted &&
         m.senderId != account.userId &&
         m.chatSeq > chat!.lastChatSeq &&
         m.chatSeq > chat.readUpTo;
@@ -820,13 +830,16 @@ class SyncEngine {
     await (db.update(db.chats)..where((c) => c.accountId.equals(_acc) & c.id.equals(m.chatId))).write(
       ChatsCompanion(
         lastChatSeq: Value(max(chat.lastChatSeq, m.chatSeq)),
-        lastText: latest ? Value(_preview(m)) : const Value.absent(),
-        lastAt: latest ? Value(m.createdAt) : const Value.absent(),
-        lastSenderId: latest ? Value(m.senderId) : const Value.absent(),
+        lastText: latest && !isDeleted ? Value(_preview(m)) : const Value.absent(),
+        lastAt: latest && !isDeleted ? Value(m.createdAt) : const Value.absent(),
+        lastSenderId: latest && !isDeleted ? Value(m.senderId) : const Value.absent(),
         unread: isNewForMe ? Value(chat.unread + 1) : const Value.absent(),
         unreadMentions: isNewForMe && mentionsMe ? Value(chat.unreadMentions + 1) : const Value.absent(),
       ),
     );
+    if ((isDeleted && latest) || (!isDeleted && !latest && (keepReactions || chat.lastText.isEmpty))) {
+      await _refreshPreview(m.chatId);
+    }
     if (isNewForMe) {
       if (_txIncoming != null) {
         _txIncoming!.add(m);
@@ -845,7 +858,7 @@ class SyncEngine {
 
   static String _sanitizePreview(String s) => s.replaceAll(_xmlCtrlRe, '').replaceAll('\n', ' ').trim();
 
-  static String _preview(Message m) => m.deleted ? 'Сообщение удалено' : previewOf(m.content, m.attachments);
+  static String _preview(Message m) => m.deleted ? '' : previewOf(m.content, m.attachments);
 
   /// Строка для списка чатов: текст или подпись, иначе — что за вложение (безопасная для XML уведомлений).
   static String previewOf(Content c, List<Attachment> atts) {
@@ -874,6 +887,10 @@ class SyncEngine {
   Future<ChatRow?> _chat(String id) =>
       (db.select(db.chats)..where((c) => c.accountId.equals(_acc) & c.id.equals(id))).getSingleOrNull();
 
+  /// Записать в базу метаданные чата (например, только что открытого «Избранного»)
+  /// до вставки в него исходящих сообщений.
+  Future<void> ensureChatCached(Chat c) => _lock.synchronized(() => db.transaction(() => _upsertChat(c)));
+
   Future<void> _deleteMessage(Map<String, dynamic> d) async {
     final where = db.messages.accountId.equals(_acc) & db.messages.id.equals(d['id'] as String);
     final row = await (db.select(db.messages)..where((_) => where)).getSingleOrNull();
@@ -882,8 +899,13 @@ class SyncEngine {
         MessagesCompanion(
           deleted: const Value(true),
           content: Value(jsonEncode(Content(type: 'system').toJson())),
+          attachments: const Value('[]'),
+          reactions: const Value('{}'),
+          reactedBy: const Value('{}'),
           forwardedFrom: const Value(null),
           forwardMetaJson: const Value(null),
+          hideForwardSender: const Value(false),
+          anonymousForward: const Value(false),
         ),
       );
     } else {
@@ -912,11 +934,20 @@ class SyncEngine {
         deleted.senderId != account.userId &&
         (deleted.chatSeq ?? 0) > chat.readUpTo &&
         !deleted.deleted;
+    var wasMentioned = false;
+    if (wasUnread) {
+      try {
+        final c = Content.fromJson(jsonDecode(deleted.content) as Map<String, dynamic>);
+        wasMentioned = c.entities.any((e) => e.type == 'mention' && e.userId == account.userId);
+      } catch (_) {}
+    }
     await (db.update(db.chats)..where((c) => c.accountId.equals(_acc) & c.id.equals(chatId))).write(
       ChatsCompanion(
         lastText: Value(last == null ? '' : _previewRow(last)),
+        lastAt: Value(last?.createdAt ?? chat.lastAt),
         lastSenderId: Value(last?.senderId),
         unread: wasUnread ? Value(max(0, chat.unread - 1)) : const Value.absent(),
+        unreadMentions: wasMentioned ? Value(max(0, chat.unreadMentions - 1)) : const Value.absent(),
       ),
     );
   }
@@ -1008,6 +1039,7 @@ class SyncEngine {
                 db.messages.accountId.equals(_acc) &
                     db.messages.chatId.equals(chatId) &
                     db.messages.chatSeq.isBiggerThanValue(upTo) &
+                    db.messages.deleted.equals(false) &
                     db.messages.senderId.equals(account.userId).not(),
               ))
             .map((r) => r.read(db.messages.clientMsgId.count()) ?? 0)
@@ -1077,6 +1109,7 @@ class SyncEngine {
     required String toChatId,
     required List<MessageRow> sources,
     bool hideSender = false,
+    bool anonymousForward = false,
     bool hideCaption = false,
     String? comment,
     MediaCache? mediaCache,
@@ -1093,6 +1126,7 @@ class SyncEngine {
         return c != 0 ? c : a.createdAt.compareTo(b.createdAt);
       });
     final canForward = await api.supports(ServerFeatures.messageForward);
+    final anon = !hideSender && anonymousForward;
     for (final src in ordered) {
       if (src.deleted || src.id == null) continue;
       final origContent = Content.fromJson(jsonDecode(src.content) as Map<String, dynamic>);
@@ -1109,24 +1143,28 @@ class SyncEngine {
             : origContent;
         ForwardInfo? optFwd;
         if (!hideSender) {
-          if (src.forwardMetaJson != null) {
-            try {
-              optFwd = ForwardInfo.fromJson(jsonDecode(src.forwardMetaJson!) as Map<String, dynamic>);
-            } catch (_) {}
-          }
-          if (optFwd == null) {
-            final srcChat = await _chat(src.chatId);
-            final isCh = srcChat?.type == 'channel';
-            final knownSender = isCh ? null : await db.knownUser(_acc, src.senderId);
-            optFwd = ForwardInfo(
-              senderId: isCh ? '' : src.senderId,
-              senderName: isCh ? (srcChat?.title ?? 'Канал') : (knownSender?.title ?? src.sender),
-              senderAddress: isCh ? '' : src.sender,
-              chatId: isCh ? src.chatId : '',
-              chatTitle: isCh ? (srcChat?.title ?? '') : '',
-              fromChannel: isCh,
-              date: src.createdAt,
-            );
+          if (anon) {
+            optFwd = ForwardInfo(date: src.createdAt);
+          } else {
+            if (src.forwardMetaJson != null) {
+              try {
+                optFwd = ForwardInfo.fromJson(jsonDecode(src.forwardMetaJson!) as Map<String, dynamic>);
+              } catch (_) {}
+            }
+            if (optFwd == null) {
+              final srcChat = await _chat(src.chatId);
+              final isCh = srcChat?.type == 'channel';
+              final knownSender = isCh ? null : await db.knownUser(_acc, src.senderId);
+              optFwd = ForwardInfo(
+                senderId: isCh ? '' : src.senderId,
+                senderName: isCh ? (srcChat?.title ?? 'Канал') : (knownSender?.title ?? src.sender),
+                senderAddress: isCh ? '' : src.sender,
+                chatId: isCh ? src.chatId : '',
+                chatTitle: isCh ? (srcChat?.title ?? '') : '',
+                fromChannel: isCh,
+                date: src.createdAt,
+              );
+            }
           }
         }
         await _sendContent(
@@ -1135,6 +1173,7 @@ class SyncEngine {
           origAtts,
           forwardedFrom: src.id,
           hideForwardSender: hideSender,
+          anonymousForward: anon,
           optimisticForward: optFwd,
         );
       } else {
@@ -1187,6 +1226,7 @@ class SyncEngine {
     String? replyTo,
     String? forwardedFrom,
     bool hideForwardSender = false,
+    bool anonymousForward = false,
     ForwardInfo? optimisticForward,
   }) async {
     final clientMsgId = _uuid.v7();
@@ -1211,6 +1251,7 @@ class SyncEngine {
                 forwardedFrom: Value(forwardedFrom),
                 forwardMetaJson: Value(hideForwardSender ? null : fwdMetaJson),
                 hideForwardSender: Value(hideForwardSender),
+                anonymousForward: Value(anonymousForward),
                 attachments: Value(jsonEncode([for (final f in files) f.toJson()])),
               ),
             );
@@ -1225,6 +1266,7 @@ class SyncEngine {
                 replyTo: Value(replyTo),
                 forwardedFrom: Value(forwardedFrom),
                 hideForwardSender: Value(hideForwardSender),
+                anonymousForward: Value(anonymousForward),
               ),
             );
         await (db.update(db.chats)..where((c) => c.accountId.equals(_acc) & c.id.equals(chatId))).write(
@@ -1257,6 +1299,7 @@ class SyncEngine {
                 replyTo: Value(m.replyTo),
                 forwardedFrom: Value(m.forwardedFrom),
                 hideForwardSender: Value(m.hideForwardSender),
+                anonymousForward: Value(m.anonymousForward),
               ),
             );
       });
@@ -1317,6 +1360,7 @@ class SyncEngine {
           replyTo: next.replyTo,
           forwardedFrom: next.forwardedFrom,
           hideForwardSender: next.hideForwardSender,
+          anonymousForward: next.anonymousForward,
         );
         await _lock.synchronized(() => db.transaction(() => _upsertMessage(m)));
       } catch (err) {
@@ -1417,6 +1461,7 @@ class SyncEngine {
         for (final m in list) {
           await _upsertMessage(m);
         }
+        if (before == null) await _refreshPreview(chatId);
       }),
     );
     return list.length;

@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:open_filex/open_filex.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../../core/api/models.dart';
 import '../../core/media/media_cache.dart';
@@ -624,6 +625,7 @@ class _AudioFileCard extends StatelessWidget {
     chatId: chatId,
     messageKey: messageKey,
     mine: mine,
+    autoAdvance: false,
     mediaId: a.id,
     createdAt: createdAt,
     durationMs: meta?.duration ?? 0,
@@ -996,7 +998,23 @@ Future<void> openExternally(BuildContext context, Attachment a, File f) async {
     );
     return;
   }
-  final r = await OpenFilex.open(f.path, type: a.mime);
+  final pathBase = f.path.split(RegExp(r'[/\\]')).last;
+  if (Platform.isWindows && (isUnsafeWindowsOpenFile(a.name) || isUnsafeWindowsOpenFile(pathBase))) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Этот тип файла нельзя открыть напрямую — сохраните его на диск'),
+          action: SnackBarAction(
+            label: 'Сохранить',
+            onPressed: () => saveAs(context, a, null, file: f),
+          ),
+        ),
+      );
+    }
+    return;
+  }
+  final target = await _prepareExternalOpenFile(a, f);
+  final r = await OpenFilex.open(target.path, type: a.mime);
   if (r.type != ResultType.done && context.mounted) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -1008,6 +1026,158 @@ Future<void> openExternally(BuildContext context, Attachment a, File f) async {
       ),
     );
   }
+}
+
+const _unsafeWindowsExts = <String>{
+  '.exe',
+  '.bat',
+  '.cmd',
+  '.com',
+  '.msi',
+  '.msp',
+  '.ps1',
+  '.psm1',
+  '.vbs',
+  '.vbe',
+  '.js',
+  '.jse',
+  '.wsf',
+  '.wsh',
+  '.scr',
+  '.pif',
+  '.hta',
+  '.lnk',
+  '.url',
+  '.cpl',
+  '.reg',
+  '.jar',
+  '.msc',
+  '.inf',
+  '.scf',
+  '.chm',
+  '.iso',
+  '.img',
+  '.vhd',
+  '.vhdx',
+  '.appx',
+  '.msix',
+  '.dll',
+  '.sys',
+};
+
+const _safeWindowsExts = <String>{
+  '.pdf',
+  '.svg',
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.gif',
+  '.webp',
+  '.bmp',
+  '.ico',
+  '.heic',
+  '.heif',
+  '.avif',
+  '.mp4',
+  '.mov',
+  '.webm',
+  '.mkv',
+  '.avi',
+  '.mp3',
+  '.wav',
+  '.ogg',
+  '.m4a',
+  '.flac',
+  '.aac',
+  '.opus',
+  '.txt',
+  '.log',
+  '.md',
+  '.csv',
+  '.json',
+  '.xml',
+  '.yaml',
+  '.yml',
+  '.zip',
+  '.7z',
+  '.rar',
+  '.tar',
+  '.gz',
+  '.docx',
+  '.xlsx',
+  '.pptx',
+  '.odt',
+  '.ods',
+  '.rtf',
+};
+
+/// Имя вложения оканчивается на исполняемое или опасное для Windows расширение.
+bool isUnsafeWindowsOpenFile(String name) {
+  final clean = name.replaceAll(RegExp(r'[/\\\x00-\x1f]'), '_').trim();
+  final dot = clean.lastIndexOf('.');
+  if (dot < 0 || dot >= clean.length - 1) return false;
+  return _unsafeWindowsExts.contains(clean.substring(dot).toLowerCase());
+}
+
+Future<File> _prepareExternalOpenFile(Attachment a, File f) async {
+  if (!Platform.isWindows) return f;
+  final m = RegExp(r'\.[A-Za-z0-9]{1,8}$').firstMatch(f.path);
+  if (m != null && _safeWindowsExts.contains(m.group(0)!.toLowerCase())) return f;
+  final ext = resolveOpenExtension(a.name, a.mime);
+  if (ext.isEmpty) return f;
+  try {
+    final tmp = await getTemporaryDirectory();
+    final dir = Directory('${tmp.path}${Platform.pathSeparator}burrow-open');
+    await dir.create(recursive: true);
+    final rawId = a.id.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    final safeId = (rawId.isEmpty || rawId.startsWith('.')) ? 'f_$rawId' : rawId;
+    final out = File('${dir.path}${Platform.pathSeparator}$safeId$ext');
+    final srcLen = await f.length();
+    if (!await out.exists() || await out.length() != srcLen) {
+      await f.copy(out.path);
+    }
+    return out;
+  } catch (_) {
+    return f;
+  }
+}
+
+/// Безопасное расширение для временной копии при открытии файла на Windows.
+String resolveOpenExtension(String name, String mime) {
+  if (isUnsafeWindowsOpenFile(name)) return '';
+  final byMime = switch (mime.toLowerCase()) {
+    'application/pdf' => '.pdf',
+    'image/svg+xml' => '.svg',
+    'image/jpeg' => '.jpg',
+    'image/png' => '.png',
+    'image/gif' => '.gif',
+    'image/webp' => '.webp',
+    'image/bmp' || 'image/x-ms-bmp' => '.bmp',
+    'video/mp4' => '.mp4',
+    'video/quicktime' => '.mov',
+    'video/webm' => '.webm',
+    'video/x-matroska' => '.mkv',
+    'audio/mpeg' => '.mp3',
+    'audio/wav' || 'audio/x-wav' => '.wav',
+    'audio/ogg' => '.ogg',
+    'audio/mp4' || 'audio/x-m4a' => '.m4a',
+    'audio/flac' => '.flac',
+    'text/plain' => '.txt',
+    'application/json' => '.json',
+    'application/zip' => '.zip',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document' => '.docx',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' => '.xlsx',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation' => '.pptx',
+    _ => '',
+  };
+  if (byMime.isNotEmpty) return byMime;
+  final clean = name.replaceAll(RegExp(r'[/\\\x00-\x1f]'), '_').trim();
+  final dot = clean.lastIndexOf('.');
+  if (dot > 0 && dot < clean.length - 1) {
+    final ext = clean.substring(dot).toLowerCase();
+    if (_safeWindowsExts.contains(ext)) return ext;
+  }
+  return '';
 }
 
 /// «Сохранить как…»: файл из кеша приложения — в выбранное пользователем место.

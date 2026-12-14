@@ -1,4 +1,5 @@
 #include "camera_channel.h"
+#include "app_messages.h"
 
 #include <flutter/standard_method_codec.h>
 #include <mfapi.h>
@@ -22,7 +23,16 @@ namespace {
 
 using Microsoft::WRL::ComPtr;
 
-constexpr UINT kCameraCallbackMsg = WM_APP + 103;
+struct CoInitGuard {
+  HRESULT hr;
+  explicit CoInitGuard(DWORD flags = COINIT_MULTITHREADED)
+      : hr(::CoInitializeEx(nullptr, flags)) {}
+  ~CoInitGuard() {
+    if (SUCCEEDED(hr)) ::CoUninitialize();
+  }
+  CoInitGuard(const CoInitGuard&) = delete;
+  CoInitGuard& operator=(const CoInitGuard&) = delete;
+};
 
 std::string WideToUtf8(const WCHAR* wide) {
   if (wide == nullptr || wide[0] == L'\0') return std::string();
@@ -426,12 +436,18 @@ CameraController::CameraController(flutter::PluginRegistrarWindows* registrar,
             }
           }
 
+          const UINT32 crop_side = (std::min)(vw, vh) & ~1u;
+          const UINT32 out_w = (record && crop_side >= 2u) ? crop_side : vw;
+          const UINT32 out_h = (record && crop_side >= 2u) ? crop_side : vh;
+          const UINT32 x_off = out_w < vw ? (vw - out_w) / 2u : 0u;
+          const UINT32 y_off = out_h < vh ? (vh - out_h) / 2u : 0u;
+
           auto sess = std::make_shared<Session>();
           sess->current_id = chosen_id;
           sess->current_sym = chosen_sym;
           sess->recording = record;
-          sess->width.store(static_cast<int>(vw));
-          sess->height.store(static_cast<int>(vh));
+          sess->width.store(static_cast<int>(out_w));
+          sess->height.store(static_cast<int>(out_h));
           sess->started_at = std::chrono::steady_clock::now();
 
           ComPtr<IMFSourceReader> areader;
@@ -455,7 +471,7 @@ CameraController::CameraController(flutter::PluginRegistrarWindows* registrar,
             h264->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264);
             h264->SetUINT32(MF_MT_AVG_BITRATE, 900000);
             h264->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
-            MFSetAttributeSize(h264.Get(), MF_MT_FRAME_SIZE, vw, vh);
+            MFSetAttributeSize(h264.Get(), MF_MT_FRAME_SIZE, out_w, out_h);
             MFSetAttributeRatio(h264.Get(), MF_MT_FRAME_RATE, 30, 1);
             MFSetAttributeRatio(h264.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
 
@@ -464,8 +480,8 @@ CameraController::CameraController(flutter::PluginRegistrarWindows* registrar,
             vin->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
             vin->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
             vin->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
-            vin->SetUINT32(MF_MT_DEFAULT_STRIDE, vw * 4u);
-            MFSetAttributeSize(vin.Get(), MF_MT_FRAME_SIZE, vw, vh);
+            vin->SetUINT32(MF_MT_DEFAULT_STRIDE, out_w * 4u);
+            MFSetAttributeSize(vin.Get(), MF_MT_FRAME_SIZE, out_w, out_h);
             MFSetAttributeRatio(vin.Get(), MF_MT_FRAME_RATE, 30, 1);
             MFSetAttributeRatio(vin.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
 
@@ -548,10 +564,12 @@ CameraController::CameraController(flutter::PluginRegistrarWindows* registrar,
 
           const bool rec_audio = sess->has_audio_stream;
           sess->video_worker = std::thread([this, sess, vreader, vw, vh,
-                                            def_stride]() {
-            ::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+                                            def_stride, out_w, out_h, x_off,
+                                            y_off]() mutable {
+            CoInitGuard co_init;
             LONGLONG first_ts = -1;
-            const size_t row_bytes = static_cast<size_t>(vw) * 4u;
+            const size_t row_bytes = static_cast<size_t>(out_w) * 4u;
+            const size_t src_min_stride = static_cast<size_t>(vw) * 4u;
             const int32_t abs_stride =
                 def_stride < 0 ? -def_stride : def_stride;
 
@@ -573,65 +591,73 @@ CameraController::CameraController(flutter::PluginRegistrarWindows* registrar,
               if (SUCCEEDED(sample->ConvertToContiguousBuffer(&buf))) {
                 BYTE* raw = nullptr;
                 DWORD len = 0;
-                if (SUCCEEDED(buf->Lock(&raw, nullptr, &len)) &&
-                    raw != nullptr &&
-                    abs_stride >= static_cast<int32_t>(row_bytes) &&
-                    static_cast<size_t>(len) >=
-                        static_cast<size_t>(abs_stride) *
-                            static_cast<size_t>(vh)) {
-                  {
-                    std::lock_guard<std::mutex> lock(sess->frame_store->mu);
-                    sess->frame_store->staging.resize(row_bytes *
-                                                      static_cast<size_t>(vh));
-                    for (UINT32 y = 0; y < vh; ++y) {
-                      const UINT32 src_y =
-                          def_stride < 0 ? (vh - 1u - y) : y;
-                      const BYTE* src_row =
-                          raw + static_cast<size_t>(src_y) *
-                                    static_cast<size_t>(abs_stride);
-                      uint8_t* dst_row = sess->frame_store->staging.data() +
-                                         static_cast<size_t>(y) * row_bytes;
-                      for (UINT32 x = 0; x < vw; ++x) {
-                        dst_row[x * 4u + 0u] = src_row[x * 4u + 2u];
-                        dst_row[x * 4u + 1u] = src_row[x * 4u + 1u];
-                        dst_row[x * 4u + 2u] = src_row[x * 4u + 0u];
-                        dst_row[x * 4u + 3u] = 255u;
-                      }
-                    }
-                    sess->frame_store->staging_w = vw;
-                    sess->frame_store->staging_h = vh;
-                    sess->frame_store->dirty = true;
-                  }
-                  PostFrame(sess->texture_id);
-
-                  if (sess->recording && !sess->stop_requested.load()) {
-                    if (first_ts < 0) first_ts = ts;
-                    const LONGLONG rel = ts >= first_ts ? (ts - first_ts) : 0;
-                    ComPtr<IMFSample> out_s;
-                    ComPtr<IMFMediaBuffer> out_b;
-                    const DWORD sz = static_cast<DWORD>(row_bytes * vh);
-                    if (SUCCEEDED(MFCreateSample(&out_s)) &&
-                        SUCCEEDED(MFCreateMemoryBuffer(sz, &out_b))) {
-                      BYTE* dst = nullptr;
-                      if (SUCCEEDED(out_b->Lock(&dst, nullptr, nullptr))) {
-                        for (UINT32 y = 0; y < vh; ++y) {
-                          const UINT32 src_y =
-                              def_stride < 0 ? (vh - 1u - y) : y;
-                          std::memcpy(
-                              dst + static_cast<size_t>(y) * row_bytes,
-                              raw + static_cast<size_t>(src_y) *
-                                        static_cast<size_t>(abs_stride),
-                              row_bytes);
+                if (SUCCEEDED(buf->Lock(&raw, nullptr, &len))) {
+                  if (raw != nullptr &&
+                      abs_stride >= static_cast<int32_t>(src_min_stride) &&
+                      static_cast<size_t>(len) >=
+                          static_cast<size_t>(abs_stride) *
+                              static_cast<size_t>(vh)) {
+                    {
+                      std::lock_guard<std::mutex> lock(sess->frame_store->mu);
+                      sess->frame_store->staging.resize(
+                          row_bytes * static_cast<size_t>(out_h));
+                      for (UINT32 y = 0; y < out_h; ++y) {
+                        const UINT32 ry = y + y_off;
+                        const UINT32 src_y =
+                            def_stride < 0 ? (vh - 1u - ry) : ry;
+                        const BYTE* src_row =
+                            raw +
+                            static_cast<size_t>(src_y) *
+                                static_cast<size_t>(abs_stride) +
+                            static_cast<size_t>(x_off) * 4u;
+                        uint8_t* dst_row =
+                            sess->frame_store->staging.data() +
+                            static_cast<size_t>(y) * row_bytes;
+                        for (UINT32 x = 0; x < out_w; ++x) {
+                          dst_row[x * 4u + 0u] = src_row[x * 4u + 2u];
+                          dst_row[x * 4u + 1u] = src_row[x * 4u + 1u];
+                          dst_row[x * 4u + 2u] = src_row[x * 4u + 0u];
+                          dst_row[x * 4u + 3u] = 255u;
                         }
-                        out_b->Unlock();
-                        out_b->SetCurrentLength(sz);
-                        out_s->AddBuffer(out_b.Get());
-                        out_s->SetSampleTime(rel);
-                        out_s->SetSampleDuration(333333LL);
-                        std::lock_guard<std::mutex> wlock(sess->writer_mu);
-                        if (sess->sink_writer) {
-                          sess->sink_writer->WriteSample(
-                              sess->video_stream_idx, out_s.Get());
+                      }
+                      sess->frame_store->staging_w = out_w;
+                      sess->frame_store->staging_h = out_h;
+                      sess->frame_store->dirty = true;
+                    }
+                    PostFrame(sess->texture_id);
+
+                    if (sess->recording && !sess->stop_requested.load()) {
+                      if (first_ts < 0) first_ts = ts;
+                      const LONGLONG rel = ts >= first_ts ? (ts - first_ts) : 0;
+                      ComPtr<IMFSample> out_s;
+                      ComPtr<IMFMediaBuffer> out_b;
+                      const DWORD sz = static_cast<DWORD>(row_bytes * out_h);
+                      if (SUCCEEDED(MFCreateSample(&out_s)) &&
+                          SUCCEEDED(MFCreateMemoryBuffer(sz, &out_b))) {
+                        BYTE* dst = nullptr;
+                        if (SUCCEEDED(out_b->Lock(&dst, nullptr, nullptr))) {
+                          for (UINT32 y = 0; y < out_h; ++y) {
+                            const UINT32 ry = y + y_off;
+                            const UINT32 src_y =
+                                def_stride < 0 ? (vh - 1u - ry) : ry;
+                            std::memcpy(
+                                dst + static_cast<size_t>(y) * row_bytes,
+                                raw +
+                                    static_cast<size_t>(src_y) *
+                                        static_cast<size_t>(abs_stride) +
+                                    static_cast<size_t>(x_off) * 4u,
+                                row_bytes);
+                          }
+                          out_b->Unlock();
+                          out_b->SetCurrentLength(sz);
+                          out_s->AddBuffer(out_b.Get());
+                          out_s->SetSampleTime(rel);
+                          out_s->SetSampleDuration(333333LL);
+                          std::lock_guard<std::mutex> wlock(sess->writer_mu);
+                          if (sess->sink_writer) {
+                            sess->sink_writer->WriteSample(
+                                sess->video_stream_idx, out_s.Get());
+                          }
                         }
                       }
                     }
@@ -640,12 +666,12 @@ CameraController::CameraController(flutter::PluginRegistrarWindows* registrar,
                 }
               }
             }
-            ::CoUninitialize();
+            vreader.Reset();
           });
 
           if (rec_audio && areader) {
-            sess->audio_worker = std::thread([sess, areader]() {
-              ::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            sess->audio_worker = std::thread([sess, areader]() mutable {
+              CoInitGuard co_init;
               LONGLONG first_ts = -1;
               while (!sess->stop_requested.load()) {
                 DWORD flags = 0;
@@ -668,7 +694,7 @@ CameraController::CameraController(flutter::PluginRegistrarWindows* registrar,
                                                  sample.Get());
                 }
               }
-              ::CoUninitialize();
+              areader.Reset();
             });
           }
 
@@ -676,9 +702,9 @@ CameraController::CameraController(flutter::PluginRegistrarWindows* registrar,
           map[flutter::EncodableValue("textureId")] =
               flutter::EncodableValue(sess->texture_id);
           map[flutter::EncodableValue("width")] =
-              flutter::EncodableValue(static_cast<int32_t>(vw));
+              flutter::EncodableValue(static_cast<int32_t>(out_w));
           map[flutter::EncodableValue("height")] =
-              flutter::EncodableValue(static_cast<int32_t>(vh));
+              flutter::EncodableValue(static_cast<int32_t>(out_h));
           map[flutter::EncodableValue("camera")] =
               flutter::EncodableValue(chosen_id);
           result->Success(flutter::EncodableValue(map));

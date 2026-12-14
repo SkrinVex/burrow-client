@@ -75,6 +75,14 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == WM_CLOSE && tray_controller_) {
+    std::optional<LRESULT> tray_res =
+        tray_controller_->HandleMessage(hwnd, message, wparam, lparam);
+    if (tray_res) {
+      return *tray_res;
+    }
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
@@ -85,7 +93,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     }
   }
 
-  if (tray_controller_) {
+  if (message != WM_CLOSE && tray_controller_) {
     std::optional<LRESULT> tray_res =
         tray_controller_->HandleMessage(hwnd, message, wparam, lparam);
     if (tray_res) {

@@ -276,7 +276,7 @@ class ChatLinksScreen extends ConsumerWidget {
                                     : '${l.title} · ${_describe(l, channel: channel)}',
                               )
                             : null,
-                        onEdit: supportsPrivs && l.active
+                        onEdit: supportsPrivs && l.active && canEditChatLink(l, chat: chat)
                             ? () => _edit(context, ref, l, chat: chat, channel: channel, supportsPrivs: supportsPrivs)
                             : null,
                         onRevoke: l.revoked ? null : () => _revoke(context, ref, l),
@@ -289,6 +289,16 @@ class ChatLinksScreen extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// Можно ли текущему участнику редактировать эту пригласительную ссылку.
+bool canEditChatLink(ChatLink link, {required ChatRow? chat}) {
+  if (chat == null) return false;
+  if (chat.role == 'owner') return true;
+  if (link.grantRole == 'admin') return false;
+  if (chat.isChatAdmin) return true;
+  final mine = chat.privilegesList.toSet();
+  return mine.contains(ChatPrivileges.manageLinks) && link.grantRole.isEmpty && link.privileges.every(mine.contains);
 }
 
 /// «вступили 3 из 10 · до 12 дек., 14:00» — сколько вступило и когда истекает.
@@ -340,6 +350,7 @@ class _LinkTile extends StatelessWidget {
       title: Row(
         children: [
           Flexible(
+            flex: 2,
             child: Text(
               link.title.isEmpty
                   ? '…${link.code.substring(link.code.length > 6 ? link.code.length - 6 : 0)}'
@@ -352,7 +363,6 @@ class _LinkTile extends StatelessWidget {
           if (link.tag.isNotEmpty) ...[
             const SizedBox(width: 6),
             Flexible(
-              flex: 0,
               child: MemberTagBadge(tag: link.tag, colorHex: link.tagColor, compact: true),
             ),
           ],

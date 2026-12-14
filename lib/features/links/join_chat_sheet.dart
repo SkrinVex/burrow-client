@@ -237,14 +237,16 @@ class _JoinChatSheetState extends State<JoinChatSheet> {
           ],
           if (c.tag.isNotEmpty) ...[
             const SizedBox(height: 10),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
+            Wrap(
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 6,
+              runSpacing: 4,
               children: [
                 Text(
                   c.isChannel ? 'Тег при подписке:' : 'Тег при вступлении:',
                   style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
                 ),
-                const SizedBox(width: 6),
                 MemberTagBadge(tag: c.tag, colorHex: c.tagColor),
               ],
             ),
@@ -344,7 +346,12 @@ class _JoinChatSheetState extends State<JoinChatSheet> {
           ),
         ),
         const SizedBox(height: 8),
-        _hint(t, 'Админы рассмотрят заявку. Когда одобрят, чат появится в списке.'),
+        _hint(
+          t,
+          c.isChannel
+              ? 'Админы рассмотрят заявку. Когда одобрят, канал появится в списке.'
+              : 'Админы рассмотрят заявку. Когда одобрят, чат появится в списке.',
+        ),
         const SizedBox(height: 4),
         TextButton(onPressed: _busy ? null : _cancel, child: const Text('Отозвать заявку')),
       ];
@@ -359,7 +366,12 @@ class _JoinChatSheetState extends State<JoinChatSheet> {
           ),
         ),
         const SizedBox(height: 8),
-        _hint(t, 'Попросите у админов чата пригласительную ссылку'),
+        _hint(
+          t,
+          c.isChannel
+              ? 'Попросите у админов канала пригласительную ссылку'
+              : 'Попросите у админов чата пригласительную ссылку',
+        ),
       ];
     }
     final label = c.byRequest ? 'Подать заявку' : (c.isChannel ? 'Подписаться' : 'Вступить');
@@ -373,7 +385,10 @@ class _JoinChatSheetState extends State<JoinChatSheet> {
           label: Text(label),
         ),
       ),
-      if (c.byRequest) ...[const SizedBox(height: 8), _hint(t, 'Вступление одобряют админы чата')],
+      if (c.byRequest) ...[
+        const SizedBox(height: 8),
+        _hint(t, c.isChannel ? 'Подписку одобряют админы канала' : 'Вступление одобряют админы чата'),
+      ],
     ];
   }
 

@@ -4,6 +4,7 @@ import 'package:burrow/app/theme.dart';
 import 'package:burrow/core/api/api_client.dart';
 import 'package:burrow/core/api/models.dart';
 import 'package:burrow/core/api/server_features.dart';
+import 'package:burrow/core/links/social_links.dart';
 import 'package:burrow/features/profile/social_links.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -174,5 +175,74 @@ void main() {
       ),
     );
     expect(find.text('Проверить'), findsNothing);
+  });
+
+  test('validateSocial: паритет с сервером для vk.ru, www. и m.', () {
+    expect(validateSocial('vk', 'https://vk.ru/durov'), isNull);
+    expect(validateSocial('vk', 'https://m.vk.ru/durov'), isNull);
+    expect(validateSocial('vk', 'https://www.vk.ru/durov'), isNull);
+    expect(validateSocial('vk', 'https://www.m.vk.com/durov'), isNull);
+    expect(validateSocial('vk', 'https://evil.vk.ru/durov'), isNotNull);
+  });
+
+  testWidgets('SocialLinksEditor показывает сообщение при rate_limited (429)', (t) async {
+    final dio = Dio();
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          if (options.path.endsWith('/.well-known/burrow')) {
+            handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: {
+                  'features': [ServerFeatures.profileLinksVerify],
+                },
+              ),
+            );
+            return;
+          }
+          handler.reject(
+            DioException(
+              requestOptions: options,
+              type: DioExceptionType.badResponse,
+              response: Response(
+                requestOptions: options,
+                statusCode: 429,
+                data: {
+                  'error': {'code': 'rate_limited', 'message': 'Слишком много проверок'},
+                },
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    final api = ApiClient(apiBase: 'http://rate-limit.test/api/v1', token: 'tok', dio: dio);
+    await t.pumpWidget(
+      MaterialApp(
+        theme: burrowDarkTheme,
+        home: Scaffold(
+          body: SocialLinksEditor(initial: const [ProfileLink('github', 'alice')], api: api, verifySupported: true),
+        ),
+      ),
+    );
+    await t.tap(find.text('Проверить'));
+    await t.pumpAndSettle();
+    expect(find.text('Слишком много проверок'), findsOneWidget);
+  });
+
+  test('validateSocial: отклоняет TLD короче 2 символов, "..", спецсимволы и dot-сегменты', () {
+    expect(validateSocial('site', 'https://a.c/path'), isNotNull);
+    expect(validateSocial('site', 'https://a.co/path'), isNull);
+    expect(validateSocial('site', 'https://example.com/{bad}'), isNotNull);
+    expect(validateSocial('site', 'https://example.com/a|b'), isNotNull);
+    expect(validateSocial('site', 'https://example.com/a^b'), isNotNull);
+    expect(validateSocial('site', 'https://example.com/a/../b'), isNotNull);
+    expect(validateSocial('site', 'https://example.com/a/.'), isNotNull);
+    expect(validateSocial('github', 'al..ice'), isNotNull);
+    expect(validateSocial('github', '.'), isNotNull);
+    expect(validateSocial('github', '@.'), isNotNull);
+    expect(validateSocial('github', 'alice-dev'), isNull);
   });
 }

@@ -1,9 +1,11 @@
 #include "media_player_channel.h"
+#include "app_messages.h"
 
 #include <flutter/standard_method_codec.h>
 #include <mfapi.h>
 #include <mferror.h>
 #include <mfidl.h>
+#include <mfobjects.h>
 #include <mfreadwrite.h>
 #include <mmsystem.h>
 #include <objbase.h>
@@ -26,7 +28,17 @@ namespace {
 
 using Microsoft::WRL::ComPtr;
 
-constexpr UINT kMediaCallbackMsg = WM_APP + 102;
+struct CoInitGuard {
+  HRESULT hr;
+  explicit CoInitGuard(DWORD flags = COINIT_MULTITHREADED)
+      : hr(::CoInitializeEx(nullptr, flags)) {}
+  ~CoInitGuard() {
+    if (SUCCEEDED(hr)) ::CoUninitialize();
+  }
+  CoInitGuard(const CoInitGuard&) = delete;
+  CoInitGuard& operator=(const CoInitGuard&) = delete;
+};
+
 constexpr int kWaveBufferCount = 4;
 constexpr int kWaveChunkFrames = 1920;
 
@@ -51,6 +63,123 @@ bool FileExistsW(const std::wstring& path) {
   const DWORD attr = ::GetFileAttributesW(path.c_str());
   return attr != INVALID_FILE_ATTRIBUTES &&
          (attr & FILE_ATTRIBUTE_DIRECTORY) == 0;
+}
+
+bool HasFileExtensionW(const std::wstring& path) {
+  const size_t slash = path.find_last_of(L"\\/");
+  const size_t base_start = slash == std::wstring::npos ? 0u : slash + 1u;
+  const size_t dot = path.find_last_of(L'.');
+  return dot != std::wstring::npos && dot > base_start &&
+         dot + 1u < path.size();
+}
+
+bool SniffMediaHeader(const std::wstring& path,
+                      const wchar_t** out_mime,
+                      const wchar_t** out_name) {
+  HANDLE hf = ::CreateFileW(path.c_str(), GENERIC_READ,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (hf == INVALID_HANDLE_VALUE) return false;
+  uint8_t buf[64] = {};
+  DWORD n = 0;
+  const BOOL ok = ::ReadFile(hf, buf, static_cast<DWORD>(sizeof(buf)), &n, nullptr);
+  ::CloseHandle(hf);
+  if (!ok || n < 4) return false;
+
+  if (n >= 12 && std::memcmp(buf + 4, "ftyp", 4) == 0) {
+    if (std::memcmp(buf + 8, "M4A ", 4) == 0) {
+      *out_mime = L"audio/mp4";
+      *out_name = L"media.m4a";
+      return true;
+    }
+    if (std::memcmp(buf + 8, "qt  ", 4) == 0) {
+      *out_mime = L"video/quicktime";
+      *out_name = L"media.mov";
+      return true;
+    }
+    *out_mime = L"video/mp4";
+    *out_name = L"media.mp4";
+    return true;
+  }
+  if (buf[0] == 0x1Au && buf[1] == 0x45u && buf[2] == 0xDFu && buf[3] == 0xA3u) {
+    const std::string head(reinterpret_cast<const char*>(buf), n);
+    if (head.find("webm") != std::string::npos) {
+      *out_mime = L"video/webm";
+      *out_name = L"media.webm";
+    } else {
+      *out_mime = L"video/x-matroska";
+      *out_name = L"media.mkv";
+    }
+    return true;
+  }
+  if (std::memcmp(buf, "OggS", 4) == 0) {
+    *out_mime = L"audio/ogg";
+    *out_name = L"media.ogg";
+    return true;
+  }
+  if (n >= 12 && std::memcmp(buf, "RIFF", 4) == 0 &&
+      std::memcmp(buf + 8, "WAVE", 4) == 0) {
+    *out_mime = L"audio/wav";
+    *out_name = L"media.wav";
+    return true;
+  }
+  if (std::memcmp(buf, "fLaC", 4) == 0) {
+    *out_mime = L"audio/flac";
+    *out_name = L"media.flac";
+    return true;
+  }
+  if (std::memcmp(buf, "ID3", 3) == 0) {
+    *out_mime = L"audio/mpeg";
+    *out_name = L"media.mp3";
+    return true;
+  }
+  if (buf[0] == 0xFFu && (buf[1] & 0xF6u) == 0xF0u) {
+    *out_mime = L"audio/aac";
+    *out_name = L"media.aac";
+    return true;
+  }
+  if (buf[0] == 0xFFu && (buf[1] & 0xE0u) == 0xE0u && (buf[1] & 0x06u) != 0) {
+    *out_mime = L"audio/mpeg";
+    *out_name = L"media.mp3";
+    return true;
+  }
+  return false;
+}
+
+HRESULT CreateSourceReaderForFile(const std::wstring& path,
+                                  IMFAttributes* attrs,
+                                  IMFSourceReader** out_reader) {
+  auto open_sniffed = [&]() -> HRESULT {
+    const wchar_t* mime = nullptr;
+    const wchar_t* origin_name = nullptr;
+    if (!SniffMediaHeader(path, &mime, &origin_name)) {
+      return MF_E_UNSUPPORTED_BYTESTREAM_TYPE;
+    }
+    ComPtr<IMFByteStream> bs;
+    const HRESULT hr = MFCreateFile(MF_ACCESSMODE_READ,
+                                    MF_OPENMODE_FAIL_IF_NOT_EXIST,
+                                    MF_FILEFLAGS_NONE, path.c_str(), &bs);
+    if (FAILED(hr)) return hr;
+    ComPtr<IMFAttributes> bs_attrs;
+    if (SUCCEEDED(bs.As(&bs_attrs))) {
+      bs_attrs->SetString(MF_BYTESTREAM_CONTENT_TYPE, mime);
+      bs_attrs->SetString(MF_BYTESTREAM_ORIGIN_NAME, origin_name);
+    }
+    return MFCreateSourceReaderFromByteStream(bs.Get(), attrs, out_reader);
+  };
+
+  if (!HasFileExtensionW(path)) {
+    const HRESULT hr = open_sniffed();
+    if (SUCCEEDED(hr)) return hr;
+  }
+  const HRESULT url_hr =
+      MFCreateSourceReaderFromURL(path.c_str(), attrs, out_reader);
+  if (SUCCEEDED(url_hr)) return url_hr;
+  if (HasFileExtensionW(path)) {
+    const HRESULT sniff_hr = open_sniffed();
+    if (SUCCEEDED(sniff_hr)) return sniff_hr;
+  }
+  return url_hr;
 }
 
 const flutter::EncodableValue* FindArg(const flutter::EncodableValue* args,
@@ -174,6 +303,216 @@ bool ConfigurePcmAudioReader(IMFSourceReader* reader,
   return true;
 }
 
+struct VideoFrameTransform {
+  UINT32 rot = 0;
+  UINT32 crop_x = 0;
+  UINT32 crop_y = 0;
+  UINT32 crop_w = 0;
+  UINT32 crop_h = 0;
+  UINT32 par_num = 1;
+  UINT32 par_den = 1;
+};
+
+VideoFrameTransform ReadVideoTransform(IMFSourceReader* reader,
+                                       UINT32 cur_w,
+                                       UINT32 cur_h,
+                                       IMFMediaType* cur_t) {
+  VideoFrameTransform xf;
+  xf.crop_w = cur_w;
+  xf.crop_h = cur_h;
+  if (reader == nullptr || cur_w == 0 || cur_h == 0) return xf;
+
+  ComPtr<IMFMediaType> nat_t;
+  UINT32 nat_w = cur_w;
+  UINT32 nat_h = cur_h;
+  if (SUCCEEDED(reader->GetNativeMediaType(
+          static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM), 0,
+          &nat_t)) &&
+      nat_t) {
+    MFGetAttributeSize(nat_t.Get(), MF_MT_FRAME_SIZE, &nat_w, &nat_h);
+  }
+
+  UINT32 c_rot = 0;
+  const HRESULT hr_c =
+      cur_t ? cur_t->GetUINT32(MF_MT_VIDEO_ROTATION, &c_rot) : E_FAIL;
+  UINT32 n_rot = 0;
+  const HRESULT hr_n =
+      nat_t ? nat_t->GetUINT32(MF_MT_VIDEO_ROTATION, &n_rot) : E_FAIL;
+  if (SUCCEEDED(hr_c) && (c_rot == 90u || c_rot == 180u || c_rot == 270u)) {
+    xf.rot = c_rot;
+  } else if (FAILED(hr_c) && SUCCEEDED(hr_n)) {
+    if ((n_rot == 90u || n_rot == 270u) && cur_w == nat_w && cur_h == nat_h) {
+      xf.rot = n_rot;
+    } else if (n_rot == 180u) {
+      xf.rot = 180u;
+    }
+  }
+
+  MFVideoArea area = {};
+  UINT32 area_sz = 0;
+  bool has_ap =
+      cur_t &&
+      SUCCEEDED(cur_t->GetBlob(MF_MT_MINIMUM_DISPLAY_APERTURE,
+                               reinterpret_cast<UINT8*>(&area), sizeof(area),
+                               &area_sz)) &&
+      area_sz == sizeof(area);
+  if (!has_ap && nat_t && cur_w == nat_w && cur_h == nat_h) {
+    has_ap =
+        SUCCEEDED(nat_t->GetBlob(MF_MT_MINIMUM_DISPLAY_APERTURE,
+                                 reinterpret_cast<UINT8*>(&area), sizeof(area),
+                                 &area_sz)) &&
+        area_sz == sizeof(area);
+  }
+  if (has_ap && area.OffsetX.value >= 0 && area.OffsetY.value >= 0 &&
+      area.Area.cx > 0 && area.Area.cy > 0 &&
+      static_cast<UINT32>(area.OffsetX.value) +
+              static_cast<UINT32>(area.Area.cx) <=
+          cur_w &&
+      static_cast<UINT32>(area.OffsetY.value) +
+              static_cast<UINT32>(area.Area.cy) <=
+          cur_h) {
+    xf.crop_x = static_cast<UINT32>(area.OffsetX.value);
+    xf.crop_y = static_cast<UINT32>(area.OffsetY.value);
+    xf.crop_w = static_cast<UINT32>(area.Area.cx);
+    xf.crop_h = static_cast<UINT32>(area.Area.cy);
+  }
+
+  UINT32 pn = 1;
+  UINT32 pd = 1;
+  if (!(cur_t &&
+        SUCCEEDED(MFGetAttributeRatio(cur_t, MF_MT_PIXEL_ASPECT_RATIO, &pn,
+                                      &pd)) &&
+        pn > 0 && pd > 0)) {
+    if (!(nat_t &&
+          SUCCEEDED(MFGetAttributeRatio(nat_t.Get(), MF_MT_PIXEL_ASPECT_RATIO,
+                                        &pn, &pd)) &&
+          pn > 0 && pd > 0)) {
+      pn = 1;
+      pd = 1;
+    }
+  }
+  xf.par_num = pn;
+  xf.par_den = pd;
+  return xf;
+}
+
+void ComputeTransformedDims(const VideoFrameTransform& xf,
+                            UINT32* out_w,
+                            UINT32* out_h) {
+  const bool swap90 = (xf.rot == 90u || xf.rot == 270u);
+  const UINT32 rot_w = (std::min)(UINT32{8192u},
+      (std::max)(UINT32{1u}, swap90 ? xf.crop_h : xf.crop_w));
+  const UINT32 rot_h = (std::min)(UINT32{8192u},
+      (std::max)(UINT32{1u}, swap90 ? xf.crop_w : xf.crop_h));
+  UINT32 disp_w = rot_w;
+  UINT32 disp_h = rot_h;
+  if (xf.par_num > 0u && xf.par_den > 0u && xf.par_num != xf.par_den) {
+    const double raw_par =
+        static_cast<double>(xf.par_num) / static_cast<double>(xf.par_den);
+    const double par = (std::min)(4.0, (std::max)(0.25, raw_par));
+    if (swap90) {
+      const UINT32 scaled_h = static_cast<UINT32>(
+          std::llround(static_cast<double>(rot_h) * par));
+      disp_h = (std::min)(UINT32{8192u}, (std::max)(UINT32{1u}, scaled_h));
+    } else {
+      const UINT32 scaled_w = static_cast<UINT32>(
+          std::llround(static_cast<double>(rot_w) * par));
+      disp_w = (std::min)(UINT32{8192u}, (std::max)(UINT32{1u}, scaled_w));
+    }
+  }
+  *out_w = disp_w;
+  *out_h = disp_h;
+}
+
+bool CopyTransformRgb32ToRgba(const BYTE* raw,
+                              DWORD raw_bytes,
+                              INT32 raw_stride,
+                              UINT32 cur_w,
+                              UINT32 cur_h,
+                              const VideoFrameTransform& xf,
+                              std::vector<uint8_t>* out_staging,
+                              size_t* out_w,
+                              size_t* out_h) {
+  if (raw == nullptr || cur_w == 0 || cur_h == 0 || cur_w > 8192u ||
+      cur_h > 8192u || xf.crop_w == 0 || xf.crop_h == 0) {
+    return false;
+  }
+  const int32_t abs_stride = raw_stride < 0 ? -raw_stride : raw_stride;
+  if (abs_stride < static_cast<int32_t>(cur_w * 4u) ||
+      static_cast<size_t>(raw_bytes) <
+          static_cast<size_t>(abs_stride) * static_cast<size_t>(cur_h)) {
+    return false;
+  }
+
+  const bool swap90 = (xf.rot == 90u || xf.rot == 270u);
+  const UINT32 rot_w = swap90 ? xf.crop_h : xf.crop_w;
+  const UINT32 rot_h = swap90 ? xf.crop_w : xf.crop_h;
+  UINT32 disp_w = rot_w;
+  UINT32 disp_h = rot_h;
+  ComputeTransformedDims(xf, &disp_w, &disp_h);
+
+  const bool need_scale = (disp_w != rot_w || disp_h != rot_h);
+  std::vector<uint8_t> rot_tmp;
+  std::vector<uint8_t>& target = need_scale ? rot_tmp : *out_staging;
+  target.resize(static_cast<size_t>(rot_w) * static_cast<size_t>(rot_h) * 4u);
+
+  for (UINT32 dy = 0; dy < rot_h; ++dy) {
+    for (UINT32 dx = 0; dx < rot_w; ++dx) {
+      UINT32 rx = dx;
+      UINT32 ry = dy;
+      if (xf.rot == 90u) {
+        rx = dy;
+        ry = xf.crop_h - 1u - dx;
+      } else if (xf.rot == 180u) {
+        rx = xf.crop_w - 1u - dx;
+        ry = xf.crop_h - 1u - dy;
+      } else if (xf.rot == 270u) {
+        rx = xf.crop_w - 1u - dy;
+        ry = dx;
+      }
+      const UINT32 sx = xf.crop_x + rx;
+      const UINT32 sy = xf.crop_y + ry;
+      const UINT32 line_y = raw_stride < 0 ? (cur_h - 1u - sy) : sy;
+      const BYTE* src = raw +
+                        static_cast<size_t>(line_y) *
+                            static_cast<size_t>(abs_stride) +
+                        static_cast<size_t>(sx) * 4u;
+      const size_t di =
+          (static_cast<size_t>(dy) * static_cast<size_t>(rot_w) + dx) * 4u;
+      target[di + 0u] = src[2];
+      target[di + 1u] = src[1];
+      target[di + 2u] = src[0];
+      target[di + 3u] = 255u;
+    }
+  }
+
+  if (need_scale) {
+    out_staging->resize(static_cast<size_t>(disp_w) *
+                        static_cast<size_t>(disp_h) * 4u);
+    for (UINT32 y = 0; y < disp_h; ++y) {
+      const UINT32 sy = (std::min)(
+          rot_h - 1u, static_cast<UINT32>((static_cast<uint64_t>(y) * rot_h) /
+                                          disp_h));
+      const uint8_t* srow = rot_tmp.data() +
+                            static_cast<size_t>(sy) *
+                                static_cast<size_t>(rot_w) * 4u;
+      uint8_t* drow = out_staging->data() +
+                      static_cast<size_t>(y) * static_cast<size_t>(disp_w) * 4u;
+      for (UINT32 x = 0; x < disp_w; ++x) {
+        const UINT32 sx = (std::min)(
+            rot_w - 1u, static_cast<UINT32>((static_cast<uint64_t>(x) * rot_w) /
+                                            disp_w));
+        std::memcpy(drow + static_cast<size_t>(x) * 4u,
+                    srow + static_cast<size_t>(sx) * 4u, 4u);
+      }
+    }
+  }
+
+  *out_w = static_cast<size_t>(disp_w);
+  *out_h = static_cast<size_t>(disp_h);
+  return true;
+}
+
 class WaveOutRing {
  public:
   bool Open(int sample_rate, int channels) {
@@ -294,6 +633,8 @@ class WaveOutRing {
           ::waveOutUnprepareHeader(hwo_, &slot.hdr, sizeof(WAVEHDR));
           slot.hdr.dwFlags = WHDR_DONE;
         }
+      } else {
+        slot.hdr.dwFlags = WHDR_DONE;
       }
     }
     return pushed_frames;
@@ -411,8 +752,7 @@ MediaPlayerController::MediaPlayerController(
           int sr = 48000;
           int ch = 2;
           if (!mf_started_ ||
-              FAILED(MFCreateSourceReaderFromURL(wpath.c_str(), nullptr,
-                                                 &probe)) ||
+              FAILED(CreateSourceReaderForFile(wpath, nullptr, &probe)) ||
               !ConfigurePcmAudioReader(probe.Get(), &sr, &ch)) {
             StopVoice();
             result->Error("unsupported", "media foundation cannot decode file");
@@ -438,31 +778,36 @@ MediaPlayerController::MediaPlayerController(
           PostVoiceEvent("state", flutter::EncodableValue(true));
 
           sess->worker = std::thread([this, sess]() {
-            ::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            CoInitGuard co_init;
             ComPtr<IMFSourceReader> reader;
             WaveOutRing wave;
-            bool ok = SUCCEEDED(MFCreateSourceReaderFromURL(
-                          sess->path.c_str(), nullptr, &reader)) &&
+            bool ok = SUCCEEDED(CreateSourceReaderForFile(sess->path, nullptr,
+                                                          &reader)) &&
                       ConfigurePcmAudioReader(reader.Get(), &sess->sample_rate,
                                               &sess->channels) &&
                       wave.Open(sess->sample_rate, sess->channels);
             if (!ok) {
               PostVoiceEvent("error",
                              flutter::EncodableValue("playback failed"));
-              ::CoUninitialize();
+              wave.Close();
+              reader.Reset();
               return;
             }
 
             SonicStream sonic(sess->sample_rate, sess->channels);
             sonic.SetSpeed(static_cast<float>(sess->speed));
+            int64_t played_base_ms = sess->seek_ms;
             int64_t cur_pos_ms = sess->seek_ms;
+            double active_speed = sess->speed;
             if (cur_pos_ms > 0) {
               SeekReaderMs(reader.Get(), cur_pos_ms);
             }
 
             bool eof = false;
+            bool read_error = false;
             bool was_paused = false;
-            auto last_tick = std::chrono::steady_clock::now();
+            auto clock_start = std::chrono::steady_clock::now();
+            auto last_tick = clock_start;
 
             while (true) {
               bool should_stop = false;
@@ -495,18 +840,43 @@ MediaPlayerController::MediaPlayerController(
                 wave.ResetBuffers();
                 sonic.Reset();
                 SeekReaderMs(reader.Get(), new_seek);
+                played_base_ms = new_seek;
                 cur_pos_ms = new_seek;
+                clock_start = std::chrono::steady_clock::now();
                 eof = false;
                 PostVoiceEvent("position", flutter::EncodableValue(cur_pos_ms));
               }
               if (do_speed) {
+                const auto spd_now = std::chrono::steady_clock::now();
+                if (!was_paused) {
+                  const auto el =
+                      std::chrono::duration_cast<std::chrono::milliseconds>(
+                          spd_now - clock_start)
+                          .count();
+                  played_base_ms += static_cast<int64_t>(
+                      static_cast<double>(el) * active_speed);
+                  clock_start = spd_now;
+                }
+                active_speed = new_speed;
                 sonic.SetSpeed(static_cast<float>(new_speed));
               }
               if (is_paused != was_paused) {
                 was_paused = is_paused;
+                const auto st_now = std::chrono::steady_clock::now();
                 if (is_paused) {
+                  const auto el =
+                      std::chrono::duration_cast<std::chrono::milliseconds>(
+                          st_now - clock_start)
+                          .count();
+                  played_base_ms += static_cast<int64_t>(
+                      static_cast<double>(el) * active_speed);
+                  cur_pos_ms = sess->duration_ms > 0
+                                   ? (std::min)(sess->duration_ms,
+                                                played_base_ms)
+                                   : played_base_ms;
                   wave.Pause();
                 } else {
+                  clock_start = st_now;
                   wave.Resume();
                 }
                 PostVoiceEvent("state", flutter::EncodableValue(!is_paused));
@@ -527,38 +897,54 @@ MediaPlayerController::MediaPlayerController(
                 const HRESULT hr = reader->ReadSample(
                     static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), 0,
                     nullptr, &flags, &ts, &sample);
-                if (FAILED(hr) || (flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0) {
+                if (FAILED(hr) || (flags & MF_SOURCE_READERF_ERROR) != 0) {
+                  read_error = true;
+                  break;
+                }
+                if ((flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0) {
                   eof = true;
                   sonic.Flush();
                   break;
                 }
                 if (sample) {
-                  if (ts >= 0) {
-                    cur_pos_ms = static_cast<int64_t>(ts / 10000LL);
-                  }
                   ComPtr<IMFMediaBuffer> buf;
                   if (SUCCEEDED(sample->ConvertToContiguousBuffer(&buf))) {
                     BYTE* data = nullptr;
                     DWORD bytes = 0;
-                    if (SUCCEEDED(buf->Lock(&data, nullptr, &bytes)) &&
-                        data != nullptr && bytes > 0) {
-                      const int frames =
-                          static_cast<int>(bytes /
-                                           static_cast<DWORD>(sess->channels * 2));
-                      if (frames > 0) {
-                        sonic.WriteShort(
-                            reinterpret_cast<const int16_t*>(data), frames);
+                    if (SUCCEEDED(buf->Lock(&data, nullptr, &bytes))) {
+                      if (data != nullptr && bytes > 0) {
+                        const int frames = static_cast<int>(
+                            bytes / static_cast<DWORD>(sess->channels * 2));
+                        if (frames > 0) {
+                          sonic.WriteShort(
+                              reinterpret_cast<const int16_t*>(data), frames);
+                        }
                       }
                       buf->Unlock();
                     }
                   }
                 }
               }
+              if (read_error) {
+                PostVoiceEvent("error",
+                               flutter::EncodableValue("playback failed"));
+                break;
+              }
 
               bool wrote_any = false;
               wave.DrainSonic(&sonic, 1.0, &wrote_any);
 
               const auto now = std::chrono::steady_clock::now();
+              const auto wall_ms =
+                  std::chrono::duration_cast<std::chrono::milliseconds>(
+                      now - clock_start)
+                      .count();
+              cur_pos_ms = played_base_ms +
+                           static_cast<int64_t>(static_cast<double>(wall_ms) *
+                                                active_speed);
+              if (sess->duration_ms > 0 && cur_pos_ms > sess->duration_ms) {
+                cur_pos_ms = sess->duration_ms;
+              }
               if (now - last_tick >= std::chrono::milliseconds(100)) {
                 last_tick = now;
                 PostVoiceEvent("position", flutter::EncodableValue(cur_pos_ms));
@@ -577,7 +963,6 @@ MediaPlayerController::MediaPlayerController(
 
             wave.Close();
             reader.Reset();
-            ::CoUninitialize();
           });
 
           result->Success(flutter::EncodableValue(true));
@@ -668,8 +1053,7 @@ MediaPlayerController::MediaPlayerController(
             attrs->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE);
           }
           ComPtr<IMFSourceReader> vreader;
-          if (FAILED(MFCreateSourceReaderFromURL(wpath.c_str(), attrs.Get(),
-                                                 &vreader))) {
+          if (FAILED(CreateSourceReaderForFile(wpath, attrs.Get(), &vreader))) {
             result->Error("unsupported", "cannot open video");
             return;
           }
@@ -692,6 +1076,11 @@ MediaPlayerController::MediaPlayerController(
                   static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM),
                   &actual_vtype))) {
             MFGetAttributeSize(actual_vtype.Get(), MF_MT_FRAME_SIZE, &vw, &vh);
+            if (vw > 0 && vh > 0) {
+              const VideoFrameTransform xf =
+                  ReadVideoTransform(vreader.Get(), vw, vh, actual_vtype.Get());
+              ComputeTransformedDims(xf, &vw, &vh);
+            }
           }
           const int64_t dur_ms = ReadSourceDurationMs(vreader.Get());
 
@@ -707,8 +1096,7 @@ MediaPlayerController::MediaPlayerController(
 
           // Проверяем наличие аудиопотока.
           ComPtr<IMFSourceReader> areader;
-          if (SUCCEEDED(MFCreateSourceReaderFromURL(wpath.c_str(), nullptr,
-                                                    &areader)) &&
+          if (SUCCEEDED(CreateSourceReaderForFile(wpath, nullptr, &areader)) &&
               ConfigurePcmAudioReader(areader.Get(), &sess->sample_rate,
                                       &sess->channels)) {
             sess->has_audio = true;
@@ -745,33 +1133,43 @@ MediaPlayerController::MediaPlayerController(
           // Сразу декодируем первый кадр для обложки/размеров и запускаем рабочий поток.
           vreader.Reset();
           sess->worker = std::thread([this, sess]() {
-            ::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            CoInitGuard co_init;
 
             ComPtr<IMFAttributes> a;
             MFCreateAttributes(&a, 1);
             if (a) a->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE);
 
             ComPtr<IMFSourceReader> vr;
-            if (FAILED(MFCreateSourceReaderFromURL(sess->path.c_str(), a.Get(),
-                                                   &vr))) {
+            if (FAILED(CreateSourceReaderForFile(sess->path, a.Get(), &vr))) {
+              {
+                std::lock_guard<std::mutex> lock(sess->mu);
+                sess->playing = false;
+              }
               PostVideoState(sess, "video decode failed");
-              ::CoUninitialize();
               return;
             }
             ComPtr<IMFMediaType> rtype;
             MFCreateMediaType(&rtype);
             rtype->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
             rtype->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
-            vr->SetCurrentMediaType(
-                static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM),
-                nullptr, rtype.Get());
+            if (FAILED(vr->SetCurrentMediaType(
+                    static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM),
+                    nullptr, rtype.Get()))) {
+              {
+                std::lock_guard<std::mutex> lock(sess->mu);
+                sess->playing = false;
+              }
+              PostVideoState(sess, "video decode failed");
+              vr.Reset();
+              return;
+            }
 
             ComPtr<IMFSourceReader> ar;
             WaveOutRing wave;
             bool audio_ok = false;
             if (sess->has_audio &&
-                SUCCEEDED(MFCreateSourceReaderFromURL(sess->path.c_str(),
-                                                      nullptr, &ar)) &&
+                SUCCEEDED(
+                    CreateSourceReaderForFile(sess->path, nullptr, &ar)) &&
                 ConfigurePcmAudioReader(ar.Get(), &sess->sample_rate,
                                         &sess->channels) &&
                 wave.Open(sess->sample_rate, sess->channels)) {
@@ -781,8 +1179,9 @@ MediaPlayerController::MediaPlayerController(
             SonicStream sonic(sess->sample_rate, sess->channels);
             sonic.SetSpeed(static_cast<float>(sess->speed));
 
-            auto decode_one_video = [&](int64_t* out_pts_ms,
-                                        bool* out_eof) -> bool {
+            auto decode_one_video = [&](int64_t* out_pts_ms, bool* out_eof,
+                                        bool* out_err) -> bool {
+              if (out_err) *out_err = false;
               while (true) {
                 DWORD flags = 0;
                 LONGLONG ts = 0;
@@ -790,7 +1189,12 @@ MediaPlayerController::MediaPlayerController(
                 const HRESULT hr = vr->ReadSample(
                     static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM),
                     0, nullptr, &flags, &ts, &sample);
-                if (FAILED(hr) || (flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0) {
+                if (FAILED(hr) || (flags & MF_SOURCE_READERF_ERROR) != 0) {
+                  *out_eof = true;
+                  if (out_err) *out_err = true;
+                  return false;
+                }
+                if ((flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0) {
                   *out_eof = true;
                   return false;
                 }
@@ -817,44 +1221,34 @@ MediaPlayerController::MediaPlayerController(
                     SUCCEEDED(sample->ConvertToContiguousBuffer(&buf))) {
                   BYTE* raw = nullptr;
                   DWORD len = 0;
-                  if (SUCCEEDED(buf->Lock(&raw, nullptr, &len)) &&
-                      raw != nullptr) {
-                    const size_t row_bytes = static_cast<size_t>(w) * 4u;
-                    const int32_t abs_stride =
-                        stride < 0 ? -stride : stride;
-                    if (abs_stride >= static_cast<int32_t>(row_bytes) &&
-                        static_cast<size_t>(len) >=
-                            static_cast<size_t>(abs_stride) *
-                                static_cast<size_t>(h)) {
+                  if (SUCCEEDED(buf->Lock(&raw, nullptr, &len))) {
+                    size_t out_w = 0;
+                    size_t out_h = 0;
+                    std::vector<uint8_t> work_rgba;
+                    bool transformed = false;
+                    if (raw != nullptr) {
+                      const VideoFrameTransform xf =
+                          ReadVideoTransform(vr.Get(), w, h, cur_t.Get());
+                      transformed = CopyTransformRgb32ToRgba(
+                          raw, len, stride, w, h, xf, &work_rgba, &out_w,
+                          &out_h);
+                    }
+                    buf->Unlock();
+                    if (transformed) {
                       {
                         std::lock_guard<std::mutex> lock(
                             sess->frame_store->mu);
-                        sess->frame_store->staging.resize(
-                            row_bytes * static_cast<size_t>(h));
-                        for (UINT32 y = 0; y < h; ++y) {
-                          const UINT32 src_y = stride < 0 ? (h - 1u - y) : y;
-                          const BYTE* src_row =
-                              raw + static_cast<size_t>(src_y) *
-                                        static_cast<size_t>(abs_stride);
-                          uint8_t* dst_row =
-                              sess->frame_store->staging.data() +
-                              static_cast<size_t>(y) * row_bytes;
-                          for (UINT32 x = 0; x < w; ++x) {
-                            dst_row[x * 4u + 0u] = src_row[x * 4u + 2u];
-                            dst_row[x * 4u + 1u] = src_row[x * 4u + 1u];
-                            dst_row[x * 4u + 2u] = src_row[x * 4u + 0u];
-                            dst_row[x * 4u + 3u] = 255u;
-                          }
-                        }
-                        sess->frame_store->staging_w = w;
-                        sess->frame_store->staging_h = h;
+                        sess->frame_store->staging.swap(work_rgba);
+                        sess->frame_store->staging_w = out_w;
+                        sess->frame_store->staging_h = out_h;
                         sess->frame_store->dirty = true;
                       }
-                      sess->width.store(static_cast<int>(w));
-                      sess->height.store(static_cast<int>(h));
-                      PostVideoFrame(sess->texture_id);
+                      if (out_w > 0 && out_h > 0) {
+                        sess->width.store(static_cast<int>(out_w));
+                        sess->height.store(static_cast<int>(out_h));
+                        PostVideoFrame(sess->texture_id);
+                      }
                     }
-                    buf->Unlock();
                   }
                 }
                 *out_pts_ms = ts >= 0 ? static_cast<int64_t>(ts / 10000LL) : 0;
@@ -864,9 +1258,22 @@ MediaPlayerController::MediaPlayerController(
             };
 
             bool v_eof = false;
+            bool v_err = false;
             bool a_eof = !audio_ok;
             int64_t next_v_pts = 0;
-            bool have_initial = decode_one_video(&next_v_pts, &v_eof);
+            bool have_initial =
+                decode_one_video(&next_v_pts, &v_eof, &v_err);
+            if (v_err) {
+              {
+                std::lock_guard<std::mutex> lock(sess->mu);
+                sess->playing = false;
+              }
+              PostVideoState(sess, "video decode failed");
+              wave.Close();
+              ar.Reset();
+              vr.Reset();
+              return;
+            }
             if (have_initial) {
               PostVideoState(sess);
             }
@@ -916,6 +1323,7 @@ MediaPlayerController::MediaPlayerController(
                 }
                 SeekReaderMs(vr.Get(), new_seek);
                 v_eof = false;
+                v_err = false;
                 base_media_ms = new_seek;
                 clock_start = std::chrono::steady_clock::now();
                 {
@@ -923,7 +1331,15 @@ MediaPlayerController::MediaPlayerController(
                   sess->current_pos_ms = new_seek;
                   sess->completed = false;
                 }
-                decode_one_video(&next_v_pts, &v_eof);
+                decode_one_video(&next_v_pts, &v_eof, &v_err);
+                if (v_err) {
+                  {
+                    std::lock_guard<std::mutex> lock(sess->mu);
+                    sess->playing = false;
+                  }
+                  PostVideoState(sess, "video decode failed");
+                  break;
+                }
                 PostVideoState(sess);
               }
               if (do_speed) {
@@ -983,7 +1399,15 @@ MediaPlayerController::MediaPlayerController(
               }
 
               while (!v_eof && next_v_pts <= cur_media_ms) {
-                decode_one_video(&next_v_pts, &v_eof);
+                decode_one_video(&next_v_pts, &v_eof, &v_err);
+              }
+              if (v_err) {
+                {
+                  std::lock_guard<std::mutex> lock(sess->mu);
+                  sess->playing = false;
+                }
+                PostVideoState(sess, "video decode failed");
+                break;
               }
 
               if (audio_ok) {
@@ -995,7 +1419,8 @@ MediaPlayerController::MediaPlayerController(
                       static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM),
                       0, nullptr, &flags, &ts, &asample);
                   if (FAILED(hr) ||
-                      (flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0) {
+                      (flags & (MF_SOURCE_READERF_ENDOFSTREAM |
+                                MF_SOURCE_READERF_ERROR)) != 0) {
                     a_eof = true;
                     sonic.Flush();
                     break;
@@ -1005,13 +1430,14 @@ MediaPlayerController::MediaPlayerController(
                     if (SUCCEEDED(asample->ConvertToContiguousBuffer(&buf))) {
                       BYTE* data = nullptr;
                       DWORD bytes = 0;
-                      if (SUCCEEDED(buf->Lock(&data, nullptr, &bytes)) &&
-                          data != nullptr && bytes > 0) {
-                        const int frames = static_cast<int>(
-                            bytes / static_cast<DWORD>(sess->channels * 2));
-                        if (frames > 0) {
-                          sonic.WriteShort(
-                              reinterpret_cast<const int16_t*>(data), frames);
+                      if (SUCCEEDED(buf->Lock(&data, nullptr, &bytes))) {
+                        if (data != nullptr && bytes > 0) {
+                          const int frames = static_cast<int>(
+                              bytes / static_cast<DWORD>(sess->channels * 2));
+                          if (frames > 0) {
+                            sonic.WriteShort(
+                                reinterpret_cast<const int16_t*>(data), frames);
+                          }
                         }
                         buf->Unlock();
                       }
@@ -1041,6 +1467,7 @@ MediaPlayerController::MediaPlayerController(
                   }
                   SeekReaderMs(vr.Get(), 0);
                   v_eof = false;
+                  v_err = false;
                   base_media_ms = 0;
                   clock_start = std::chrono::steady_clock::now();
                   {
@@ -1048,7 +1475,15 @@ MediaPlayerController::MediaPlayerController(
                     sess->current_pos_ms = 0;
                     sess->completed = false;
                   }
-                  decode_one_video(&next_v_pts, &v_eof);
+                  decode_one_video(&next_v_pts, &v_eof, &v_err);
+                  if (v_err) {
+                    {
+                      std::lock_guard<std::mutex> lock(sess->mu);
+                      sess->playing = false;
+                    }
+                    PostVideoState(sess, "video decode failed");
+                    break;
+                  }
                   PostVideoState(sess);
                 } else {
                   {
@@ -1067,7 +1502,6 @@ MediaPlayerController::MediaPlayerController(
             wave.Close();
             ar.Reset();
             vr.Reset();
-            ::CoUninitialize();
           });
 
           flutter::EncodableMap map;

@@ -1,7 +1,10 @@
 import 'package:burrow/app/theme.dart';
 import 'package:burrow/core/db/database.dart';
+import 'package:burrow/features/chat/attachments.dart';
 import 'package:burrow/features/chat/message_bubble.dart';
 import 'package:burrow/widgets/avatar.dart';
+import 'package:drift/drift.dart' show Value;
+import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -35,9 +38,27 @@ MessageRow _msg({
   attachments: attachments,
   voiceListened: voiceListened,
   hideForwardSender: false,
+  anonymousForward: false,
 );
 
 void main() {
+  test('удалённый MessageBubble скрывается из ленты, а ReplyPreview сохраняет подпись', () {
+    final del = _msg(deleted: true);
+    expect(ReplyPreview.snippet(del), 'Сообщение удалено');
+  });
+
+  testWidgets('MessageBubble при deleted: true не отображает заглушку Сообщение удалено', (t) async {
+    await t.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: burrowDarkTheme,
+          home: Scaffold(body: MessageBubble(message: _msg(deleted: true), mine: true, readByPeer: false)),
+        ),
+      ),
+    );
+    expect(find.text('Сообщение удалено'), findsNothing);
+    expect(find.byType(SizedBox), findsOneWidget);
+  });
   test('sameSenderGroup группирует сообщения одного автора в пределах 10 минут без разделителей', () {
     final a = _msg(senderId: 'bob', createdAt: 1000);
     final b = _msg(senderId: 'bob', createdAt: 1000 + 5 * 60 * 1000);
@@ -207,6 +228,97 @@ void main() {
         ),
       );
       expect(hasDot(t), isFalse);
+    });
+  });
+
+  group('Открытие вложений Windows: защита и расширения', () {
+    test('isUnsafeWindowsOpenFile и resolveOpenExtension блокируют опасные расширения', () {
+      for (final name in ['payload.exe', 'run.BAT', 'script.ps1', 'link.lnk', 'screen.scr', 'task.cmd']) {
+        expect(isUnsafeWindowsOpenFile(name), isTrue, reason: name);
+        expect(resolveOpenExtension(name, 'application/pdf'), isEmpty, reason: name);
+      }
+      expect(isUnsafeWindowsOpenFile('doc.pdf'), isFalse);
+      expect(resolveOpenExtension('doc.pdf', 'application/octet-stream'), '.pdf');
+      expect(resolveOpenExtension('photo.PNG', ''), '.png');
+      expect(resolveOpenExtension('clip', 'video/mp4'), '.mp4');
+    });
+  });
+
+  group('Удалённые сообщения и цитата ответа', () {
+    test('watchDeletedMessageIds видит удалённого родителя, а watchMessages скрывает его', () async {
+      final db = AppDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      await db.into(db.chats).insertOnConflictUpdate(ChatsCompanion.insert(accountId: 'acc', id: 'c1', type: 'group'));
+      await db
+          .into(db.messages)
+          .insertOnConflictUpdate(
+            MessagesCompanion.insert(
+              accountId: 'acc',
+              clientMsgId: 'cm-parent',
+              id: const Value('srv-parent'),
+              chatId: 'c1',
+              chatSeq: const Value(1),
+              senderId: 'bob',
+              sender: '@bob:test.local',
+              createdAt: 1000,
+              deleted: const Value(true),
+              content: '{"type":"text","text":""}',
+              status: const Value(MsgStatus.sent),
+            ),
+          );
+      await db
+          .into(db.messages)
+          .insertOnConflictUpdate(
+            MessagesCompanion.insert(
+              accountId: 'acc',
+              clientMsgId: 'cm-reply',
+              id: const Value('srv-reply'),
+              chatId: 'c1',
+              chatSeq: const Value(2),
+              senderId: 'alice',
+              sender: '@alice:test.local',
+              createdAt: 2000,
+              content: '{"type":"text","text":"Отвечаю"}',
+              replyTo: const Value('srv-parent'),
+              status: const Value(MsgStatus.sent),
+            ),
+          );
+
+      final visible = await db.watchMessages('acc', 'c1').first;
+      final deletedIds = await db.watchDeletedMessageIds('acc', 'c1').first;
+      expect(visible.map((m) => m.id), ['srv-reply']);
+      expect(deletedIds, contains('srv-parent'));
+    });
+
+    testWidgets('MessageBubble отображает цитату «Сообщение удалено»', (t) async {
+      final replyRow = _msg(
+        id: 'srv-reply',
+        clientMsgId: 'cm-reply',
+        senderId: 'alice',
+        createdAt: 2000,
+        content: '{"type":"text","text":"Отвечаю"}',
+      );
+      await t.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: burrowDarkTheme,
+            home: Scaffold(
+              body: SizedBox(
+                width: 480,
+                child: MessageBubble(
+                  message: replyRow,
+                  mine: false,
+                  readByPeer: true,
+                  reply: const ReplyPreview(author: 'Сообщение', text: 'Сообщение удалено'),
+                  onReplyTap: null,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.text('Сообщение удалено'), findsOneWidget);
+      expect(find.text('Отвечаю'), findsOneWidget);
     });
   });
 }

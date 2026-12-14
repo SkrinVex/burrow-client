@@ -51,11 +51,15 @@ class VideoNotePlayback extends ChangeNotifier {
     notifyListeners();
   }
 
-  void clearIfActive(String key) {
+  void clearIfActive(String key, {bool notify = true}) {
     if (activeKey == key) {
       activeKey = null;
       _onPause = null;
-      notifyListeners();
+      if (notify) {
+        notifyListeners();
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) => notifyListeners());
+      }
     }
   }
 
@@ -110,9 +114,14 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble> {
   DesktopVideoController? _desktop;
   bool _loading = false;
   bool _active = false;
+  bool _expanded = false;
   bool _sentListened = false;
   bool _disposed = false;
+  String? _error;
   int _thumbGen = 0;
+  ModalRoute<void>? _expandedRoute;
+  NavigatorState? _expandedNav;
+  ValueNotifier<bool>? _viewerAlive;
 
   bool get _playing => _desktop != null ? _desktop!.playing : (_mobile?.value.isPlaying ?? false);
   bool get _ready => _desktop != null ? _desktop!.initialized : (_mobile?.value.isInitialized ?? false);
@@ -130,15 +139,40 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble> {
     unawaited(_loadThumb());
   }
 
+  void _closeExpandedRoute({bool immediate = false}) {
+    _expanded = false;
+    final alive = _viewerAlive;
+    if (alive != null && alive.value) {
+      alive.value = false;
+    }
+    final route = _expandedRoute;
+    final nav = _expandedNav;
+    _expandedRoute = null;
+    _expandedNav = null;
+    if (route != null && nav != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (route.isActive && nav.mounted) {
+          if (immediate || !route.isCurrent) {
+            nav.removeRoute(route);
+          } else {
+            nav.pop();
+          }
+        }
+      });
+    }
+  }
+
   @override
   void didUpdateWidget(VideoNoteBubble old) {
     super.didUpdateWidget(old);
     if (old.videoMediaId != widget.videoMediaId) {
-      VideoNotePlayback.instance.clearIfActive(old.messageKey);
+      VideoNotePlayback.instance.clearIfActive(old.messageKey, notify: false);
+      _closeExpandedRoute();
       _disposePlayers();
       _active = false;
       _loading = false;
       _sentListened = false;
+      _error = null;
       _thumb = null;
       unawaited(_loadThumb());
     } else if (old.thumbMediaId != widget.thumbMediaId) {
@@ -150,11 +184,11 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble> {
     final gen = ++_thumbGen;
     final cache = widget.cache;
     if (cache == null) return;
-    final File? f;
-    if (widget.thumbMediaId != null && widget.thumbMediaId!.isNotEmpty) {
-      f = await cache.get(widget.thumbMediaId!);
-    } else {
-      f = await cache.getThumb(widget.videoMediaId);
+    File? f;
+    try {
+      f = await cache.getThumb(widget.videoMediaId, thumbMediaId: widget.thumbMediaId);
+    } catch (_) {
+      // Отсутствие миниатюры не блокирует воспроизведение кружка.
     }
     if (!mounted || _disposed || gen != _thumbGen) return;
     if (f != null) setState(() => _thumb = f);
@@ -172,30 +206,31 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble> {
     setState(() {});
   }
 
-  Future<void> _toggle() async {
+  Future<void> _openFromBubble() async {
     if (_loading) return;
     if (_active && _ready) {
-      if (_playing) {
-        if (_desktop != null) await _desktop!.pause();
-        if (_mobile != null) await _mobile!.pause();
-        VideoNotePlayback.instance.clearIfActive(widget.messageKey);
-      } else {
+      if (!_playing) {
         VideoNotePlayback.instance.requestPlay(widget.messageKey, _pauseFromOutside);
         if (_duration > Duration.zero && _position >= _duration - const Duration(milliseconds: 250)) {
-          if (_desktop != null) await _desktop!.seekTo(Duration.zero);
-          if (_mobile != null) await _mobile!.seekTo(Duration.zero);
+          await _seekTo(Duration.zero);
         }
         if (_desktop != null) await _desktop!.play();
         if (_mobile != null) await _mobile!.play();
         _markHeard();
       }
       if (mounted) setState(() {});
+      if (!_expanded && mounted && !_disposed) {
+        unawaited(_openExpandedViewer());
+      }
       return;
     }
 
     final cache = widget.cache;
     if (cache == null) return;
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     DesktopVideoController? localDesktop;
     VideoPlayerController? localMobile;
     try {
@@ -237,23 +272,114 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble> {
         _markHeard();
       }
       if (mounted) setState(() {});
+      if (mounted && !_disposed && _active && !_expanded) {
+        unawaited(_openExpandedViewer());
+      }
     } catch (_) {
       localDesktop?.removeListener(_onVideoChanged);
       localDesktop?.dispose();
       localMobile?.removeListener(_onVideoChanged);
       localMobile?.dispose();
+      _closeExpandedRoute();
       _disposePlayers();
+      VideoNotePlayback.instance.clearIfActive(widget.messageKey);
       if (mounted && !_disposed) {
         setState(() {
           _loading = false;
           _active = false;
+          _error = 'Не удалось воспроизвести';
         });
       }
     }
   }
 
+  Future<void> _togglePlayPause() async {
+    if (!_active || !_ready) return;
+    if (_playing) {
+      if (_desktop != null) await _desktop!.pause();
+      if (_mobile != null) await _mobile!.pause();
+      VideoNotePlayback.instance.clearIfActive(widget.messageKey);
+    } else {
+      VideoNotePlayback.instance.requestPlay(widget.messageKey, _pauseFromOutside);
+      if (_duration > Duration.zero && _position >= _duration - const Duration(milliseconds: 250)) {
+        await _seekTo(Duration.zero);
+      }
+      if (_desktop != null) await _desktop!.play();
+      if (_mobile != null) await _mobile!.play();
+      _markHeard();
+    }
+    if (mounted && !_disposed) setState(() {});
+  }
+
+  Future<void> _seekTo(Duration target) async {
+    if (_disposed) return;
+    if (_desktop != null) await _desktop!.seekTo(target);
+    if (_mobile != null) await _mobile!.seekTo(target);
+  }
+
+  Future<void> _openExpandedViewer() async {
+    if (_expanded || !mounted || _disposed) return;
+    _expanded = true;
+    final alive = ValueNotifier<bool>(true);
+    _viewerAlive = alive;
+    final nav = Navigator.of(context, rootNavigator: true);
+    _expandedNav = nav;
+    final route = PageRouteBuilder<void>(
+      opaque: false,
+      barrierDismissible: true,
+      barrierColor: const Color(0xC4000000),
+      transitionDuration: const Duration(milliseconds: 200),
+      reverseTransitionDuration: const Duration(milliseconds: 180),
+      pageBuilder: (ctx, anim, _) => FadeTransition(
+        opacity: CurvedAnimation(parent: anim, curve: Curves.easeOutCubic),
+        child: _ExpandedVideoNoteDialog(
+          alive: alive,
+          desktop: _desktop,
+          mobile: _mobile,
+          thumb: _thumb,
+          durationMs: widget.durationMs,
+          onTogglePlayPause: () => unawaited(_togglePlayPause()),
+          onSeek: _seekTo,
+          onCycleSpeed: () => VideoNotePlayback.instance.cycleSpeed(),
+          onSetSpeed: VideoNotePlayback.instance.setSpeed,
+        ),
+      ),
+    );
+    _expandedRoute = route;
+    var pushed = false;
+    try {
+      final f = nav.push<void>(route);
+      pushed = true;
+      await f;
+    } finally {
+      if (identical(_expandedRoute, route)) {
+        _expandedRoute = null;
+        _expandedNav = null;
+      }
+      if (identical(_viewerAlive, alive)) {
+        _viewerAlive = null;
+      }
+      alive.value = false;
+      if (pushed) {
+        unawaited(
+          route.completed.whenComplete(() => WidgetsBinding.instance.addPostFrameCallback((_) => alive.dispose())),
+        );
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) => alive.dispose());
+      }
+      _expanded = false;
+      if (!_disposed) {
+        if (_playing) {
+          _pauseFromOutside();
+          VideoNotePlayback.instance.clearIfActive(widget.messageKey);
+        }
+        if (mounted) setState(() {});
+      }
+    }
+  }
+
   void _markHeard() {
-    if (_sentListened) return;
+    if (_sentListened || _disposed || !mounted) return;
     _sentListened = true;
     widget.onListened?.call();
   }
@@ -266,6 +392,18 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble> {
 
   void _onVideoChanged() {
     if (!mounted || _disposed) return;
+    final hasErr = (_desktop?.error?.isNotEmpty ?? false) || (_mobile?.value.hasError ?? false);
+    if (hasErr) {
+      VideoNotePlayback.instance.clearIfActive(widget.messageKey);
+      _closeExpandedRoute();
+      _disposePlayers();
+      setState(() {
+        _active = false;
+        _loading = false;
+        _error = 'Не удалось воспроизвести';
+      });
+      return;
+    }
     final endedDesktop = _desktop != null && _desktop!.completed && !_desktop!.playing;
     final endedMobile =
         _mobile != null &&
@@ -293,16 +431,12 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble> {
   @override
   void dispose() {
     _disposed = true;
+    _closeExpandedRoute(immediate: true);
     VideoNotePlayback.instance
       ..removeListener(_onGlobalPlayback)
-      ..clearIfActive(widget.messageKey);
+      ..clearIfActive(widget.messageKey, notify: false);
     _disposePlayers();
     super.dispose();
-  }
-
-  String _speedText(double s) {
-    final label = s == s.roundToDouble() ? '${s.round()}' : '$s'.replaceAll('.', ',');
-    return '$label×';
   }
 
   @override
@@ -316,43 +450,13 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble> {
     final showDot = !widget.listened && (!widget.mine || widget.showOutgoingDot);
     final sp = VideoNotePlayback.instance.speed;
 
-    Widget visual;
-    if (_active && _desktop?.textureId != null && _desktop!.initialized) {
-      final sz = _desktop!.size;
-      visual = FittedBox(
-        fit: BoxFit.cover,
-        clipBehavior: Clip.hardEdge,
-        child: SizedBox(
-          width: sz.width > 0 ? sz.width : 480,
-          height: sz.height > 0 ? sz.height : 480,
-          child: Texture(textureId: _desktop!.textureId!),
-        ),
-      );
-    } else if (_active && _mobile != null && _mobile!.value.isInitialized) {
-      final sz = _mobile!.value.size;
-      visual = FittedBox(
-        fit: BoxFit.cover,
-        clipBehavior: Clip.hardEdge,
-        child: SizedBox(
-          width: sz.width > 0 ? sz.width : 480,
-          height: sz.height > 0 ? sz.height : 480,
-          child: VideoPlayer(_mobile!),
-        ),
-      );
-    } else if (_thumb != null) {
-      visual = Image.file(_thumb!, fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox.expand());
-    } else {
-      visual = const DecoratedBox(
-        decoration: BoxDecoration(color: Color(0xFF1D2229)),
-        child: Center(child: Icon(Icons.videocam_rounded, size: 42, color: Colors.white38)),
-      );
-    }
+    final visual = _buildVideoNoteVisual(desktop: _desktop, mobile: _mobile, active: _active, thumb: _thumb);
 
     return SizedBox(
       width: VideoNoteBubble.size,
       height: VideoNoteBubble.size,
       child: GestureDetector(
-        onTap: _toggle,
+        onTap: _openFromBubble,
         child: Stack(
           alignment: Alignment.center,
           children: [
@@ -377,6 +481,22 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble> {
                 decoration: const BoxDecoration(color: Color(0x88000000), shape: BoxShape.circle),
                 padding: const EdgeInsets.all(12),
                 child: const CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
+              )
+            else if (_error != null)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(color: const Color(0xAA000000), borderRadius: BorderRadius.circular(20)),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.refresh_rounded, size: 20, color: Colors.white),
+                    SizedBox(width: 6),
+                    Text(
+                      'Повторить',
+                      style: TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                ),
               )
             else if (!_playing)
               Container(
@@ -419,53 +539,359 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble> {
               Positioned(
                 right: 8,
                 bottom: 8,
-                child: GestureDetector(
+                child: _SpeedPill(
+                  speed: sp,
                   onTap: () => VideoNotePlayback.instance.cycleSpeed(),
-                  onLongPressStart: (d) async {
-                    final picked = await showMenu<double>(
-                      context: context,
-                      position: RelativeRect.fromLTRB(
-                        d.globalPosition.dx,
-                        d.globalPosition.dy - 140,
-                        d.globalPosition.dx,
-                        d.globalPosition.dy,
-                      ),
-                      items: [
-                        for (final s in VideoNotePlayback.speeds)
-                          PopupMenuItem<double>(
-                            value: s,
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if ((s - sp).abs() < 0.01)
-                                  Icon(Icons.check_rounded, size: 16, color: t.colorScheme.primary)
-                                else
-                                  const SizedBox(width: 16),
-                                const SizedBox(width: 8),
-                                Text(_speedText(s)),
-                              ],
-                            ),
-                          ),
-                      ],
-                    );
-                    if (picked != null) VideoNotePlayback.instance.setSpeed(picked);
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(color: const Color(0x99000000), borderRadius: BorderRadius.circular(12)),
-                    child: Text(
-                      _speedText(sp),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        fontFeatures: [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ),
+                  onSelect: VideoNotePlayback.instance.setSpeed,
                 ),
               ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+Widget _buildVideoNoteVisual({
+  DesktopVideoController? desktop,
+  VideoPlayerController? mobile,
+  required bool active,
+  File? thumb,
+}) {
+  if (active && desktop?.textureId != null && desktop!.initialized) {
+    final sz = desktop.size;
+    return FittedBox(
+      fit: BoxFit.cover,
+      clipBehavior: Clip.hardEdge,
+      child: SizedBox(
+        width: sz.width > 0 ? sz.width : 480,
+        height: sz.height > 0 ? sz.height : 480,
+        child: Texture(textureId: desktop.textureId!),
+      ),
+    );
+  }
+  if (active && mobile != null && mobile.value.isInitialized) {
+    final sz = mobile.value.size;
+    return FittedBox(
+      fit: BoxFit.cover,
+      clipBehavior: Clip.hardEdge,
+      child: SizedBox(
+        width: sz.width > 0 ? sz.width : 480,
+        height: sz.height > 0 ? sz.height : 480,
+        child: VideoPlayer(mobile),
+      ),
+    );
+  }
+  if (thumb != null) {
+    return Image.file(thumb, fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox.expand());
+  }
+  return const DecoratedBox(
+    decoration: BoxDecoration(color: Color(0xFF1D2229)),
+    child: Center(child: Icon(Icons.videocam_rounded, size: 42, color: Colors.white38)),
+  );
+}
+
+String _speedText(double s) {
+  final label = s == s.roundToDouble() ? '${s.round()}' : '$s'.replaceAll('.', ',');
+  return '$label×';
+}
+
+class _SpeedPill extends StatelessWidget {
+  const _SpeedPill({required this.speed, required this.onTap, required this.onSelect});
+
+  final double speed;
+  final VoidCallback onTap;
+  final ValueChanged<double> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    return GestureDetector(
+      onTap: onTap,
+      onLongPressStart: (d) async {
+        final overlayBox = Overlay.of(context).context.findRenderObject() as RenderBox?;
+        final container = Offset.zero & (overlayBox?.size ?? MediaQuery.sizeOf(context));
+        final picked = await showMenu<double>(
+          context: context,
+          position: RelativeRect.fromRect(Rect.fromCenter(center: d.globalPosition, width: 1, height: 1), container),
+          items: [
+            for (final s in VideoNotePlayback.speeds)
+              PopupMenuItem<double>(
+                value: s,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if ((s - speed).abs() < 0.01)
+                      Icon(Icons.check_rounded, size: 16, color: t.colorScheme.primary)
+                    else
+                      const SizedBox(width: 16),
+                    const SizedBox(width: 8),
+                    Text(_speedText(s)),
+                  ],
+                ),
+              ),
+          ],
+        );
+        if (picked != null) onSelect(picked);
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(color: const Color(0x99000000), borderRadius: BorderRadius.circular(12)),
+        child: Text(
+          _speedText(speed),
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 11.5,
+            fontWeight: FontWeight.w700,
+            fontFeatures: [FontFeature.tabularFigures()],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Увеличенный интерактивный просмотр кружка как в Telegram: крупный круг, пауза, перемотка и скорость.
+class _ExpandedVideoNoteDialog extends StatefulWidget {
+  const _ExpandedVideoNoteDialog({
+    required this.alive,
+    required this.desktop,
+    required this.mobile,
+    required this.thumb,
+    required this.durationMs,
+    required this.onTogglePlayPause,
+    required this.onSeek,
+    required this.onCycleSpeed,
+    required this.onSetSpeed,
+  });
+
+  final ValueNotifier<bool> alive;
+  final DesktopVideoController? desktop;
+  final VideoPlayerController? mobile;
+  final File? thumb;
+  final int durationMs;
+  final VoidCallback onTogglePlayPause;
+  final Future<void> Function(Duration target) onSeek;
+  final VoidCallback onCycleSpeed;
+  final ValueChanged<double> onSetSpeed;
+
+  @override
+  State<_ExpandedVideoNoteDialog> createState() => _ExpandedVideoNoteDialogState();
+}
+
+class _ExpandedVideoNoteDialogState extends State<_ExpandedVideoNoteDialog> {
+  double? _scrub;
+  int _scrubSeq = 0;
+  final _tick = ValueNotifier<int>(0);
+  late final Listenable _listenable = Listenable.merge([VideoNotePlayback.instance, _tick]);
+  DesktopVideoController? _attachedDesktop;
+  VideoPlayerController? _attachedMobile;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.alive.addListener(_onAliveChanged);
+    _attachControllers();
+  }
+
+  void _onControllerTick() {
+    if (mounted && widget.alive.value) {
+      _tick.value++;
+    }
+  }
+
+  void _attachControllers() {
+    if (!widget.alive.value) return;
+    final d = widget.desktop;
+    if (d != null && _attachedDesktop == null) {
+      d.addListener(_onControllerTick);
+      _attachedDesktop = d;
+    }
+    final m = widget.mobile;
+    if (m != null && _attachedMobile == null) {
+      m.addListener(_onControllerTick);
+      _attachedMobile = m;
+    }
+  }
+
+  void _detachControllers() {
+    final d = _attachedDesktop;
+    _attachedDesktop = null;
+    d?.removeListener(_onControllerTick);
+    final m = _attachedMobile;
+    _attachedMobile = null;
+    m?.removeListener(_onControllerTick);
+  }
+
+  void _onAliveChanged() {
+    if (!widget.alive.value) {
+      _detachControllers();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _tick.value++;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.alive.removeListener(_onAliveChanged);
+    _detachControllers();
+    final tick = _tick;
+    WidgetsBinding.instance.addPostFrameCallback((_) => tick.dispose());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final screen = MediaQuery.sizeOf(context);
+    final diameter = math.min(math.min(screen.width - 32, screen.height - 200), 360.0).clamp(120.0, 360.0);
+    return Material(
+      type: MaterialType.transparency,
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: () => Navigator.of(context).pop(),
+        child: SafeArea(
+          child: ListenableBuilder(
+            listenable: _listenable,
+            builder: (context, _) {
+              final alive = widget.alive.value;
+              final d = alive ? widget.desktop : null;
+              final m = alive ? widget.mobile : null;
+              final playing = d != null ? d.playing : (m?.value.isPlaying ?? false);
+              final rawDur = d != null ? d.duration : (m?.value.duration ?? Duration.zero);
+              final totalMs = rawDur.inMilliseconds > 0 ? rawDur.inMilliseconds : widget.durationMs;
+              final rawPos = d != null ? d.position : (m?.value.position ?? Duration.zero);
+              final posMs = _scrub != null
+                  ? (_scrub! * totalMs).round().clamp(0, totalMs)
+                  : rawPos.inMilliseconds.clamp(0, totalMs > 0 ? totalMs : 0);
+              final progress = totalMs > 0 ? (posMs / totalMs).clamp(0.0, 1.0) : 0.0;
+              final sp = VideoNotePlayback.instance.speed;
+              final primary = Theme.of(context).colorScheme.primary;
+
+              return Stack(
+                children: [
+                  Positioned(
+                    top: 12,
+                    right: 12,
+                    child: IconButton.filledTonal(
+                      tooltip: 'Закрыть',
+                      style: IconButton.styleFrom(backgroundColor: Colors.black54, foregroundColor: Colors.white),
+                      onPressed: () => Navigator.of(context).pop(),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ),
+                  Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        GestureDetector(
+                          onTap: alive ? widget.onTogglePlayPause : null,
+                          child: SizedBox(
+                            width: diameter,
+                            height: diameter,
+                            child: Stack(
+                              alignment: Alignment.center,
+                              children: [
+                                Positioned.fill(
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(4),
+                                    child: ClipOval(
+                                      child: _buildVideoNoteVisual(
+                                        desktop: d,
+                                        mobile: m,
+                                        active: alive,
+                                        thumb: widget.thumb,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                if (progress > 0)
+                                  Positioned.fill(
+                                    child: IgnorePointer(
+                                      child: CustomPaint(
+                                        painter: _RingPainter(progress: progress, color: primary),
+                                      ),
+                                    ),
+                                  ),
+                                if (!playing)
+                                  Container(
+                                    width: 64,
+                                    height: 64,
+                                    decoration: const BoxDecoration(color: Color(0x7A000000), shape: BoxShape.circle),
+                                    child: const Icon(Icons.play_arrow_rounded, size: 42, color: Colors.white),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 18),
+                        GestureDetector(
+                          onTap: () {},
+                          child: Container(
+                            width: math.min(screen.width - 32, 380.0),
+                            padding: const EdgeInsets.fromLTRB(8, 6, 12, 6),
+                            decoration: BoxDecoration(
+                              color: const Color(0xCC16191F),
+                              borderRadius: BorderRadius.circular(24),
+                            ),
+                            child: Row(
+                              children: [
+                                IconButton(
+                                  tooltip: playing ? 'Пауза' : 'Воспроизвести',
+                                  color: Colors.white,
+                                  onPressed: alive ? widget.onTogglePlayPause : null,
+                                  icon: Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
+                                ),
+                                Expanded(
+                                  child: SliderTheme(
+                                    data: SliderTheme.of(context).copyWith(
+                                      trackHeight: 3,
+                                      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                                      overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+                                    ),
+                                    child: Slider(
+                                      value: progress,
+                                      activeColor: primary,
+                                      inactiveColor: Colors.white24,
+                                      onChanged: !alive || totalMs <= 0
+                                          ? null
+                                          : (v) {
+                                              _scrubSeq++;
+                                              setState(() => _scrub = v);
+                                            },
+                                      onChangeEnd: !alive || totalMs <= 0
+                                          ? null
+                                          : (v) async {
+                                              final seq = ++_scrubSeq;
+                                              final target = Duration(milliseconds: (v * totalMs).round());
+                                              await widget.onSeek(target);
+                                              if (mounted && seq == _scrubSeq) setState(() => _scrub = null);
+                                            },
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  '${formatDuration(posMs)} / ${formatDuration(totalMs)}',
+                                  style: const TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 12,
+                                    fontFeatures: [FontFeature.tabularFigures()],
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                _SpeedPill(speed: sp, onTap: widget.onCycleSpeed, onSelect: widget.onSetSpeed),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
         ),
       ),
     );

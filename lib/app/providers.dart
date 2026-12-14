@@ -360,7 +360,7 @@ Future<void> _notify(Ref ref, AccountInfo s, Message m) async {
   final activeEngine = engineById(s.id);
   if (!other && appInForeground() && activeEngine?.activeChat == m.chatId) return;
   final db = ref.read(databaseProvider);
-  final chat = await db.watchChat(s.id, m.chatId).first;
+  final chat = await db.chatById(s.id, m.chatId);
   if (!ref.mounted) return;
   final mention = m.content.entities.any((e) => e.type == 'mention' && e.userId == s.userId);
   if (!shouldShowChatNotification(chat, m.chatSeq, mention: mention, nowMs: DateTime.now().millisecondsSinceEpoch)) {
@@ -368,7 +368,7 @@ Future<void> _notify(Ref ref, AccountInfo s, Message m) async {
   }
   Future<void> show(Message msg, bool hasMention) async {
     if (!ref.mounted) return;
-    final fresh = await db.watchChat(s.id, msg.chatId).first;
+    final fresh = await db.chatById(s.id, msg.chatId);
     if (!ref.mounted || fresh == null) return;
     if (fresh.readUpTo >= msg.chatSeq) return;
     if (isChatMuted(fresh.mutedUntil, DateTime.now().millisecondsSinceEpoch) && !hasMention) return;
@@ -428,7 +428,7 @@ Future<void> _notify(Ref ref, AccountInfo s, Message m) async {
 /// заявителю — отказ. Показываем и при открытом приложении: значок заявок виден
 /// только в информации о группе, иначе заявку не заметить.
 Future<void> _notifyJoin(Ref ref, AccountInfo s, JoinEvent e) async {
-  final chat = await ref.read(databaseProvider).watchChat(s.id, e.chatId).first;
+  final chat = await ref.read(databaseProvider).chatById(s.id, e.chatId);
   final key = Notifications.requestsKey(e.chatId, s.domain, s.userId);
   switch (e.kind) {
     case JoinEventKind.request:
@@ -514,6 +514,13 @@ final messagesProvider = StreamProvider.autoDispose.family<List<MessageRow>, (St
   final s = ref.watch(sessionProvider).value;
   if (s == null) return Stream.value(const []);
   return ref.watch(databaseProvider).watchMessages(s.id, key.$1, limit: key.$2);
+});
+
+/// Идентификаторы удалённых сообщений чата для отображения «Сообщение удалено» в цитатах.
+final deletedMessageIdsProvider = StreamProvider.autoDispose.family<Set<String>, String>((ref, chatId) {
+  final s = ref.watch(sessionProvider).value;
+  if (s == null) return Stream.value(const {});
+  return ref.watch(databaseProvider).watchDeletedMessageIds(s.id, chatId);
 });
 
 /// «В сети» пользователя: из событий presence (и снимка при подключении).

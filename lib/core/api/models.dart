@@ -474,7 +474,7 @@ class ForwardInfo {
 
   Map<String, dynamic> toJson() => {
     if (senderId.isNotEmpty) 'sender_id': senderId,
-    'sender_name': senderName,
+    if (senderName.isNotEmpty) 'sender_name': senderName,
     if (senderAddress.isNotEmpty) 'sender_address': senderAddress,
     if (chatId.isNotEmpty) 'chat_id': chatId,
     if (chatTitle.isNotEmpty) 'chat_title': chatTitle,

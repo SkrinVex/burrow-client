@@ -131,13 +131,14 @@ class MessageBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (message.deleted) return const SizedBox.shrink();
     final c = context.burrow;
     final bg = mine ? c.bubbleOut : c.bubbleIn;
     final fg = mine ? c.onBubbleOut : c.onBubbleIn;
     final metaColor = fg.withValues(alpha: 0.65);
     final content = Content.fromJson(jsonDecode(message.content) as Map<String, dynamic>);
     final atts = Attachment.listFromJson(jsonDecode(message.attachments));
-    final isVideoNote = !message.deleted && content.isVideoNote && atts.isNotEmpty;
+    final isVideoNote = content.isVideoNote && atts.isNotEmpty;
     final failed = message.status == MsgStatus.failed;
     final clearCircle = isVideoNote && !failed && forward == null && reply == null;
     final gutter = showAvatarSlot ? _avatarSize + _avatarGap : 0.0;
@@ -145,14 +146,9 @@ class MessageBubble extends StatelessWidget {
     final maxBubble = ((MediaQuery.sizeOf(context).width * 0.78).clamp(0.0, 560.0) - gutter).clamp(160.0, 560.0);
     final time = DateFormat.Hm().format(DateTime.fromMillisecondsSinceEpoch(message.createdAt));
 
-    final Widget body = message.deleted
-        ? Text(
-            'Сообщение удалено',
-            style: TextStyle(color: metaColor, fontStyle: FontStyle.italic),
-          )
-        : _content(context, content, fg, mine ? c.linkOnBubbleOut : c.link, maxBubble);
+    final Widget body = _content(context, content, fg, mine ? c.linkOnBubbleOut : c.link, maxBubble);
 
-    final sideTarget = onActions != null && !message.deleted && !selecting;
+    final sideTarget = onActions != null && !selecting;
     final metaRow = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -230,6 +226,7 @@ class MessageBubble extends StatelessWidget {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Flexible(
+                                  flex: 2,
                                   child: Text(
                                     senderName!,
                                     maxLines: 1,
@@ -240,7 +237,6 @@ class MessageBubble extends StatelessWidget {
                                 if (senderTag != null && senderTag!.isNotEmpty) ...[
                                   const SizedBox(width: 6),
                                   Flexible(
-                                    flex: 0,
                                     child: MemberTagBadge(tag: senderTag!, colorHex: senderTagColor, compact: true),
                                   ),
                                 ],
@@ -352,7 +348,7 @@ class MessageBubble extends StatelessWidget {
         listened: message.voiceListened,
         showOutgoingDot: showOutgoingVoiceDot,
         onListened: () {
-          if (mine || message.id == null || voiceAccount == null) return;
+          if (mine || message.voiceListened || message.id == null || voiceAccount == null) return;
           unawaited(engineById(voiceAccount!)?.markVoiceListened(message.id!));
         },
       );

@@ -2,11 +2,15 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:burrow/app/providers.dart' show shouldShowChatNotification;
+import 'package:burrow/app/providers.dart' show shouldShowChatNotification, isChatMuted;
 import 'package:burrow/core/api/api_client.dart';
 import 'package:burrow/core/api/models.dart';
+import 'package:burrow/core/api/server_features.dart';
 import 'package:burrow/core/db/database.dart';
+import 'package:burrow/core/db/shared_media.dart';
+import 'package:burrow/core/share/incoming_share.dart';
 import 'package:burrow/core/sync/sync_engine.dart';
+import 'package:dio/dio.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -26,6 +30,7 @@ class FakeApi implements BurrowApi {
   Content? lastContent;
   String? lastForwardedFrom;
   bool? lastHideForwardSender;
+  bool? lastAnonymousForward;
 
   Map<String, dynamic> msgJson(String clientId, String sender, String text, {int? seq, int revision = 0}) => {
     'id': 'srv-$clientId',
@@ -66,12 +71,14 @@ class FakeApi implements BurrowApi {
     String? replyTo,
     String? forwardedFrom,
     bool hideForwardSender = false,
+    bool anonymousForward = false,
   }) async {
     sendCalls++;
     lastReplyTo = replyTo;
     lastContent = content;
     lastForwardedFrom = forwardedFrom;
     lastHideForwardSender = hideForwardSender;
+    lastAnonymousForward = anonymousForward;
     if (sendError != null) throw sendError!;
     final existing = log.where((e) => e.type == 'message.new' && e.data['client_msg_id'] == clientMsgId);
     final json = existing.isNotEmpty
@@ -89,8 +96,9 @@ class FakeApi implements BurrowApi {
     return serverChats;
   }
 
+  List<Message> serverHistory = [];
   @override
-  Future<List<Message>> history(String chatId, {int? before, int limit = 50}) async => [];
+  Future<List<Message>> history(String chatId, {int? before, int limit = 50}) async => serverHistory;
   @override
   Future<void> markRead(String chatId, int upTo) async {}
 
@@ -705,6 +713,141 @@ void main() {
 
     expect(api.lastForwardedFrom, 'orig-srv-1');
     expect(api.lastHideForwardSender, isTrue);
+  });
+
+  test('пересылка с anonymousForward: сохраняет флаг в outbox, шлёт при повторе и откатывается без фичи', () async {
+    expect(db.schemaVersion, 10);
+    await engine.applyEvents([api.push('message.new', api.msgJson('orig-a', peer, 'оригинал', seq: 1))]);
+    final orig = (await db.select(db.messages).get()).firstWhere((m) => m.clientMsgId == 'orig-a');
+
+    api.supportedFeatures.addAll([ServerFeatures.messageForward, ServerFeatures.messageForwardAnonymous]);
+    api.sendError = ApiException(400, 'bad_request', 'boom');
+    await engine.forwardMessages(toChatId: chatId, sources: [orig], anonymousForward: true);
+    await engine.pumpOutbox();
+
+    final failed = (await rows()).firstWhere((m) => m.clientMsgId != 'orig-a');
+    expect(failed.status, MsgStatus.failed);
+    expect(failed.anonymousForward, isTrue);
+    expect(failed.hideForwardSender, isFalse);
+
+    api.sendError = null;
+    await engine.retry(failed.clientMsgId);
+    await engine.pumpOutbox();
+    expect(api.lastAnonymousForward, isTrue);
+    expect(api.lastHideForwardSender, isFalse);
+
+    // Fallback для старого сервера: есть message_forward, но нет message_forward_anonymous.
+    Map<String, dynamic>? sentBody;
+    final dio = Dio();
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          if (options.path.endsWith('/.well-known/burrow')) {
+            handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: {
+                  'features': [ServerFeatures.messageForward],
+                },
+              ),
+            );
+            return;
+          }
+          sentBody = Map<String, dynamic>.from(options.data as Map);
+          handler.resolve(
+            Response(requestOptions: options, statusCode: 200, data: api.msgJson('srv-fb', me, 'оригинал', seq: 9)),
+          );
+        },
+      ),
+    );
+    final oldApi = ApiClient(apiBase: 'http://old-forward.test/api/v1', token: 't', dio: dio);
+    await oldApi.send(chatId, 'fb-1', Content.text('оригинал'), forwardedFrom: 'orig-srv-1', anonymousForward: true);
+    expect(sentBody!.containsKey('anonymous_forward'), isFalse);
+    expect(sentBody!['hide_forward_sender'], isTrue);
+  });
+
+  test('удалённые сообщения: не создают заглушку, монотонны и скрыты из watchMessages и shared_media', () async {
+    await engine.applyEvents([
+      api.push('message.new', api.msgJson('d1', peer, 'первое', seq: 1)),
+      api.push('message.new', api.msgJson('d2', peer, 'второе', seq: 2)),
+    ]);
+    final allBefore = await rows();
+    final first = allBefore.firstWhere((m) => m.clientMsgId == 'd1');
+    final second = allBefore.firstWhere((m) => m.clientMsgId == 'd2');
+    expect(await db.newerCount(first), 1);
+
+    await engine.applyEvents([
+      api.push('message.deleted', {'id': 'srv-d2', 'chat_id': chatId, 'chat_seq': 2, 'for_all': true}),
+    ]);
+
+    final visible = await db.watchMessages(acc, chatId).first;
+    expect(visible.map((m) => m.clientMsgId), ['d1']);
+    expect(await db.messageByKey(acc, second.clientMsgId), isNull);
+    expect(await db.newerCount(first), 0);
+
+    final chat = await db.select(db.chats).getSingle();
+    expect(chat.lastText, 'первое');
+    expect(chat.lastText, isNot('Сообщение удалено'));
+
+    // Повторный message.new без deleted не воскрешает удалённое сообщение (монотонность).
+    await engine.applyEvents([api.push('message.new', api.msgJson('d2', peer, 'воскресшее', seq: 2))]);
+    final rowAfter = (await rows()).firstWhere((m) => m.clientMsgId == 'd2');
+    expect(rowAfter.deleted, isTrue);
+    expect((await db.watchMessages(acc, chatId).first).map((m) => m.clientMsgId), ['d1']);
+  });
+
+  test('isChatMuted(-1, now) считает бессрочный мьют активным', () {
+    expect(isChatMuted(-1, 1000000), isTrue);
+    expect(isChatMuted(0, 1000000), isFalse);
+    expect(isChatMuted(2000000, 1000000), isTrue);
+    expect(isChatMuted(500000, 1000000), isFalse);
+  });
+
+  test('IncomingSharePayload.resolve игнорирует CLI-флаги вроде --minimized', () async {
+    final resolved = await const IncomingSharePayload(paths: ['--minimized', '-v', 'Текст из шаринга']).resolve();
+    expect(resolved.files, isEmpty);
+    expect(resolved.text, 'Текст из шаринга');
+  });
+
+  test('loadHistory обновляет превью чата, если новейшее сообщение на сервере удалено', () async {
+    api.serverHistory = [
+      Message.fromJson(api.msgJson('h1', peer, 'живое сообщение', seq: 1)),
+      Message.fromJson({...api.msgJson('h2', peer, '', seq: 2), 'deleted': true}),
+    ];
+    await engine.loadHistory(chatId);
+    final chat = await db.select(db.chats).getSingle();
+    expect(chat.lastText, 'живое сообщение');
+    final visible = await db.watchMessages(acc, chatId).first;
+    expect(visible.map((m) => m.clientMsgId), ['h1']);
+  });
+
+  test('удаление и повторный message.new сохраняют очищенные attachments, reactions и hideForwardSender', () async {
+    final full = {
+      ...api.msgJson('x1', peer, 'вложение', seq: 1),
+      'forwarded_from': 'orig-9',
+      'hide_forward_sender': true,
+      'reactions': {'👍': 1},
+      'reacted_by': {
+        '👍': [peer],
+      },
+      'attachments': [
+        {'id': 'att-1', 'name': 'photo.jpg', 'mime': 'image/jpeg', 'size': 42},
+      ],
+    };
+    await engine.applyEvents([api.push('message.new', full)]);
+    await engine.applyEvents([
+      api.push('message.deleted', {'id': 'srv-x1', 'chat_id': chatId, 'chat_seq': 1, 'for_all': true}),
+    ]);
+    // Повторное событие с прежней полезной нагрузкой не должно возвращать удалённые поля.
+    await engine.applyEvents([api.push('message.new', full)]);
+
+    final row = (await db.select(db.messages).get()).firstWhere((m) => m.clientMsgId == 'x1');
+    expect(row.deleted, isTrue);
+    expect(row.attachments, '[]');
+    expect(row.reactions, '{}');
+    expect(row.reactedBy, '{}');
+    expect(row.hideForwardSender, isFalse);
   });
 }
 

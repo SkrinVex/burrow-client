@@ -4,6 +4,7 @@
 #include <gdk-pixbuf/gdk-pixbuf.h>
 #include <gst/app/gstappsink.h>
 #include <gst/gst.h>
+#include <gst/video/video.h>
 #include <linux/videodev2.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
@@ -73,7 +74,9 @@ std::string pick_video_encoder() {
                               "avenc_mpeg4 bitrate=900000"};
   const char* factories[] = {"x264enc", "openh264enc", "avenc_h264", "avenc_mpeg4"};
   for (size_t i = 0; i < 4; ++i) {
-    if (gst_element_factory_find(factories[i]) != nullptr) {
+    GstElementFactory* f = gst_element_factory_find(factories[i]);
+    if (f != nullptr) {
+      gst_object_unref(f);
       return candidates[i];
     }
   }
@@ -81,11 +84,13 @@ std::string pick_video_encoder() {
 }
 
 std::string pick_audio_source() {
-  if (gst_element_factory_find("pulsesrc") != nullptr) {
-    return "pulsesrc";
-  }
-  if (gst_element_factory_find("autoaudiosrc") != nullptr) {
-    return "autoaudiosrc";
+  const char* sources[] = {"pulsesrc", "autoaudiosrc"};
+  for (size_t i = 0; i < 2; ++i) {
+    GstElementFactory* f = gst_element_factory_find(sources[i]);
+    if (f != nullptr) {
+      gst_object_unref(f);
+      return sources[i];
+    }
   }
   return "";
 }
@@ -173,6 +178,8 @@ struct CameraHub {
   std::string current_device;
   std::string video_path;
   std::chrono::steady_clock::time_point started_at;
+  int notified_w = 0;
+  int notified_h = 0;
 };
 
 struct CamWeak {
@@ -189,6 +196,29 @@ gboolean notify_frame_idle(gpointer user_data) {
   if (h && h->alive.load() && h->registrar != nullptr && h->texture != nullptr) {
     fl_texture_registrar_mark_texture_frame_available(h->registrar,
                                                       FL_TEXTURE(h->texture));
+    if (h->channel != nullptr && h->store) {
+      int wpx = 0;
+      int hpx = 0;
+      {
+        std::lock_guard<std::mutex> lock(h->store->mu);
+        wpx = static_cast<int>(h->store->staging_w > 0 ? h->store->staging_w
+                                                      : h->store->front_w);
+        hpx = static_cast<int>(h->store->staging_h > 0 ? h->store->staging_h
+                                                      : h->store->front_h);
+      }
+      if (wpx > 0 && hpx > 0 && (wpx != h->notified_w || hpx != h->notified_h)) {
+        h->notified_w = wpx;
+        h->notified_h = hpx;
+        g_autoptr(FlValue) args = fl_value_new_map();
+        fl_value_set_string_take(args, "textureId",
+                                 fl_value_new_int(h->texture_id));
+        fl_value_set_string_take(args, "width", fl_value_new_int(wpx));
+        fl_value_set_string_take(args, "height", fl_value_new_int(hpx));
+        fl_value_set_string_take(args, "rotation", fl_value_new_int(0));
+        fl_method_channel_invoke_method(h->channel, "onPreviewLayout", args,
+                                        nullptr, nullptr, nullptr);
+      }
+    }
   }
   return G_SOURCE_REMOVE;
 }
@@ -214,29 +244,42 @@ GstFlowReturn on_cam_sample(GstAppSink* sink, gpointer user_data) {
   GstCaps* caps = gst_sample_get_caps(sample);
   GstBuffer* buffer = gst_sample_get_buffer(sample);
   if (caps != nullptr && buffer != nullptr) {
-    GstStructure* st = gst_caps_get_structure(caps, 0);
-    int wpx = 0;
-    int hpx = 0;
-    if (st != nullptr && gst_structure_get_int(st, "width", &wpx) &&
-        gst_structure_get_int(st, "height", &hpx) && wpx > 0 && hpx > 0) {
-      GstMapInfo map;
-      if (gst_buffer_map(buffer, &map, GST_MAP_READ)) {
-        const size_t expected =
-            static_cast<size_t>(wpx) * static_cast<size_t>(hpx) * 4u;
-        if (map.size >= expected) {
-          {
-            std::lock_guard<std::mutex> lock(s->mu);
-            s->staging.assign(map.data, map.data + expected);
-            s->staging_w = static_cast<uint32_t>(wpx);
-            s->staging_h = static_cast<uint32_t>(hpx);
-            s->dirty = true;
-            s->has_frame = true;
+    GstVideoInfo info;
+    GstVideoFrame frame;
+    if (gst_video_info_from_caps(&info, caps) && info.width > 0 &&
+        info.height > 0 &&
+        gst_video_frame_map(&frame, &info, buffer, GST_MAP_READ)) {
+      const uint32_t wpx = static_cast<uint32_t>(GST_VIDEO_FRAME_WIDTH(&frame));
+      const uint32_t hpx = static_cast<uint32_t>(GST_VIDEO_FRAME_HEIGHT(&frame));
+      const gint raw_stride = GST_VIDEO_FRAME_PLANE_STRIDE(&frame, 0);
+      const size_t row_bytes = static_cast<size_t>(wpx) * 4u;
+      const uint8_t* src_data =
+          static_cast<const uint8_t*>(GST_VIDEO_FRAME_PLANE_DATA(&frame, 0));
+      if (src_data != nullptr && raw_stride > 0 &&
+          static_cast<size_t>(raw_stride) >= row_bytes) {
+        const size_t src_stride = static_cast<size_t>(raw_stride);
+        std::vector<uint8_t> local(row_bytes * static_cast<size_t>(hpx));
+        if (src_stride == row_bytes) {
+          std::memcpy(local.data(), src_data, local.size());
+        } else {
+          for (uint32_t y = 0; y < hpx; ++y) {
+            std::memcpy(local.data() + static_cast<size_t>(y) * row_bytes,
+                        src_data + static_cast<size_t>(y) * src_stride,
+                        row_bytes);
           }
-          g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, notify_frame_idle,
-                          new CamWeak{h}, delete_cam_weak);
         }
-        gst_buffer_unmap(buffer, &map);
+        {
+          std::lock_guard<std::mutex> lock(s->mu);
+          s->staging.swap(local);
+          s->staging_w = wpx;
+          s->staging_h = hpx;
+          s->dirty = true;
+          s->has_frame = true;
+        }
+        g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, notify_frame_idle,
+                        new CamWeak{h}, delete_cam_weak);
       }
+      gst_video_frame_unmap(&frame);
     }
   }
   gst_sample_unref(sample);
@@ -358,7 +401,7 @@ bool launch_pipeline(const std::shared_ptr<CameraHub>& h,
   if (!record) {
     pipe_desc = "v4l2src device=" + device +
                 " ! videoconvert ! videoscale ! "
-                "video/x-raw,format=RGBA,width=480,height=480 ! "
+                "video/x-raw,format=RGBA,pixel-aspect-ratio=1/1 ! "
                 "appsink name=sink emit-signals=true max-buffers=2 drop=true";
   } else {
     const std::string enc = pick_video_encoder();
@@ -367,11 +410,19 @@ bool launch_pipeline(const std::shared_ptr<CameraHub>& h,
       return false;
     }
     const std::string asrc = pick_audio_source();
-    const bool with_audio =
-        !asrc.empty() && gst_element_factory_find("avenc_aac") != nullptr;
+    GstElementFactory* aac_fac = gst_element_factory_find("avenc_aac");
+    const bool with_audio = !asrc.empty() && aac_fac != nullptr;
+    if (aac_fac != nullptr) gst_object_unref(aac_fac);
+
+    GstElementFactory* crop_fac = gst_element_factory_find("aspectratiocrop");
+    const std::string crop_seg =
+        crop_fac != nullptr ? "aspectratiocrop aspect-ratio=1/1 ! " : "";
+    if (crop_fac != nullptr) gst_object_unref(crop_fac);
+
     pipe_desc = "v4l2src device=" + device +
-                " ! videoconvert ! videoscale ! "
-                "video/x-raw,width=480,height=480 ! tee name=t "
+                " ! videoconvert ! " + crop_seg +
+                "videoscale ! "
+                "video/x-raw,width=480,height=480,pixel-aspect-ratio=1/1 ! tee name=t "
                 "t. ! queue leaky=downstream ! videoconvert ! "
                 "video/x-raw,format=RGBA ! "
                 "appsink name=sink emit-signals=true max-buffers=2 drop=true "
@@ -392,9 +443,14 @@ bool launch_pipeline(const std::shared_ptr<CameraHub>& h,
       if (pipe != nullptr) gst_object_unref(pipe);
       gerr = nullptr;
       const std::string enc = pick_video_encoder();
+      GstElementFactory* crop_fac = gst_element_factory_find("aspectratiocrop");
+      const std::string crop_seg =
+          crop_fac != nullptr ? "aspectratiocrop aspect-ratio=1/1 ! " : "";
+      if (crop_fac != nullptr) gst_object_unref(crop_fac);
       pipe_desc = "v4l2src device=" + device +
-                  " ! videoconvert ! videoscale ! "
-                  "video/x-raw,width=480,height=480 ! tee name=t "
+                  " ! videoconvert ! " + crop_seg +
+                  "videoscale ! "
+                  "video/x-raw,width=480,height=480,pixel-aspect-ratio=1/1 ! tee name=t "
                   "t. ! queue leaky=downstream ! videoconvert ! "
                   "video/x-raw,format=RGBA ! "
                   "appsink name=sink emit-signals=true max-buffers=2 drop=true "
@@ -441,6 +497,8 @@ bool launch_pipeline(const std::shared_ptr<CameraHub>& h,
   h->recording = record;
   h->video_path = record ? video_out : "";
   h->started_at = std::chrono::steady_clock::now();
+  h->notified_w = 0;
+  h->notified_h = 0;
 
   h->sample_sig = g_signal_connect_data(
       sink, "new-sample", G_CALLBACK(on_cam_sample), new CamWeak{h},

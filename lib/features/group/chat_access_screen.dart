@@ -99,7 +99,7 @@ class _ChatAccessScreenState extends ConsumerState<ChatAccessScreen> {
     final prefix = s == null ? '' : '${s.domain}/c/';
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Тип чата'),
+        title: Text(channel ? 'Доступ к каналу' : 'Тип группы'),
         actions: [
           if (_loaded)
             TextButton(onPressed: _busy || !_changed || !_valid ? null : _save, child: const Text('Сохранить')),
@@ -185,7 +185,7 @@ class _ChatAccessScreenState extends ConsumerState<ChatAccessScreen> {
                       ],
                     ),
                   ),
-                  const SectionLabel('Кто может вступить'),
+                  SectionLabel(channel ? 'Кто может подписаться' : 'Кто может вступить'),
                   Panel(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -197,9 +197,15 @@ class _ChatAccessScreenState extends ConsumerState<ChatAccessScreen> {
                         ),
                         const SizedBox(height: 10),
                         Text(switch (_joinMode) {
-                          'open' => 'Любой, у кого есть ссылка, вступает сразу.',
+                          'open' =>
+                            channel
+                                ? 'Любой, у кого есть ссылка, подписывается сразу.'
+                                : 'Любой, у кого есть ссылка, вступает сразу.',
                           'request' => 'Человек отправляет заявку, а вы или другой администратор одобряете её.',
-                          _ => 'Чат находят по имени, но вступить можно только по пригласительной ссылке.',
+                          _ =>
+                            channel
+                                ? 'Канал находят по имени, но подписаться можно только по пригласительной ссылке.'
+                                : 'Группу находят по имени, но вступить можно только по пригласительной ссылке.',
                         }, style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant)),
                       ],
                     ),
@@ -216,6 +222,7 @@ String chatAccessLabel(Chat c) => c.publicName == null
     ? 'Закрытый'
     : switch (c.joinMode) {
         'request' => 'Публичный, по заявке',
-        'invite' => 'Публичный, вступление по приглашениям',
+        'invite' =>
+          c.type == 'channel' ? 'Публичный, подписка по приглашениям' : 'Публичный, вступление по приглашениям',
         _ => 'Публичный',
       };

@@ -11,13 +11,18 @@ import 'package:material_ui/material_ui.dart';
 import 'app/providers.dart';
 import 'core/api/models.dart';
 import 'core/db/database.dart' show MessageRow;
+import 'core/desktop/tray.dart';
 import 'core/links/burrow_links.dart';
+import 'core/media/prepare.dart';
+import 'features/forward/chat_picker_sheet.dart';
 import 'features/links/link_opener.dart';
 import 'app/router.dart';
 import 'app/theme.dart';
 import 'core/push/fcm.dart';
 import 'core/push/notifications.dart';
+import 'core/push/push_prefs.dart';
 import 'core/push/push_service.dart';
+import 'core/share/incoming_share.dart';
 import 'features/update/update_required.dart';
 import 'features/voice/player.dart';
 import 'features/voice/voice_widgets.dart';
@@ -58,9 +63,16 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
   void initState() {
     super.initState();
     _wireVoice();
-    // Нажали на уведомление — открыть этот чат (переключившись на его аккаунт).
+    // Нажали на уведомление или кнопку быстрого действия.
     Notifications.onOpenChat = _openChat;
+    Notifications.onMarkRead = _markReadFromNotif;
+    Notifications.onQuickReply = _quickReplyFromNotif;
     Fcm.onOpenChat = _openPush;
+    if (DesktopTray.isSupported) {
+      unawaited(
+        PushPrefs.minimizeToTray().then((v) => DesktopTray.init(minimizeToTray: v, onHiddenChanged: _onTrayHidden)),
+      );
+    }
     final launch = Notifications.takeLaunchChat();
     if (launch != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _openChat(launch));
@@ -71,6 +83,7 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
       });
     }
     _wireLinks();
+    IncomingShareService.listen(_handleIncomingShare);
     // Android: в фоне дольше 30 секунд — закрываем сокет, дальше работают пуши.
     _lifecycle = AppLifecycleListener(
       onInactive: _clearActiveChats,
@@ -94,10 +107,51 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
     );
   }
 
+  void _onTrayHidden(bool hidden) {
+    if (hidden) {
+      _clearActiveChats();
+      for (final e in allEngines) {
+        e.setAway(true);
+      }
+    } else {
+      final activeId = ref.read(sessionsProvider).value?.activeId;
+      for (final e in allEngines) {
+        e
+          ..setAway(e.account.id != activeId)
+          ..start()
+          ..reconnectNow();
+      }
+    }
+  }
+
   void _clearActiveChats() {
     for (final e in allEngines) {
       e.setActiveChat(null);
     }
+  }
+
+  Future<void> _markReadFromNotif(String chatId, String? account, int chatSeq) async {
+    final targetId = account ?? ref.read(sessionProvider).value?.id;
+    if (targetId == null) return;
+    final engine = engineById(targetId);
+    if (engine == null) return;
+    var seq = chatSeq;
+    if (seq <= 0) {
+      final chat = await ref.read(databaseProvider).watchChat(targetId, chatId).first;
+      seq = chat?.lastChatSeq ?? 0;
+    }
+    if (seq > 0) await engine.markRead(chatId, seq);
+    await Notifications.cancelChat(chatId, server: engine.account.domain, userId: engine.account.userId);
+  }
+
+  Future<void> _quickReplyFromNotif(String chatId, String? account, String text, int chatSeq) async {
+    final targetId = account ?? ref.read(sessionProvider).value?.id;
+    if (targetId == null) return;
+    final engine = engineById(targetId);
+    if (engine == null) return;
+    await engine.sendText(chatId, text);
+    if (chatSeq > 0) await engine.markRead(chatId, chatSeq);
+    await Notifications.cancelChat(chatId, server: engine.account.domain, userId: engine.account.userId);
   }
 
   /// Ссылки burrow://… от системы (запуск по ссылке и пока приложение открыто)
@@ -106,7 +160,14 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
     burrowLinkHandler = _links.open;
     ref.listenManual(sessionsProvider, (_, next) {
       final s = next.value;
-      if (s != null) _links.onSessions(s);
+      if (s != null) {
+        _links.onSessions(s);
+        if (Platform.isAndroid) {
+          for (final a in s.all) {
+            unawaited(Fcm.syncAccount(server: a.domain, userId: a.userId, apiBase: a.apiBase, token: a.token));
+          }
+        }
+      }
     });
     try {
       _linkSub = AppLinks().uriLinkStream.listen(
@@ -191,11 +252,118 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
     if (mounted) ref.read(routerProvider).go(c.requests ? '/chat/${c.chatId}/info/requests' : '/chat/${c.chatId}');
   }
 
+  Future<void> _handleIncomingShare(IncomingSharePayload payload) async {
+    if (!mounted || payload.isEmpty) return;
+    AccountInfo? acc;
+    BuildContext? ctx;
+    for (var i = 0; i < 30; i++) {
+      if (!mounted) return;
+      acc = ref.read(sessionProvider).value;
+      ctx = ref.read(routerProvider).routerDelegate.navigatorKey.currentState?.overlay?.context;
+      if (acc != null && ctx != null && ctx.mounted) break;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    if (!mounted || acc == null || ctx == null || !ctx.mounted) return;
+    final api = ref.read(apiForProvider(acc.id));
+    final engine = engineById(acc.id);
+    if (api == null || engine == null) return;
+
+    final resolved = await payload.resolve();
+    if (resolved.files.isEmpty && resolved.text.isEmpty) {
+      await _cleanupAndroidSharedCache(resolved.files);
+      return;
+    }
+
+    final temps = <File>[];
+    String? firstTargetId;
+    try {
+      if (!mounted || !ctx.mounted) return;
+      final db = ref.read(databaseProvider);
+      final summary = describeIncomingShare(files: resolved.files, text: resolved.text);
+      final choice = await showShareTargetPickerSheet(ctx, accountId: acc.id, db: db, summary: summary);
+      if (choice == null || choice.targets.isEmpty || !mounted) return;
+
+      final bodyParts = <String>[
+        if (payload.subject.isNotEmpty) payload.subject,
+        if (resolved.text.isNotEmpty) resolved.text,
+        if (choice.caption.trim().isNotEmpty) choice.caption.trim(),
+      ];
+      final combinedText = bodyParts.join('\n').trim();
+
+      final uploaded = <Attachment>[];
+      if (resolved.files.isNotEmpty) {
+        if (ctx.mounted) {
+          ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(
+            SnackBar(
+              content: Text('Отправка файлов (${resolved.files.length})…'),
+              duration: const Duration(seconds: 2),
+            ),
+          );
+        }
+        for (final f in resolved.files) {
+          try {
+            final prep = await prepareForUpload(f);
+            if (prep.temporary) temps.add(prep.file);
+            final att = await api.upload(prep.file, name: prep.name, mime: prep.mime);
+            uploaded.add(att);
+          } catch (e) {
+            debugPrint('share upload: $e');
+            if (ctx.mounted) {
+              ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(const SnackBar(content: Text('Не удалось загрузить файл')));
+            }
+          }
+        }
+      }
+
+      if (uploaded.isEmpty && combinedText.isEmpty) return;
+
+      try {
+        for (final t in choice.targets) {
+          final targetId = await resolveTargetChatId(t, api, myUsername: acc.username);
+          firstTargetId ??= targetId;
+          if (uploaded.isNotEmpty) {
+            await engine.sendMedia(targetId, uploaded, caption: combinedText);
+          } else {
+            await engine.sendText(targetId, combinedText);
+          }
+        }
+      } catch (e) {
+        debugPrint('share send: $e');
+        if (ctx.mounted) {
+          ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(const SnackBar(content: Text('Не удалось отправить')));
+        }
+      }
+    } finally {
+      for (final t in temps) {
+        try {
+          if (await t.exists()) await t.delete();
+        } catch (_) {}
+      }
+      await _cleanupAndroidSharedCache(resolved.files);
+    }
+
+    if (mounted && firstTargetId != null) {
+      ref.read(routerProvider).go('/chat/$firstTargetId');
+    }
+  }
+
+  Future<void> _cleanupAndroidSharedCache(List<File> files) async {
+    if (!Platform.isAndroid) return;
+    for (final f in files) {
+      try {
+        if (f.parent.path.endsWith('/shared') && f.parent.parent.path.endsWith('/cache')) {
+          if (await f.exists()) await f.delete();
+        }
+      } catch (_) {}
+    }
+  }
+
   @override
   void dispose() {
     _background?.cancel();
     unawaited(_linkSub?.cancel());
     if (burrowLinkHandler == _links.open) burrowLinkHandler = null;
+    IncomingShareService.stop();
     _lifecycle.dispose();
     super.dispose();
   }
@@ -205,6 +373,11 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
     // Движки всех аккаунтов живут, пока аккаунты есть.
     for (final a in ref.watch(sessionsProvider).value?.all ?? const <AccountInfo>[]) {
       ref.watch(engineForProvider(a.id));
+    }
+    if (DesktopTray.isSupported) {
+      ref.listen<int>(totalUnreadProvider, (prev, next) {
+        if (prev != next) unawaited(DesktopTray.setUnreadCount(next));
+      });
     }
     return MaterialApp.router(
       title: 'Burrow',

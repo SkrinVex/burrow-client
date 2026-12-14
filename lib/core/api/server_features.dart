@@ -64,6 +64,24 @@ class ServerFeatures {
   /// Удаление группы или канала целиком (создатель, админ сервера) и модерация сообщений админом сервера.
   static const chatDelete = 'chat_delete';
 
+  /// Пересылка сообщений с атрибуцией (`forwarded_from`, `hide_forward_sender`, `forward_info`).
+  static const messageForward = 'message_forward';
+
+  /// Видеосообщения-кружки (`content.type == "video_note"`, `thumbnail`, `POST /messages/{id}/listened`).
+  static const videoNotes = 'video_notes';
+
+  /// Размеры, длительность и обложка вложения от отправителя (`content.media_meta`).
+  static const mediaMeta = 'media_meta';
+
+  /// Серверная генерация миниатюр видео и изображений (`GET /media/{id}/thumb`).
+  static const mediaThumb = 'media_thumb';
+
+  /// Привилегии и теги по пригласительным ссылкам и вручную (`PUT /chats/{id}/members/{user}/tag`, `PATCH /chats/{id}/links/{code}`).
+  static const linkPrivileges = 'link_privileges';
+
+  /// Проверка существования соцсетей и сайтов профиля (`POST /me/links/verify`).
+  static const profileLinksVerify = 'profile_links_verify';
+
   /// Ничего нового сервер не умеет (или мы этого пока не знаем).
   static const none = ServerFeatures();
 

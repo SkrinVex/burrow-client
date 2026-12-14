@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/providers.dart';
 import '../../app/server_features.dart';
 import '../../core/app_version.dart';
+import '../../core/desktop/tray.dart';
 import '../../core/media/media_cache.dart';
 import '../../core/push/fcm.dart';
 import '../../core/push/notifications.dart';
@@ -207,6 +208,7 @@ class _NotifySettings extends StatefulWidget {
 
 class _NotifySettingsState extends State<_NotifySettings> {
   bool? _preview;
+  bool? _minimizeToTray;
 
   @override
   void initState() {
@@ -214,12 +216,23 @@ class _NotifySettingsState extends State<_NotifySettings> {
     PushPrefs.preview().then((v) {
       if (mounted) setState(() => _preview = v);
     });
+    if (DesktopTray.isSupported) {
+      PushPrefs.minimizeToTray().then((v) {
+        if (mounted) setState(() => _minimizeToTray = v);
+      });
+    }
   }
 
   Future<void> _set(bool v) async {
     setState(() => _preview = v);
     await PushPrefs.setPreview(v);
     if (Platform.isAndroid) await Fcm.setPreview(v);
+  }
+
+  Future<void> _setMinimizeToTray(bool v) async {
+    setState(() => _minimizeToTray = v);
+    await PushPrefs.setMinimizeToTray(v);
+    await DesktopTray.setMinimizeToTray(v);
   }
 
   Future<void> _test() async {
@@ -233,7 +246,7 @@ class _NotifySettingsState extends State<_NotifySettings> {
                 ? (Platform.isAndroid
                       ? 'Уведомление отправлено'
                       : 'Уведомление отправлено. На компьютере они приходят, пока Burrow запущен — '
-                            'в том числе свёрнутым.')
+                            'в том числе свёрнутым в трей.')
                 : 'Уведомления на этом устройстве недоступны',
           ),
         ),
@@ -256,6 +269,14 @@ class _NotifySettingsState extends State<_NotifySettings> {
             title: const Text('Показывать текст'),
             subtitle: const Text('Иначе — только «Новое сообщение» и от кого'),
           ),
+          if (DesktopTray.isSupported)
+            SwitchListTile(
+              value: _minimizeToTray ?? true,
+              onChanged: _minimizeToTray == null ? null : _setMinimizeToTray,
+              secondary: const Icon(Icons.minimize_rounded),
+              title: const Text('Сворачивать в трей при закрытии'),
+              subtitle: const Text('Приложение продолжит работать в фоне и показывать уведомления'),
+            ),
           ListTile(
             leading: const Icon(Icons.notifications_active_outlined),
             title: const Text('Проверить уведомления'),

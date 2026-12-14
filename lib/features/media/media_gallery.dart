@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -9,7 +10,7 @@ import '../../core/api/models.dart';
 import '../../core/db/database.dart';
 import '../../core/db/shared_media.dart';
 import '../../core/media/media_cache.dart';
-import '../chat/attachments.dart';
+import '../chat/attachments.dart' show formatSize, maxInlineSvgBytes, openExternally, saveAs;
 
 /// Элемент галереи: вложение и необязательный контекст сообщения.
 class GalleryItem {
@@ -290,22 +291,46 @@ class _PageState extends State<_Page> {
   final _zoom = TransformationController();
   TapDownDetails? _doubleTap;
   File? _file;
+  File? _videoThumb;
+  bool _svgOk = false;
   double? _progress; // null — не качается
   bool _failed = false;
+
+  Future<void> _setLoadedFile(File f) async {
+    var svgOk = false;
+    if (widget.a.isSvg) {
+      try {
+        final len = await f.length();
+        svgOk = len > 0 && len <= maxInlineSvgBytes;
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    setState(() {
+      _file = f;
+      _svgOk = svgOk;
+    });
+  }
 
   @override
   void initState() {
     super.initState();
     _zoom.addListener(() => widget.onZoom(_zoom.value.getMaxScaleOnAxis() > 1.01));
-    // Фото качаем сразу (его и открыли посмотреть), видео — только по нажатию.
+    // Фото и SVG качаем сразу, видео — только миниатюру (сам файл по нажатию).
     widget.cache?.cached(widget.a.id).then((f) {
       if (!mounted) return;
       if (f != null) {
-        setState(() => _file = f);
-      } else if (widget.a.isImage) {
+        unawaited(_setLoadedFile(f));
+      } else if (widget.a.isImage || (widget.a.isSvg && widget.a.size <= maxInlineSvgBytes)) {
         unawaited(_load());
       }
     });
+    if (widget.a.isVideo && widget.cache != null) {
+      unawaited(
+        widget.cache!.getThumb(widget.a.id).then((t) {
+          if (mounted && t != null) setState(() => _videoThumb = t);
+        }),
+      );
+    }
   }
 
   @override
@@ -340,7 +365,7 @@ class _PageState extends State<_Page> {
           if (mounted && total > 0) setState(() => _progress = got / total);
         },
       );
-      if (mounted) setState(() => _file = f);
+      await _setLoadedFile(f);
       return f;
     } catch (_) {
       if (mounted) setState(() => _failed = true);
@@ -359,6 +384,27 @@ class _PageState extends State<_Page> {
   Widget build(BuildContext context) {
     final f = _file;
     final p = _progress;
+    if (widget.a.isSvg && f != null && _svgOk) {
+      return GestureDetector(
+        onDoubleTapDown: (d) => _doubleTap = d,
+        onDoubleTap: _toggleZoom,
+        child: InteractiveViewer(
+          transformationController: _zoom,
+          maxScale: 6,
+          child: Center(
+            child: Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(color: const Color(0xFFF5F5F5), borderRadius: BorderRadius.circular(12)),
+              child: SvgPicture.file(
+                f,
+                fit: BoxFit.contain,
+                errorBuilder: (_, _, _) => const Icon(Icons.broken_image_rounded, color: Colors.black54, size: 48),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     if (widget.a.isImage && f != null) {
       return GestureDetector(
         onDoubleTapDown: (d) => _doubleTap = d,
@@ -377,38 +423,48 @@ class _PageState extends State<_Page> {
       );
     }
     const white = TextStyle(color: Colors.white70);
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          SizedBox.square(
-            dimension: 72,
-            child: Material(
-              color: Colors.white12,
-              shape: const CircleBorder(),
-              child: InkWell(
-                customBorder: const CircleBorder(),
-                onTap: widget.a.isVideo ? _play : _load,
-                child: p != null
-                    ? Padding(
-                        padding: const EdgeInsets.all(18),
-                        child: CircularProgressIndicator(value: p > 0 ? p : null, color: Colors.white),
-                      )
-                    : Icon(
-                        widget.a.isVideo
-                            ? Icons.play_arrow_rounded
-                            : (_failed ? Icons.refresh_rounded : Icons.download_rounded),
-                        color: Colors.white,
-                        size: 40,
-                      ),
-              ),
-            ),
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (widget.a.isVideo && _videoThumb != null)
+          Opacity(
+            opacity: 0.45,
+            child: Image.file(_videoThumb!, fit: BoxFit.contain, errorBuilder: (_, _, _) => const SizedBox.shrink()),
           ),
-          const SizedBox(height: 12),
-          if (widget.a.name.isNotEmpty) Text(widget.a.name, style: white, textAlign: TextAlign.center),
-          Text(_failed ? 'Не загрузилось' : formatSize(widget.a.size), style: white),
-        ],
-      ),
+        Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox.square(
+                dimension: 72,
+                child: Material(
+                  color: Colors.white12,
+                  shape: const CircleBorder(),
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: widget.a.isVideo ? _play : _load,
+                    child: p != null
+                        ? Padding(
+                            padding: const EdgeInsets.all(18),
+                            child: CircularProgressIndicator(value: p > 0 ? p : null, color: Colors.white),
+                          )
+                        : Icon(
+                            widget.a.isVideo
+                                ? Icons.play_arrow_rounded
+                                : (_failed ? Icons.refresh_rounded : Icons.download_rounded),
+                            color: Colors.white,
+                            size: 40,
+                          ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (widget.a.name.isNotEmpty) Text(widget.a.name, style: white, textAlign: TextAlign.center),
+              Text(_failed ? 'Не загрузилось' : formatSize(widget.a.size), style: white),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

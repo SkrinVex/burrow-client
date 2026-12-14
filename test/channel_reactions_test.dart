@@ -23,6 +23,7 @@ MessageRow _row() => MessageRow(
   status: 2,
   attachments: '[]',
   voiceListened: false,
+  hideForwardSender: false,
 );
 
 void main() {

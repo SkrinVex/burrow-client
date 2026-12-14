@@ -64,4 +64,20 @@ class PushPrefs {
       on ? (await f.exists() ? await f.delete() : null) : await f.writeAsString('1');
     } catch (_) {}
   }
+
+  /// Сворачивать окно в системный трей при закрытии (по умолчанию включено на ПК).
+  static Future<bool> minimizeToTray() async {
+    try {
+      return !await (await _file('no_minimize_to_tray')).exists();
+    } catch (_) {
+      return true;
+    }
+  }
+
+  static Future<void> setMinimizeToTray(bool on) async {
+    try {
+      final f = await _file('no_minimize_to_tray');
+      on ? (await f.exists() ? await f.delete() : null) : await f.writeAsString('1');
+    } catch (_) {}
+  }
 }

@@ -11,8 +11,10 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/api/models.dart';
+import '../../core/api/server_features.dart';
 import '../../core/media/media_picker.dart';
 import '../../core/media/prepare.dart';
+import '../../core/media/thumbnails.dart';
 import 'attachments.dart' show formatSize, iconFor;
 
 /// Один файл, который сейчас грузится (или уже загружен) перед отправкой.
@@ -21,8 +23,10 @@ class PendingUpload {
 
   String name;
   String mime;
-  final File? preview; // локальная картинка для миниатюры
+  File? preview; // локальная картинка для миниатюры
   final File? tempFile; // созданный нами временный файл (удаляется при отмене/очистке)
+  File? tempThumb; // временная JPEG-миниатюра видео для Strip
+  MediaMeta? meta;
   double progress = 0;
   int size = 0;
   Attachment? done;
@@ -110,6 +114,11 @@ class Uploads extends ChangeNotifier {
     for (final u in items)
       if (u.done != null) u.done!,
   ];
+
+  Map<String, MediaMeta> get readyMeta => {
+    for (final u in items)
+      if (u.done != null && u.meta != null) u.done!.id: u.meta!,
+  };
 
   /// Выбрать и начать грузить. [media] — фото/видео (фото пережимаются), иначе любые файлы как есть.
   Future<void> pick({required bool media}) async {
@@ -268,6 +277,39 @@ class Uploads extends ChangeNotifier {
         if (why != null) throw ApiException(413, 'file_too_large', why);
       }
       try {
+        final supportsMeta = api != null && await api!.supports(ServerFeatures.mediaMeta);
+        if (supportsMeta && !u.cancel.isCancelled) {
+          if (prepared.mime.startsWith('video/')) {
+            final vm = await extractVideoMeta(prepared.file, tmpDir: tmpDir);
+            if (vm != null && !u.cancel.isCancelled) {
+              if (vm.thumbFile != null) {
+                u.tempThumb = vm.thumbFile;
+                u.preview = vm.thumbFile;
+                if (!_disposed) notifyListeners();
+              }
+              u.meta = await _limited(() async {
+                String? thumbId;
+                if (vm.thumbFile != null && await vm.thumbFile!.exists() && !u.cancel.isCancelled) {
+                  try {
+                    final th = await api!.upload(
+                      vm.thumbFile!,
+                      name: 'thumb.jpg',
+                      mime: 'image/jpeg',
+                      cancel: u.cancel,
+                    );
+                    thumbId = th.id;
+                  } catch (_) {}
+                }
+                return MediaMeta(thumb: thumbId, width: vm.width, height: vm.height, duration: vm.durationMs);
+              });
+            }
+          } else if (prepared.mime.startsWith('image/')) {
+            final dims = await extractImageDims(prepared.file, mime: prepared.mime);
+            if (dims != null) {
+              u.meta = MediaMeta(width: dims.width, height: dims.height);
+            }
+          }
+        }
         u.done = await _limited(() => _send(u, prepared.file, outName, prepared.mime));
       } finally {
         if (prepared.temporary) _deleteSilently(prepared.file);
@@ -311,6 +353,7 @@ class Uploads extends ChangeNotifier {
     _disposed = true;
     for (final u in items) {
       _deleteSilently(u.tempFile);
+      _deleteSilently(u.tempThumb);
     }
     super.dispose();
   }
@@ -369,6 +412,7 @@ class Uploads extends ChangeNotifier {
     u.cancel.cancel();
     items.remove(u);
     _deleteSilently(u.tempFile);
+    _deleteSilently(u.tempThumb);
     Transfers.track(u);
     notifyListeners();
   }
@@ -377,6 +421,7 @@ class Uploads extends ChangeNotifier {
     for (final u in items) {
       if (u.done == null) u.cancel.cancel();
       _deleteSilently(u.tempFile);
+      _deleteSilently(u.tempThumb);
       Transfers.track(u);
     }
     items.clear();

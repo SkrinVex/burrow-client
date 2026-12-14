@@ -40,8 +40,8 @@ class SharedCursor {
   final String clientMsgId;
 }
 
-/// Фото и видео, которые показываются сеткой и открываются просмотрщиком.
-bool isGridMedia(Attachment a) => a.isImage || a.isVideo;
+/// Фото, векторные изображения и видео, которые показываются сеткой и открываются просмотрщиком.
+bool isGridMedia(Attachment a) => a.isPreviewableImage || a.isVideo;
 
 /// Один элемент вкладки: вложение (медиа, файл, голосовое) или ссылка из текста.
 class SharedItem {
@@ -53,9 +53,12 @@ class SharedItem {
   final Content? content;
 }
 
-// То же, что Attachment.isImage / isVideo, но на стороне SQLite.
+// То же, что Attachment.isPreviewableImage / isVideo, но на стороне SQLite.
 const _mime = r"json_extract(a.value, '$.mime')";
-const _gridMime = "($_mime IN ('image/jpeg', 'image/png', 'image/gif', 'image/webp') OR $_mime LIKE 'video/%')";
+const _name = r"lower(json_extract(a.value, '$.name'))";
+const _gridMime =
+    "($_mime IN ('image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/bmp', "
+    "'image/x-ms-bmp', 'image/x-icon', 'image/vnd.microsoft.icon') OR $_mime LIKE 'image/svg%' OR $_mime LIKE 'video/%' OR $_name LIKE '%.svg')";
 const _type = r"json_extract(m.content, '$.type')";
 
 String _where(SharedKind kind) => switch (kind) {

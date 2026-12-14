@@ -5,9 +5,13 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
-/// Встроенный плеер есть на телефонах и macOS. На Windows и Linux видео
-/// открывается системным плеером — он там и так лучше.
-bool get hasVideoPlayer => Platform.isAndroid || Platform.isIOS || Platform.isMacOS;
+import '../../core/media/desktop_video.dart';
+
+/// Встроенный плеер есть на Android, iOS, macOS, Linux и Windows.
+bool get hasVideoPlayer =>
+    Platform.isAndroid || Platform.isIOS || Platform.isMacOS || Platform.isLinux || Platform.isWindows;
+
+bool get _useDesktopPlayer => Platform.isLinux || Platform.isWindows;
 
 /// Полноэкранный плеер для скачанного видео.
 class VideoScreen extends StatefulWidget {
@@ -21,45 +25,76 @@ class VideoScreen extends StatefulWidget {
 }
 
 class _VideoScreenState extends State<VideoScreen> {
-  late final VideoPlayerController _c = VideoPlayerController.file(widget.file);
+  VideoPlayerController? _mobile;
+  DesktopVideoController? _desktop;
   bool _failed = false;
-  bool _chrome = true; // показаны ли панели
+  bool _chrome = true;
+  double _speed = 1.0;
   Timer? _hide;
+
+  static const _speeds = [0.5, 1.0, 1.5, 2.0];
+
+  bool get _ready => _desktop != null ? _desktop!.initialized : (_mobile?.value.isInitialized ?? false);
+  bool get _playing => _desktop != null ? _desktop!.playing : (_mobile?.value.isPlaying ?? false);
+  Duration get _position => _desktop != null ? _desktop!.position : (_mobile?.value.position ?? Duration.zero);
+  Duration get _duration => _desktop != null ? _desktop!.duration : (_mobile?.value.duration ?? Duration.zero);
+  double get _aspect => _desktop != null ? _desktop!.aspectRatio : (_mobile?.value.aspectRatio ?? (16 / 9));
 
   @override
   void initState() {
     super.initState();
-    _c.addListener(_changed);
-    _c
-        .initialize()
-        .then((_) {
-          if (!mounted) return;
-          setState(() {});
-          _c.play();
-          _scheduleHide();
-        })
-        .catchError((Object _) {
-          if (mounted) setState(() => _failed = true);
-        });
+    if (_useDesktopPlayer) {
+      final d = DesktopVideoController(widget.file);
+      _desktop = d..addListener(_changed);
+      d
+          .initialize()
+          .then((_) {
+            if (!mounted) return;
+            setState(() {});
+            unawaited(d.play());
+            _scheduleHide();
+          })
+          .catchError((Object _) {
+            if (mounted) setState(() => _failed = true);
+          });
+    } else {
+      final c = VideoPlayerController.file(widget.file);
+      _mobile = c..addListener(_changed);
+      c
+          .initialize()
+          .then((_) {
+            if (!mounted) return;
+            setState(() {});
+            unawaited(c.play());
+            _scheduleHide();
+          })
+          .catchError((Object _) {
+            if (mounted) setState(() => _failed = true);
+          });
+    }
   }
 
   @override
   void dispose() {
     _hide?.cancel();
-    _c.removeListener(_changed);
-    _c.dispose();
+    _mobile?.removeListener(_changed);
+    _mobile?.dispose();
+    _desktop?.removeListener(_changed);
+    _desktop?.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }
 
   void _changed() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    if (_desktop?.error != null) _failed = true;
+    setState(() {});
   }
 
   void _scheduleHide() {
     _hide?.cancel();
     _hide = Timer(const Duration(seconds: 3), () {
-      if (mounted && _c.value.isPlaying) setState(() => _chrome = false);
+      if (mounted && _playing) setState(() => _chrome = false);
     });
   }
 
@@ -69,12 +104,46 @@ class _VideoScreenState extends State<VideoScreen> {
   }
 
   void _togglePlay() {
-    final v = _c.value;
-    if (v.isPlaying) {
-      _c.pause();
+    if (_desktop != null) {
+      final d = _desktop!;
+      if (d.playing) {
+        unawaited(d.pause());
+      } else {
+        if (d.completed || (d.duration > Duration.zero && d.position >= d.duration)) {
+          unawaited(d.seekTo(Duration.zero));
+        }
+        unawaited(d.play());
+      }
+    } else if (_mobile != null) {
+      final v = _mobile!.value;
+      if (v.isPlaying) {
+        unawaited(_mobile!.pause());
+      } else {
+        if (v.position >= v.duration) unawaited(_mobile!.seekTo(Duration.zero));
+        unawaited(_mobile!.play());
+      }
+    }
+    _scheduleHide();
+  }
+
+  void _seekMs(double ms) {
+    final to = Duration(milliseconds: ms.round());
+    if (_desktop != null) {
+      unawaited(_desktop!.seekTo(to));
     } else {
-      if (v.position >= v.duration) _c.seekTo(Duration.zero);
-      _c.play();
+      unawaited(_mobile?.seekTo(to));
+    }
+    _scheduleHide();
+  }
+
+  void _cycleSpeed() {
+    final idx = _speeds.indexOf(_speed);
+    final next = _speeds[(idx + 1) % _speeds.length];
+    setState(() => _speed = next);
+    if (_desktop != null) {
+      unawaited(_desktop!.setPlaybackSpeed(next));
+    } else {
+      unawaited(_mobile?.setPlaybackSpeed(next));
     }
     _scheduleHide();
   }
@@ -86,12 +155,22 @@ class _VideoScreenState extends State<VideoScreen> {
     return h > 0 ? '$h:${two(m)}:${two(sec)}' : '$m:${two(sec)}';
   }
 
+  static String _speedLabel(double v) => v == 0.5 ? '0,5×' : (v == 1.5 ? '1,5×' : '${v.round()}×');
+
   @override
   Widget build(BuildContext context) {
-    final v = _c.value;
-    final ready = v.isInitialized;
-    final total = v.duration.inMilliseconds;
-    final pos = v.position.inMilliseconds.clamp(0, total == 0 ? 0 : total);
+    final ready = _ready;
+    final total = _duration.inMilliseconds;
+    final pos = _position.inMilliseconds.clamp(0, total == 0 ? 0 : total);
+    final Widget videoWidget;
+    if (_desktop != null && _desktop!.textureId != null) {
+      videoWidget = Texture(textureId: _desktop!.textureId!);
+    } else if (_mobile != null) {
+      videoWidget = VideoPlayer(_mobile!);
+    } else {
+      videoWidget = const SizedBox.shrink();
+    }
+
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.space): _togglePlay,
@@ -119,7 +198,7 @@ class _VideoScreenState extends State<VideoScreen> {
                   child: _failed
                       ? const Text('Не удалось воспроизвести видео', style: TextStyle(color: Colors.white70))
                       : ready
-                      ? AspectRatio(aspectRatio: v.aspectRatio, child: VideoPlayer(_c))
+                      ? AspectRatio(aspectRatio: _aspect, child: videoWidget)
                       : const CircularProgressIndicator(color: Colors.white),
                 ),
                 if (ready && _chrome)
@@ -131,27 +210,34 @@ class _VideoScreenState extends State<VideoScreen> {
                       top: false,
                       child: Container(
                         color: Colors.black54,
-                        padding: const EdgeInsets.fromLTRB(4, 4, 16, 4),
+                        padding: const EdgeInsets.fromLTRB(4, 4, 12, 4),
                         child: Row(
                           children: [
                             IconButton(
                               color: Colors.white,
                               iconSize: 32,
-                              icon: Icon(v.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded),
+                              icon: Icon(_playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
                               onPressed: _togglePlay,
                             ),
-                            Text(_fmt(v.position), style: const TextStyle(color: Colors.white)),
+                            Text(_fmt(_position), style: const TextStyle(color: Colors.white)),
                             Expanded(
                               child: Slider(
                                 value: pos.toDouble(),
                                 max: total <= 0 ? 1 : total.toDouble(),
-                                onChanged: (x) {
-                                  _c.seekTo(Duration(milliseconds: x.round()));
-                                  _scheduleHide();
-                                },
+                                onChanged: _seekMs,
                               ),
                             ),
-                            Text(_fmt(v.duration), style: const TextStyle(color: Colors.white)),
+                            Text(_fmt(_duration), style: const TextStyle(color: Colors.white)),
+                            const SizedBox(width: 6),
+                            TextButton(
+                              onPressed: _cycleSpeed,
+                              style: TextButton.styleFrom(
+                                foregroundColor: Colors.white,
+                                minimumSize: const Size(44, 36),
+                                padding: const EdgeInsets.symmetric(horizontal: 8),
+                              ),
+                              child: Text(_speedLabel(_speed), style: const TextStyle(fontWeight: FontWeight.w700)),
+                            ),
                           ],
                         ),
                       ),

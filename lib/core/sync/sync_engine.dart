@@ -24,6 +24,7 @@ import '../app_version.dart';
 import '../api/models.dart';
 import '../api/server_features.dart';
 import '../db/database.dart';
+import '../media/media_cache.dart';
 
 /// DISCONNECTED → CONNECTING → SYNCING → LIVE (машина состояний из docs/10).
 enum ConnState { disconnected, connecting, syncing, live }
@@ -348,6 +349,9 @@ class SyncEngine {
   bool _away = false;
   String? _activeChat;
 
+  /// Какой чат сейчас открыт на экране (null — никакой).
+  String? get activeChat => _away ? null : _activeChat;
+
   /// Аккаунт сейчас не открыт (на устройстве выбран другой): события идут,
   /// но собеседники не видят его «в сети». Переключается без переподключения.
   void setAway(bool away) {
@@ -567,6 +571,28 @@ class SyncEngine {
               db.chatMembers,
             )..where((m) => m.accountId.equals(_acc) & m.chatId.equals(chatId) & m.userId.equals(uid))).go();
           }
+          if (e.type == 'chat.member_joined' && e.data['user'] is Map<String, dynamic>) {
+            final u = User.fromJson(e.data['user'] as Map<String, dynamic>);
+            await db.saveUsers(_acc, [u]);
+            final role = e.data['role'] as String? ?? 'member';
+            final tag = e.data['tag'] as String? ?? '';
+            final tagColor = e.data['tag_color'] as String? ?? '';
+            final privs = [
+              for (final p in (e.data['privileges'] as List? ?? const []))
+                if (p is String) p,
+            ];
+            await db.upsertMemberMeta(_acc, chatId, u.id, role: role, tag: tag, tagColor: tagColor, privileges: privs);
+            if (u.id == account.userId) {
+              await (db.update(db.chats)..where((c) => c.accountId.equals(_acc) & c.id.equals(chatId))).write(
+                ChatsCompanion(
+                  role: Value(role),
+                  myTag: Value(tag),
+                  myTagColor: Value(tagColor),
+                  myPrivilegesJson: Value(jsonEncode(privs)),
+                ),
+              );
+            }
+          }
           if (e.data['member_count'] is num) {
             await (db.update(db.chats)..where((c) => c.accountId.equals(_acc) & c.id.equals(chatId))).write(
               ChatsCompanion(memberCount: Value((e.data['member_count'] as num).toInt())),
@@ -586,12 +612,36 @@ class SyncEngine {
                     m.chatId.equals(e.data['chat_id'] as String) &
                     m.userId.equals(e.data['user_id'] as String),
               ))
-              .write(ChatMembersCompanion(role: Value(e.data['role'] as String)));
+              .write(ChatMembersCompanion(role: Value(e.data['role'] as String), privilegesJson: const Value('[]')));
           if (!_memberChanges.isClosed) _memberChanges.add(e.data['chat_id'] as String);
         }
         if (e.data['user_id'] == account.userId) {
           await (db.update(db.chats)..where((c) => c.accountId.equals(_acc) & c.id.equals(e.data['chat_id'] as String)))
-              .write(ChatsCompanion(role: Value(e.data['role'] as String)));
+              .write(ChatsCompanion(role: Value(e.data['role'] as String), myPrivilegesJson: const Value('[]')));
+        }
+      case 'chat.member_updated':
+        final chatId = e.data['chat_id'] as String?;
+        final uid = e.data['user_id'] as String?;
+        if (chatId != null && uid != null) {
+          final role = e.data['role'] as String?;
+          final tag = e.data['tag'] as String? ?? '';
+          final tagColor = e.data['tag_color'] as String? ?? '';
+          final privs = [
+            for (final p in (e.data['privileges'] as List? ?? const []))
+              if (p is String) p,
+          ];
+          await db.upsertMemberMeta(_acc, chatId, uid, role: role, tag: tag, tagColor: tagColor, privileges: privs);
+          if (uid == account.userId) {
+            await (db.update(db.chats)..where((c) => c.accountId.equals(_acc) & c.id.equals(chatId))).write(
+              ChatsCompanion(
+                role: role == null ? const Value.absent() : Value(role),
+                myTag: Value(tag),
+                myTagColor: Value(tagColor),
+                myPrivilegesJson: Value(jsonEncode(privs)),
+              ),
+            );
+          }
+          if (!_memberChanges.isClosed) _memberChanges.add(chatId);
         }
       case 'chat.prefs':
         await (db.update(
@@ -715,6 +765,11 @@ class SyncEngine {
     final status = max(existing?.status ?? MsgStatus.sent, MsgStatus.sent);
     final keep = keepReactions && existing != null;
 
+    final fwdFrom = stale ? existing.forwardedFrom : (m.deleted ? null : m.forwardedFrom);
+    final fwdMetaJson = stale
+        ? existing.forwardMetaJson
+        : (m.deleted || m.forwardInfo == null ? null : jsonEncode(m.forwardInfo!.toJson()));
+
     await db
         .into(db.messages)
         .insertOnConflictUpdate(
@@ -734,6 +789,9 @@ class SyncEngine {
             reactions: keep ? Value(existing.reactions) : Value(jsonEncode(m.reactions)),
             status: Value(status),
             replyTo: Value(m.replyTo),
+            forwardedFrom: Value(fwdFrom),
+            forwardMetaJson: Value(fwdMetaJson),
+            hideForwardSender: const Value(false),
             reactedBy: keep ? Value(existing.reactedBy) : Value(jsonEncode(m.reactedBy)),
             attachments: Value(jsonEncode([for (final a in m.attachments) a.toJson()])),
             voiceListened: Value((existing?.voiceListened ?? false) || m.voiceListened),
@@ -783,24 +841,32 @@ class SyncEngine {
     if (m.senderId == account.userId && m.chatSeq > chat.readUpTo) await _myRead(m.chatId, m.chatSeq);
   }
 
+  static final _xmlCtrlRe = RegExp(r'[\x00-\x08\x0B\x0C\x0E-\x1F]');
+
+  static String _sanitizePreview(String s) => s.replaceAll(_xmlCtrlRe, '').replaceAll('\n', ' ').trim();
+
   static String _preview(Message m) => m.deleted ? 'Сообщение удалено' : previewOf(m.content, m.attachments);
 
-  /// Строка для списка чатов: текст или подпись, иначе — что за вложение.
+  /// Строка для списка чатов: текст или подпись, иначе — что за вложение (безопасная для XML уведомлений).
   static String previewOf(Content c, List<Attachment> atts) {
-    final text = c.text.replaceAll('\n', ' ').trim();
+    final text = _sanitizePreview(c.text);
     if (c.type == 'text') return text;
     if (c.type == 'voice') return 'Голосовое сообщение${c.duration > 0 ? ' · ${formatDuration(c.duration)}' : ''}';
+    if (c.type == 'video_note') return 'Кружок${c.duration > 0 ? ' · ${formatDuration(c.duration)}' : ''}';
     if (c.type == 'sticker') return 'Стикер';
+    final firstName = atts.isNotEmpty ? _sanitizePreview(atts.first.name) : '';
     final kind = atts.isEmpty
         ? 'Файл'
-        : atts.every((a) => a.isImage)
+        : atts.every((a) => a.isPreviewableImage)
         ? (atts.length == 1 ? 'Фото' : 'Фото: ${atts.length}')
         : atts.every((a) => a.isVideo)
         ? 'Видео'
+        : atts.every((a) => a.isAudioFile)
+        ? (atts.length == 1 ? 'Аудио' : 'Аудио: ${atts.length}')
         : (atts.length == 1
-              ? atts.first.name.isEmpty
+              ? firstName.isEmpty
                     ? 'Файл'
-                    : atts.first.name
+                    : firstName
               : 'Файлы: ${atts.length}');
     return text.isEmpty ? kind : '$kind · $text';
   }
@@ -816,6 +882,8 @@ class SyncEngine {
         MessagesCompanion(
           deleted: const Value(true),
           content: Value(jsonEncode(Content(type: 'system').toJson())),
+          forwardedFrom: const Value(null),
+          forwardMetaJson: const Value(null),
         ),
       );
     } else {
@@ -866,6 +934,7 @@ class SyncEngine {
 
   Future<void> _upsertChat(Chat c) async {
     if (c.peer != null) await db.saveUsers(_acc, [c.peer!]);
+    final myPrivsJson = jsonEncode(c.myPrivileges);
     await db
         .into(db.chats)
         .insert(
@@ -890,9 +959,12 @@ class SyncEngine {
             memberCount: Value(c.memberCount),
             mutedUntil: Value(c.mutedUntil),
             archived: Value(c.archived),
+            myTag: Value(c.myTag),
+            myTagColor: Value(c.myTagColor),
+            myPrivilegesJson: Value(myPrivsJson),
           ),
           // Снимок чата из журнала может быть старше того, что уже есть: «прочитано»
-          // и последний номер только растут, счётчики берём только из свежего снимка.
+          // и последний номер только растут; уже прочитанные локально не затираем.
           onConflict: DoUpdate(
             (old) => ChatsCompanion.custom(
               type: Constant(c.type),
@@ -902,9 +974,13 @@ class SyncEngine {
               peerName: Constant(c.peer?.title),
               lastChatSeq: CustomExpression('max(last_chat_seq, ${c.lastChatSeq})'),
               readUpTo: CustomExpression('max(read_up_to, ${c.readUpTo})'),
-              unread: CustomExpression('CASE WHEN ${c.lastChatSeq} >= last_chat_seq THEN ${c.unread} ELSE unread END'),
+              unread: CustomExpression(
+                'CASE WHEN max(read_up_to, ${c.readUpTo}) >= max(last_chat_seq, ${c.lastChatSeq}) THEN 0 '
+                'WHEN ${c.lastChatSeq} >= last_chat_seq AND ${c.readUpTo} >= read_up_to THEN ${c.unread} ELSE unread END',
+              ),
               unreadMentions: CustomExpression(
-                'CASE WHEN ${c.lastChatSeq} >= last_chat_seq THEN ${c.unreadMentions} ELSE unread_mentions END',
+                'CASE WHEN max(read_up_to, ${c.readUpTo}) >= max(last_chat_seq, ${c.lastChatSeq}) THEN 0 '
+                'WHEN ${c.lastChatSeq} >= last_chat_seq AND ${c.readUpTo} >= read_up_to THEN ${c.unreadMentions} ELSE unread_mentions END',
               ),
               pinned: Constant(c.pinned),
               role: Constant(c.role),
@@ -914,6 +990,9 @@ class SyncEngine {
               memberCount: Constant(c.memberCount),
               mutedUntil: Constant(c.mutedUntil),
               archived: Constant(c.archived),
+              myTag: Constant(c.myTag),
+              myTagColor: Constant(c.myTagColor),
+              myPrivilegesJson: Constant(myPrivsJson),
             ),
           ),
         );
@@ -966,13 +1045,121 @@ class SyncEngine {
       _sendContent(chatId, Content.text(text, preview: preview), const [], replyTo: replyTo);
 
   /// Отправить уже загруженные на сервер файлы (см. ApiClient.upload) с подписью.
-  Future<String> sendMedia(String chatId, List<Attachment> files, {String caption = '', String? replyTo}) =>
-      _sendContent(
-        chatId,
-        Content(type: 'media', text: caption, media: [for (final f in files) f.id]),
-        files,
-        replyTo: replyTo,
-      );
+  Future<String> sendMedia(
+    String chatId,
+    List<Attachment> files, {
+    String caption = '',
+    String? replyTo,
+    Map<String, MediaMeta> mediaMeta = const {},
+  }) => _sendContent(
+    chatId,
+    Content(type: 'media', text: caption, media: [for (final f in files) f.id], mediaMeta: mediaMeta),
+    files,
+    replyTo: replyTo,
+  );
+
+  /// Отправить кружок (видеосообщение): видео и опциональная обложка уже загружены.
+  Future<String> sendVideoNote(
+    String chatId,
+    Attachment video, {
+    Attachment? thumbnail,
+    required int durationMs,
+    String? replyTo,
+  }) => _sendContent(
+    chatId,
+    Content(type: 'video_note', media: [video.id], thumbnail: thumbnail?.id, duration: durationMs),
+    [video],
+    replyTo: replyTo,
+  );
+
+  /// Переслать одно или несколько сообщений (с поддержкой «Избранного», каналов и старых серверов).
+  Future<void> forwardMessages({
+    required String toChatId,
+    required List<MessageRow> sources,
+    bool hideSender = false,
+    bool hideCaption = false,
+    String? comment,
+    MediaCache? mediaCache,
+  }) async {
+    final trimmed = comment?.trim() ?? '';
+    if (trimmed.isNotEmpty) {
+      await sendText(toChatId, trimmed);
+    }
+    final ordered = [...sources]
+      ..sort((a, b) {
+        final sa = a.chatSeq ?? (1 << 60);
+        final sb = b.chatSeq ?? (1 << 60);
+        final c = sa.compareTo(sb);
+        return c != 0 ? c : a.createdAt.compareTo(b.createdAt);
+      });
+    final canForward = await api.supports(ServerFeatures.messageForward);
+    for (final src in ordered) {
+      if (src.deleted || src.id == null) continue;
+      final origContent = Content.fromJson(jsonDecode(src.content) as Map<String, dynamic>);
+      final origAtts = Attachment.listFromJson(jsonDecode(src.attachments));
+      final stripCap = hideCaption && origContent.type == 'media' && origContent.media.isNotEmpty;
+      if (canForward) {
+        final content = stripCap
+            ? Content(
+                type: 'media',
+                media: origContent.media,
+                thumbnail: origContent.thumbnail,
+                mediaMeta: origContent.mediaMeta,
+              )
+            : origContent;
+        ForwardInfo? optFwd;
+        if (!hideSender) {
+          if (src.forwardMetaJson != null) {
+            try {
+              optFwd = ForwardInfo.fromJson(jsonDecode(src.forwardMetaJson!) as Map<String, dynamic>);
+            } catch (_) {}
+          }
+          if (optFwd == null) {
+            final srcChat = await _chat(src.chatId);
+            final isCh = srcChat?.type == 'channel';
+            final knownSender = isCh ? null : await db.knownUser(_acc, src.senderId);
+            optFwd = ForwardInfo(
+              senderId: isCh ? '' : src.senderId,
+              senderName: isCh ? (srcChat?.title ?? 'Канал') : (knownSender?.title ?? src.sender),
+              senderAddress: isCh ? '' : src.sender,
+              chatId: isCh ? src.chatId : '',
+              chatTitle: isCh ? (srcChat?.title ?? '') : '',
+              fromChannel: isCh,
+              date: src.createdAt,
+            );
+          }
+        }
+        await _sendContent(
+          toChatId,
+          content,
+          origAtts,
+          forwardedFrom: src.id,
+          hideForwardSender: hideSender,
+          optimisticForward: optFwd,
+        );
+      } else {
+        // Старый сервер без message_forward: перезагружаем вложения от своего имени или шлём текстом.
+        final reuploaded = <Attachment>[];
+        if (origAtts.isNotEmpty && api is ApiClient && mediaCache != null) {
+          final client = api as ApiClient;
+          for (final a in origAtts) {
+            final f = await mediaCache.get(a.id);
+            reuploaded.add(await client.upload(f, name: a.name.isEmpty ? 'file' : a.name, mime: a.mime));
+          }
+        }
+        final fallbackContent = Content(
+          type: reuploaded.isNotEmpty ? origContent.type : 'text',
+          text: stripCap ? '' : origContent.text,
+          media: [for (final a in reuploaded) a.id],
+          duration: origContent.duration,
+          waveform: origContent.waveform,
+        );
+        if (fallbackContent.text.isNotEmpty || fallbackContent.media.isNotEmpty) {
+          await _sendContent(toChatId, fallbackContent, reuploaded);
+        }
+      }
+    }
+  }
 
   /// Отправить голосовое (файл уже загружен): длительность в мс и уровни громкости 0..255.
   Future<String> sendVoice(
@@ -993,10 +1180,19 @@ class SyncEngine {
     replyTo: replyTo,
   );
 
-  Future<String> _sendContent(String chatId, Content c, List<Attachment> files, {String? replyTo}) async {
+  Future<String> _sendContent(
+    String chatId,
+    Content c,
+    List<Attachment> files, {
+    String? replyTo,
+    String? forwardedFrom,
+    bool hideForwardSender = false,
+    ForwardInfo? optimisticForward,
+  }) async {
     final clientMsgId = _uuid.v7();
     final content = jsonEncode(c.toJson());
     final now = DateTime.now().millisecondsSinceEpoch;
+    final fwdMetaJson = optimisticForward == null ? null : jsonEncode(optimisticForward.toJson());
     await _lock.synchronized(
       () => db.transaction(() async {
         await db
@@ -1012,6 +1208,9 @@ class SyncEngine {
                 content: content,
                 status: const Value(MsgStatus.sending),
                 replyTo: Value(replyTo),
+                forwardedFrom: Value(forwardedFrom),
+                forwardMetaJson: Value(hideForwardSender ? null : fwdMetaJson),
+                hideForwardSender: Value(hideForwardSender),
                 attachments: Value(jsonEncode([for (final f in files) f.toJson()])),
               ),
             );
@@ -1024,6 +1223,8 @@ class SyncEngine {
                 chatId: chatId,
                 content: content,
                 replyTo: Value(replyTo),
+                forwardedFrom: Value(forwardedFrom),
+                hideForwardSender: Value(hideForwardSender),
               ),
             );
         await (db.update(db.chats)..where((c) => c.accountId.equals(_acc) & c.id.equals(chatId))).write(
@@ -1054,6 +1255,8 @@ class SyncEngine {
                 chatId: m.chatId,
                 content: m.content,
                 replyTo: Value(m.replyTo),
+                forwardedFrom: Value(m.forwardedFrom),
+                hideForwardSender: Value(m.hideForwardSender),
               ),
             );
       });
@@ -1112,6 +1315,8 @@ class SyncEngine {
           next.clientMsgId,
           Content.fromJson(jsonDecode(next.content) as Map<String, dynamic>),
           replyTo: next.replyTo,
+          forwardedFrom: next.forwardedFrom,
+          hideForwardSender: next.hideForwardSender,
         );
         await _lock.synchronized(() => db.transaction(() => _upsertMessage(m)));
       } catch (err) {

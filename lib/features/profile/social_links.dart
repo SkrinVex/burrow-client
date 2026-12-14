@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api/models.dart';
+import '../../core/api/api_client.dart';
 import '../../core/links/social_links.dart';
 import '../chat/message_text.dart' show openLink;
 
@@ -103,7 +106,10 @@ class SocialLinksRow extends StatelessWidget {
 
 /// Правка соцсетей: до шести строк «вид + имя или ссылка».
 class SocialLinksEditor extends StatefulWidget {
-  const SocialLinksEditor({super.key, required this.initial});
+  const SocialLinksEditor({super.key, required this.initial, this.api, this.verifySupported = false});
+
+  final ApiClient? api;
+  final bool verifySupported;
 
   final List<ProfileLink> initial;
 
@@ -117,14 +123,26 @@ class _Row {
   String kind;
   final TextEditingController text;
   String? error;
+  Timer? verifyTimer;
+  int verifySeq = 0;
+  String? verifiedKey;
+  String? verifyStatus; // null | checking | exists | not_found | unverifiable
+  String verifyReason = '';
+
+  void cancelVerify() {
+    verifyTimer?.cancel();
+    verifyTimer = null;
+  }
 }
 
 class SocialLinksEditorState extends State<SocialLinksEditor> {
   late final List<_Row> _rows = [for (final l in widget.initial) _Row(l.kind, l.value)];
+  bool _verifyingAll = false;
 
   @override
   void dispose() {
     for (final r in _rows) {
+      r.cancelVerify();
       r.text.dispose();
     }
     super.dispose();
@@ -134,6 +152,111 @@ class SocialLinksEditorState extends State<SocialLinksEditor> {
 
   /// Ошибка всего списка (отказ сервера) под строками; null — убрать.
   void setError(String? text) => setState(() => _listError = text);
+
+  /// Есть ли ссылки, про которые сервер точно ответил, что аккаунт/сайт не найден.
+  bool get hasNotFound => _rows.any((r) => r.verifyStatus == 'not_found');
+
+  String _rowKey(_Row r) => '${r.kind}\u0000${normalizeSocial(r.text.text)}';
+
+  void _scheduleVerify(_Row r) {
+    r.cancelVerify();
+    if (!widget.verifySupported || widget.api == null) return;
+    final raw = r.text.text;
+    if (raw.trim().isEmpty || validateSocial(r.kind, raw) != null) {
+      setState(() {
+        r.verifyStatus = null;
+        r.verifyReason = '';
+        r.verifiedKey = null;
+      });
+      return;
+    }
+    final normalized = normalizeSocial(raw);
+    final key = '${r.kind}\u0000$normalized';
+    if (key == r.verifiedKey && r.verifyStatus != null) return;
+    r.verifyTimer = Timer(const Duration(milliseconds: 700), () {
+      if (mounted && _rows.contains(r)) {
+        unawaited(_verifyRow(r, key, ProfileLink(r.kind, normalized)));
+      }
+    });
+  }
+
+  Future<void> _verifyRow(_Row r, String key, ProfileLink link) async {
+    final api = widget.api;
+    if (api == null || !widget.verifySupported) return;
+    final seq = ++r.verifySeq;
+    setState(() {
+      r.verifyStatus = 'checking';
+      r.verifyReason = '';
+    });
+    try {
+      final results = await api.verifyProfileLinks([link]);
+      if (!mounted || !_rows.contains(r) || r.verifySeq != seq) return;
+      final res = results.isNotEmpty ? results.first : null;
+      setState(() {
+        r.verifiedKey = key;
+        r.verifyStatus = res?.status ?? 'unverifiable';
+        r.verifyReason = res?.reason ?? '';
+      });
+    } catch (_) {
+      if (!mounted || !_rows.contains(r) || r.verifySeq != seq) return;
+      setState(() {
+        r.verifiedKey = key;
+        r.verifyStatus = 'unverifiable';
+        r.verifyReason = 'Не удалось проверить';
+      });
+    }
+  }
+
+  /// Проверяет все синтаксически корректные ссылки одним пакетным запросом.
+  Future<void> verifyAll() async {
+    final api = widget.api;
+    if (api == null || !widget.verifySupported) return;
+    final targets = <(_Row row, String key, ProfileLink link, int seq)>[];
+    for (final r in _rows) {
+      r.cancelVerify();
+      final err = validateSocial(r.kind, r.text.text);
+      if (err != null) {
+        r.error = err;
+        continue;
+      }
+      final link = ProfileLink(r.kind, normalizeSocial(r.text.text));
+      final seq = ++r.verifySeq;
+      r.verifyStatus = 'checking';
+      r.verifyReason = '';
+      targets.add((r, '${r.kind}\u0000${link.value}', link, seq));
+    }
+    if (targets.isEmpty) {
+      setState(() {});
+      return;
+    }
+    setState(() => _verifyingAll = true);
+    try {
+      final results = await api.verifyProfileLinks([for (final t in targets) t.$3]);
+      if (!mounted) return;
+      setState(() {
+        for (var i = 0; i < targets.length; i++) {
+          final target = targets[i];
+          if (!_rows.contains(target.$1) || target.$1.verifySeq != target.$4) continue;
+          final res = i < results.length ? results[i] : null;
+          target.$1.verifiedKey = target.$2;
+          target.$1.verifyStatus = res?.status ?? 'unverifiable';
+          target.$1.verifyReason = res?.reason ?? '';
+        }
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        for (final target in targets) {
+          if (!_rows.contains(target.$1) || target.$1.verifySeq != target.$4) continue;
+          target.$1.verifiedKey = target.$2;
+          target.$1.verifyStatus = 'unverifiable';
+          target.$1.verifyReason = 'Не удалось проверить';
+        }
+      });
+    } finally {
+      if (mounted) setState(() => _verifyingAll = false);
+    }
+  }
 
   /// Список для сервера или null, если в строках ошибки (они подсвечены).
   List<ProfileLink>? collect() {
@@ -169,8 +292,37 @@ class SocialLinksEditorState extends State<SocialLinksEditor> {
     if (kind == null || !mounted) return;
     setState(() {
       r.kind = kind;
+      r.verifiedKey = null;
+      r.verifyStatus = null;
+      r.verifyReason = '';
       r.error = r.text.text.trim().isEmpty ? null : validateSocial(kind, r.text.text);
     });
+    if (r.text.text.trim().isNotEmpty && r.error == null) {
+      _scheduleVerify(r);
+    }
+  }
+
+  Widget? _verifySuffix(ThemeData t, _Row r) {
+    if (!widget.verifySupported) return null;
+    return switch (r.verifyStatus) {
+      'checking' => const Padding(
+        padding: EdgeInsets.all(12),
+        child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+      ),
+      'exists' => const Tooltip(
+        message: 'Аккаунт найден',
+        child: Icon(Icons.check_circle_rounded, color: Colors.green, size: 20),
+      ),
+      'not_found' => Tooltip(
+        message: r.verifyReason.isNotEmpty ? r.verifyReason : 'Аккаунт не найден',
+        child: Icon(Icons.error_outline_rounded, color: t.colorScheme.error, size: 20),
+      ),
+      'unverifiable' => Tooltip(
+        message: r.verifyReason.isNotEmpty ? r.verifyReason : 'Не удалось проверить автоматически',
+        child: Icon(Icons.help_outline_rounded, color: t.colorScheme.onSurfaceVariant, size: 20),
+      ),
+      _ => null,
+    };
   }
 
   @override
@@ -201,15 +353,27 @@ class SocialLinksEditorState extends State<SocialLinksEditor> {
                     keyboardType: TextInputType.url,
                     maxLength: 256,
                     buildCounter: (_, {required currentLength, required isFocused, required maxLength}) => null,
-                    // После первой ошибки проверяем на лету: видно, когда строка исправлена.
                     onChanged: (v) {
-                      if (r.error != null) setState(() => r.error = validateSocial(r.kind, v));
+                      final curKey = _rowKey(r);
+                      setState(() {
+                        if (r.error != null) r.error = validateSocial(r.kind, v);
+                        if (r.verifiedKey != curKey) {
+                          r.verifyStatus = null;
+                          r.verifyReason = '';
+                        }
+                      });
+                      _scheduleVerify(r);
                     },
                     decoration: InputDecoration(
                       labelText: socialTitles[r.kind],
                       hintText: socialHint(r.kind),
-                      errorText: r.error,
+                      errorText:
+                          r.error ??
+                          (r.verifyStatus == 'not_found'
+                              ? (r.verifyReason.isNotEmpty ? r.verifyReason : 'Аккаунт не найден')
+                              : null),
                       errorMaxLines: 2,
+                      suffixIcon: _verifySuffix(t, r),
                     ),
                   ),
                 ),
@@ -218,6 +382,7 @@ class SocialLinksEditorState extends State<SocialLinksEditor> {
                   child: IconButton(
                     tooltip: 'Убрать',
                     onPressed: () {
+                      r.cancelVerify();
                       setState(() => _rows.remove(r));
                       // Поле ещё на экране до конца кадра — контроллер освобождаем после.
                       WidgetsBinding.instance.addPostFrameCallback((_) => r.text.dispose());
@@ -228,14 +393,24 @@ class SocialLinksEditorState extends State<SocialLinksEditor> {
               ],
             ),
           ),
-        if (_rows.length < maxSocialLinks)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: _add,
-              icon: const Icon(Icons.add_rounded),
-              label: Text(_rows.isEmpty ? 'Добавить соцсеть или сайт' : 'Добавить ещё'),
-            ),
+        if (_rows.length < maxSocialLinks || (widget.verifySupported && _rows.isNotEmpty))
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              if (_rows.length < maxSocialLinks)
+                TextButton.icon(
+                  onPressed: _add,
+                  icon: const Icon(Icons.add_rounded),
+                  label: Text(_rows.isEmpty ? 'Добавить соцсеть или сайт' : 'Добавить ещё'),
+                ),
+              if (widget.verifySupported && _rows.isNotEmpty)
+                TextButton.icon(
+                  onPressed: _verifyingAll ? null : verifyAll,
+                  icon: const Icon(Icons.verified_outlined),
+                  label: const Text('Проверить'),
+                ),
+            ],
           ),
         if (_listError != null)
           Padding(

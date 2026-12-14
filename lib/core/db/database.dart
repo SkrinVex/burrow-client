@@ -58,6 +58,10 @@ class Chats extends Table {
   BoolColumn get archived => boolean().withDefault(const Constant(false))();
   // Своё последнее сообщение — для галочек в списке чатов.
   TextColumn get lastSenderId => text().nullable()();
+  // v9: тег и делегированные права текущего пользователя в чате.
+  TextColumn get myTag => text().withDefault(const Constant(''))();
+  TextColumn get myTagColor => text().withDefault(const Constant(''))();
+  TextColumn get myPrivilegesJson => text().withDefault(const Constant('[]'))();
 
   @override
   Set<Column> get primaryKey => {accountId, id};
@@ -88,6 +92,10 @@ class Messages extends Table {
   TextColumn get error => text().nullable()();
   // v8: прослушано ли голосовое получателем (или мной для чужих).
   BoolColumn get voiceListened => boolean().withDefault(const Constant(false))();
+  // v9: атрибуция пересланного сообщения (forwarded_from, forward_info) и скрытие автора до отправки.
+  TextColumn get forwardedFrom => text().nullable()();
+  TextColumn get forwardMetaJson => text().nullable()();
+  BoolColumn get hideForwardSender => boolean().withDefault(const Constant(false))();
 
   @override
   Set<Column> get primaryKey => {accountId, clientMsgId};
@@ -103,6 +111,9 @@ class Outbox extends Table {
   TextColumn get replyTo => text().nullable()();
   IntColumn get attempts => integer().withDefault(const Constant(0))();
   IntColumn get nextAttemptAt => integer().withDefault(const Constant(0))();
+  // v9: пересылка в очереди отправки.
+  TextColumn get forwardedFrom => text().nullable()();
+  BoolColumn get hideForwardSender => boolean().withDefault(const Constant(false))();
 
   @override
   Set<Column> get primaryKey => {accountId, clientMsgId};
@@ -142,6 +153,10 @@ class ChatMembers extends Table {
   TextColumn get chatId => text()();
   TextColumn get userId => text()();
   TextColumn get role => text().withDefault(const Constant('member'))();
+  // v9: тег, цвет и делегированные права участника.
+  TextColumn get tag => text().withDefault(const Constant(''))();
+  TextColumn get tagColor => text().withDefault(const Constant(''))();
+  TextColumn get privilegesJson => text().withDefault(const Constant('[]'))();
 
   @override
   Set<Column> get primaryKey => {accountId, chatId, userId};
@@ -161,7 +176,7 @@ class AppDatabase extends _$AppDatabase {
       );
 
   @override
-  int get schemaVersion => 8;
+  int get schemaVersion => 9;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -201,6 +216,19 @@ class AppDatabase extends _$AppDatabase {
         await m.createTable(chatMembers);
       }
       if (from < 8) await m.addColumn(messages, messages.voiceListened);
+      if (from < 9) {
+        for (final c in [chats.myTag, chats.myTagColor, chats.myPrivilegesJson]) {
+          await m.addColumn(chats, c);
+        }
+        await m.addColumn(messages, messages.forwardedFrom);
+        await m.addColumn(messages, messages.forwardMetaJson);
+        await m.addColumn(messages, messages.hideForwardSender);
+        await m.addColumn(outbox, outbox.forwardedFrom);
+        await m.addColumn(outbox, outbox.hideForwardSender);
+        for (final c in [chatMembers.tag, chatMembers.tagColor, chatMembers.privilegesJson]) {
+          await m.addColumn(chatMembers, c);
+        }
+      }
     },
   );
 
@@ -336,6 +364,61 @@ class AppDatabase extends _$AppDatabase {
             ..limit(1))
           .getSingleOrNull();
 
+  Future<ChatRow?> savedChat(String accountId) =>
+      (select(chats)
+            ..where((c) => c.accountId.equals(accountId) & c.type.equals('saved'))
+            ..limit(1))
+          .getSingleOrNull();
+
+  /// Чаты, куда пользователь может писать (Избранное сверху, далее закреплённые и недавние).
+  Future<List<ChatRow>> writableChats(String accountId) async {
+    final rows =
+        await (select(chats)
+              ..where(
+                (c) =>
+                    c.accountId.equals(accountId) &
+                    (c.type.equals('saved') |
+                        c.type.equals('direct') |
+                        c.type.equals('group') |
+                        (c.type.equals('channel') & c.role.isIn(['owner', 'admin']))),
+              )
+              ..orderBy([(c) => OrderingTerm.desc(c.pinned), (c) => OrderingTerm.desc(c.lastAt)]))
+            .get();
+    rows.sort((a, b) {
+      if (a.type == 'saved' && b.type != 'saved') return -1;
+      if (b.type == 'saved' && a.type != 'saved') return 1;
+      if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
+      return b.lastAt.compareTo(a.lastAt);
+    });
+    return rows;
+  }
+
+  static List<String> _decodePrivileges(String raw) {
+    try {
+      final list = jsonDecode(raw);
+      if (list is List) {
+        return [
+          for (final p in list)
+            if (p is String) p,
+        ];
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  Member? _toMember(TypedResult r) {
+    final u = _user(r.readTable(knownUsers));
+    if (u == null) return null;
+    final m = r.readTable(chatMembers);
+    return Member(
+      user: u,
+      role: m.role,
+      tag: m.tag,
+      tagColor: m.tagColor,
+      privileges: _decodePrivileges(m.privilegesJson),
+    );
+  }
+
   /// Последний известный состав чата.
   Future<List<Member>> knownMembers(String accountId, String chatId) async {
     final q = select(chatMembers).join([
@@ -344,10 +427,18 @@ class AppDatabase extends _$AppDatabase {
         knownUsers.accountId.equalsExp(chatMembers.accountId) & knownUsers.id.equalsExp(chatMembers.userId),
       ),
     ])..where(chatMembers.accountId.equals(accountId) & chatMembers.chatId.equals(chatId));
-    return [
-      for (final r in await q.get())
-        if (_user(r.readTable(knownUsers)) case final u?) Member(user: u, role: r.readTable(chatMembers).role),
-    ];
+    return [for (final r in await q.get()) ?_toMember(r)];
+  }
+
+  /// Живой список участников чата с тегами и правами.
+  Stream<List<Member>> watchChatMembers(String accountId, String chatId) {
+    final q = select(chatMembers).join([
+      innerJoin(
+        knownUsers,
+        knownUsers.accountId.equalsExp(chatMembers.accountId) & knownUsers.id.equalsExp(chatMembers.userId),
+      ),
+    ])..where(chatMembers.accountId.equals(accountId) & chatMembers.chatId.equals(chatId));
+    return q.watch().map((rows) => [for (final r in rows) ?_toMember(r)]);
   }
 
   /// Заменить состав чата свежим с сервера.
@@ -358,9 +449,58 @@ class AppDatabase extends _$AppDatabase {
       for (final m in members) {
         b.insert(
           chatMembers,
-          ChatMembersCompanion.insert(accountId: accountId, chatId: chatId, userId: m.user.id, role: Value(m.role)),
+          ChatMembersCompanion.insert(
+            accountId: accountId,
+            chatId: chatId,
+            userId: m.user.id,
+            role: Value(m.role),
+            tag: Value(m.tag),
+            tagColor: Value(m.tagColor),
+            privilegesJson: Value(jsonEncode(m.privileges)),
+          ),
         );
       }
     });
   });
+
+  /// Обновить тег, цвет, роль и права конкретного участника.
+  Future<void> upsertMemberMeta(
+    String accountId,
+    String chatId,
+    String userId, {
+    String? role,
+    String? tag,
+    String? tagColor,
+    List<String>? privileges,
+  }) async {
+    final existing =
+        await (select(chatMembers)
+              ..where((m) => m.accountId.equals(accountId) & m.chatId.equals(chatId) & m.userId.equals(userId)))
+            .getSingleOrNull();
+    if (existing == null) {
+      await into(chatMembers).insert(
+        ChatMembersCompanion.insert(
+          accountId: accountId,
+          chatId: chatId,
+          userId: userId,
+          role: Value(role ?? 'member'),
+          tag: Value(tag ?? ''),
+          tagColor: Value(tagColor ?? ''),
+          privilegesJson: Value(jsonEncode(privileges ?? const <String>[])),
+        ),
+        mode: InsertMode.insertOrReplace,
+      );
+      return;
+    }
+    await (update(
+      chatMembers,
+    )..where((m) => m.accountId.equals(accountId) & m.chatId.equals(chatId) & m.userId.equals(userId))).write(
+      ChatMembersCompanion(
+        role: role == null ? const Value.absent() : Value(role),
+        tag: tag == null ? const Value.absent() : Value(tag),
+        tagColor: tagColor == null ? const Value.absent() : Value(tagColor),
+        privilegesJson: privileges == null ? const Value.absent() : Value(jsonEncode(privileges)),
+      ),
+    );
+  }
 }

@@ -258,17 +258,41 @@ class Privacy {
   Map<String, dynamic> toJson() => {'last_seen': lastSeen, 'groups': groups};
 }
 
+/// Допустимые права участника группы (выдаются через ссылку или настройки).
+abstract final class ChatPrivileges {
+  static const deleteMessages = 'delete_messages';
+  static const banMembers = 'ban_members';
+  static const manageLinks = 'manage_links';
+  static const approveRequests = 'approve_requests';
+  static const editInfo = 'edit_info';
+
+  static const all = [deleteMessages, banMembers, manageLinks, approveRequests, editInfo];
+}
+
 /// Участник чата.
 class Member {
-  Member({required this.user, required this.role});
+  Member({required this.user, required this.role, this.tag = '', this.tagColor = '', this.privileges = const []});
 
-  factory Member.fromJson(Map<String, dynamic> j) =>
-      Member(user: User.fromJson(j['user'] as Map<String, dynamic>), role: j['role'] as String? ?? 'member');
+  factory Member.fromJson(Map<String, dynamic> j) => Member(
+    user: User.fromJson(j['user'] as Map<String, dynamic>),
+    role: j['role'] as String? ?? 'member',
+    tag: cleanName(j['tag'] as String? ?? ''),
+    tagColor: j['tag_color'] as String? ?? '',
+    privileges: [
+      for (final p in (j['privileges'] as List? ?? const []))
+        if (p is String) p,
+    ],
+  );
 
   final User user;
   final String role; // owner | admin | member | subscriber
+  final String tag;
+  final String tagColor;
+  final List<String> privileges;
 
   bool get isAdmin => role == 'owner' || role == 'admin';
+
+  bool hasPrivilege(String priv) => isAdmin || privileges.contains(priv);
 }
 
 /// Инвайт на сервер.
@@ -391,6 +415,75 @@ class Entity {
   };
 }
 
+/// Метаданные вложения от отправителя: размеры, длительность, обложка.
+class MediaMeta {
+  const MediaMeta({this.thumb, this.width = 0, this.height = 0, this.duration = 0});
+
+  factory MediaMeta.fromJson(Map<String, dynamic> j) => MediaMeta(
+    thumb: j['thumb'] as String?,
+    width: (j['width'] as num?)?.toInt() ?? 0,
+    height: (j['height'] as num?)?.toInt() ?? 0,
+    duration: (j['duration'] as num?)?.toInt() ?? 0,
+  );
+
+  final String? thumb;
+  final int width;
+  final int height;
+  final int duration; // мс
+
+  Map<String, dynamic> toJson() => {
+    if (thumb != null && thumb!.isNotEmpty) 'thumb': thumb,
+    if (width > 0) 'width': width,
+    if (height > 0) 'height': height,
+    if (duration > 0) 'duration': duration,
+  };
+}
+
+/// Снимок исходного автора или канала пересланного сообщения.
+class ForwardInfo {
+  const ForwardInfo({
+    this.senderId = '',
+    this.senderName = '',
+    this.senderAddress = '',
+    this.chatId = '',
+    this.chatTitle = '',
+    this.chatPublicName = '',
+    this.fromChannel = false,
+    this.date = 0,
+  });
+
+  factory ForwardInfo.fromJson(Map<String, dynamic> j) => ForwardInfo(
+    senderId: j['sender_id'] as String? ?? '',
+    senderName: cleanName(j['sender_name'] as String? ?? ''),
+    senderAddress: cleanName(j['sender_address'] as String? ?? ''),
+    chatId: j['chat_id'] as String? ?? '',
+    chatTitle: cleanName(j['chat_title'] as String? ?? ''),
+    chatPublicName: cleanName(j['chat_public_name'] as String? ?? ''),
+    fromChannel: j['from_channel'] == true,
+    date: (j['date'] as num?)?.toInt() ?? 0,
+  );
+
+  final String senderId;
+  final String senderName;
+  final String senderAddress;
+  final String chatId;
+  final String chatTitle;
+  final String chatPublicName;
+  final bool fromChannel;
+  final int date;
+
+  Map<String, dynamic> toJson() => {
+    if (senderId.isNotEmpty) 'sender_id': senderId,
+    'sender_name': senderName,
+    if (senderAddress.isNotEmpty) 'sender_address': senderAddress,
+    if (chatId.isNotEmpty) 'chat_id': chatId,
+    if (chatTitle.isNotEmpty) 'chat_title': chatTitle,
+    if (chatPublicName.isNotEmpty) 'chat_public_name': chatPublicName,
+    if (fromChannel) 'from_channel': true,
+    'date': date,
+  };
+}
+
 class Content {
   Content({
     required this.type,
@@ -399,32 +492,55 @@ class Content {
     this.media = const [],
     this.duration = 0,
     this.waveform = '',
+    this.thumbnail,
+    this.mediaMeta = const {},
     this.preview,
   });
 
   factory Content.text(String text, {LinkPreview? preview}) => Content(type: 'text', text: text, preview: preview);
 
-  factory Content.fromJson(Map<String, dynamic> j) => Content(
-    type: j['type'] as String? ?? 'text',
-    text: j['text'] as String? ?? '',
-    entities: [for (final e in (j['entities'] as List? ?? const [])) Entity.fromJson(e as Map<String, dynamic>)],
-    media: [for (final m in (j['media'] as List? ?? const [])) m as String],
-    duration: (j['duration'] as num?)?.toInt() ?? 0,
-    waveform: j['waveform'] as String? ?? '',
-    preview: j['preview'] is Map<String, dynamic> ? LinkPreview.fromJson(j['preview'] as Map<String, dynamic>) : null,
-  );
+  factory Content.fromJson(Map<String, dynamic> j) {
+    final rawMeta = j['media_meta'];
+    final meta = <String, MediaMeta>{};
+    if (rawMeta is Map) {
+      for (final e in rawMeta.entries) {
+        if (e.key is String && e.value is Map<String, dynamic>) {
+          meta[e.key as String] = MediaMeta.fromJson(e.value as Map<String, dynamic>);
+        }
+      }
+    }
+    return Content(
+      type: j['type'] as String? ?? 'text',
+      text: j['text'] as String? ?? '',
+      entities: [for (final e in (j['entities'] as List? ?? const [])) Entity.fromJson(e as Map<String, dynamic>)],
+      media: [for (final m in (j['media'] as List? ?? const [])) m as String],
+      duration: (j['duration'] as num?)?.toInt() ?? 0,
+      waveform: j['waveform'] as String? ?? '',
+      thumbnail: j['thumbnail'] as String?,
+      mediaMeta: meta,
+      preview: j['preview'] is Map<String, dynamic> ? LinkPreview.fromJson(j['preview'] as Map<String, dynamic>) : null,
+    );
+  }
 
   final String type;
   final String text;
   final List<Entity> entities;
   final List<String> media;
 
-  /// Голосовое: длительность в миллисекундах и форма волны (base64, уровни 0–255).
+  /// Голосовое или кружок: длительность в миллисекундах; форма волны (base64, уровни 0–255) для voice.
   final int duration;
   final String waveform;
 
+  /// Обложка кружка (media id).
+  final String? thumbnail;
+
+  /// Метаданные вложений по media_id.
+  final Map<String, MediaMeta> mediaMeta;
+
   /// Карточка ссылки, которую собрал отправитель (получатели сайт не открывают).
   final LinkPreview? preview;
+
+  bool get isVideoNote => type == 'video_note';
 
   /// Карточку показываем, только если ссылка ещё есть в тексте (после правки могла пропасть).
   LinkPreview? get shownPreview {
@@ -449,6 +565,8 @@ class Content {
     if (media.isNotEmpty) 'media': media,
     if (duration > 0) 'duration': duration,
     if (waveform.isNotEmpty) 'waveform': waveform,
+    if (thumbnail != null && thumbnail!.isNotEmpty) 'thumbnail': thumbnail,
+    if (mediaMeta.isNotEmpty) 'media_meta': {for (final e in mediaMeta.entries) e.key: e.value.toJson()},
     if (preview != null) 'preview': preview!.toJson(),
   };
 }
@@ -502,9 +620,24 @@ class Attachment {
   final int size;
   final String name;
 
-  bool get isImage => mime == 'image/jpeg' || mime == 'image/png' || mime == 'image/gif' || mime == 'image/webp';
-  bool get isVideo => mime.startsWith('video/');
-  bool get isAudio => mime.startsWith('audio/');
+  static const _rasterMimes = {
+    'image/jpeg',
+    'image/png',
+    'image/gif',
+    'image/webp',
+    'image/bmp',
+    'image/x-ms-bmp',
+    'image/x-icon',
+    'image/vnd.microsoft.icon',
+  };
+
+  bool get isImage => _rasterMimes.contains(mime.toLowerCase());
+  bool get isSvg => mime.toLowerCase().startsWith('image/svg') || name.toLowerCase().endsWith('.svg');
+  bool get isPreviewableImage => isImage || isSvg;
+  bool get isVideo => mime.toLowerCase().startsWith('video/');
+  bool get isAudio => mime.toLowerCase().startsWith('audio/');
+  bool get isAudioFile => isAudio;
+  bool get isPdf => mime.toLowerCase() == 'application/pdf' || name.toLowerCase().endsWith('.pdf');
 
   Map<String, dynamic> toJson() => {'id': id, 'mime': mime, 'size': size, 'name': name};
 
@@ -533,6 +666,8 @@ class Message {
     this.voiceListened = false,
     this.editedAt,
     this.replyTo,
+    this.forwardedFrom,
+    this.forwardInfo,
   });
 
   factory Message.fromJson(Map<String, dynamic> j) => Message(
@@ -547,6 +682,10 @@ class Message {
     revision: (j['revision'] as num?)?.toInt() ?? 0,
     deleted: j['deleted'] as bool? ?? false,
     replyTo: j['reply_to'] as String?,
+    forwardedFrom: j['forwarded_from'] as String?,
+    forwardInfo: j['forward_info'] is Map<String, dynamic>
+        ? ForwardInfo.fromJson(j['forward_info'] as Map<String, dynamic>)
+        : null,
     content: Content.fromJson(j['content'] as Map<String, dynamic>? ?? const {}),
     reactions: {
       for (final e in (j['reactions'] as Map<String, dynamic>? ?? const {}).entries) e.key: (e.value as num).toInt(),
@@ -567,6 +706,8 @@ class Message {
   final int revision;
   final bool deleted;
   final String? replyTo;
+  final String? forwardedFrom;
+  final ForwardInfo? forwardInfo;
   final Content content;
   final Map<String, int> reactions;
   final Map<String, List<String>> reactedBy; // эмодзи → кто поставил (до 100)
@@ -594,6 +735,9 @@ class Chat {
     this.peer,
     this.publicName,
     this.joinMode = 'invite',
+    this.myTag = '',
+    this.myTagColor = '',
+    this.myPrivileges = const [],
   });
 
   factory Chat.fromJson(Map<String, dynamic> j) {
@@ -617,6 +761,12 @@ class Chat {
       peer: j['peer'] == null ? null : User.fromJson(j['peer'] as Map<String, dynamic>),
       publicName: j['public_name'] as String?,
       joinMode: j['join_mode'] as String? ?? 'invite',
+      myTag: cleanName(me['tag'] as String? ?? ''),
+      myTagColor: me['tag_color'] as String? ?? '',
+      myPrivileges: [
+        for (final p in (me['privileges'] as List? ?? const []))
+          if (p is String) p,
+      ],
     );
   }
 
@@ -642,6 +792,16 @@ class Chat {
 
   /// Как вступить без приглашения: invite | open | request.
   final String joinMode;
+
+  final String myTag;
+  final String myTagColor;
+  final List<String> myPrivileges;
+
+  bool get isAdmin => role == 'owner' || role == 'admin';
+
+  bool hasPrivilege(String priv) => isAdmin || myPrivileges.contains(priv);
+
+  bool get canPost => type != 'channel' || isAdmin;
 }
 
 class SyncEvent {
@@ -732,6 +892,10 @@ class ChatLink {
     this.approval = false,
     this.title = '',
     this.revoked = false,
+    this.grantRole = '',
+    this.tag = '',
+    this.tagColor = '',
+    this.privileges = const [],
   });
 
   factory ChatLink.fromJson(Map<String, dynamic> j) => ChatLink(
@@ -745,6 +909,13 @@ class ChatLink {
     approval: j['approval'] as bool? ?? false,
     title: cleanName(j['title'] as String? ?? ''),
     revoked: j['revoked'] as bool? ?? false,
+    grantRole: j['grant_role'] as String? ?? '',
+    tag: cleanName(j['tag'] as String? ?? ''),
+    tagColor: j['tag_color'] as String? ?? '',
+    privileges: [
+      for (final p in (j['privileges'] as List? ?? const []))
+        if (p is String) p,
+    ],
   );
 
   final String code;
@@ -757,6 +928,12 @@ class ChatLink {
   final bool approval;
   final String title;
   final bool revoked;
+  final String grantRole;
+  final String tag;
+  final String tagColor;
+  final List<String> privileges;
+
+  bool get hasCustomGrant => tag.isNotEmpty || grantRole == 'admin' || privileges.isNotEmpty;
 
   bool expired([DateTime? now]) => expiresAt != null && expiresAt! <= (now ?? DateTime.now()).millisecondsSinceEpoch;
 
@@ -880,6 +1057,27 @@ class ProfileLink {
   int get hashCode => Object.hash(kind, value);
 }
 
+/// Результат проверки существования соцсети/сайта профиля (POST /me/links/verify).
+class LinkVerifyResult {
+  const LinkVerifyResult({required this.kind, required this.value, required this.status, this.reason = ''});
+
+  factory LinkVerifyResult.fromJson(Map<String, dynamic> j) => LinkVerifyResult(
+    kind: j['kind'] as String? ?? '',
+    value: j['value'] as String? ?? '',
+    status: j['status'] as String? ?? 'unverifiable',
+    reason: cleanName(j['reason'] as String? ?? ''),
+  );
+
+  final String kind;
+  final String value;
+  final String status; // exists | not_found | unverifiable
+  final String reason;
+
+  bool get exists => status == 'exists';
+  bool get notFound => status == 'not_found';
+  bool get unverifiable => status == 'unverifiable';
+}
+
 /// Чат, в который ведёт ссылка /c/{имя} или /join/{код}: то, что видно до вступления.
 class LinkChatPreview {
   LinkChatPreview({
@@ -894,6 +1092,8 @@ class LinkChatPreview {
     this.approval = false,
     this.isMember = false,
     this.requestPending = false,
+    this.tag = '',
+    this.tagColor = '',
   });
 
   /// Ответ GET /public/chats/{name} или GET /links/{code}.
@@ -911,6 +1111,8 @@ class LinkChatPreview {
       approval: j['approval'] as bool? ?? false,
       isMember: j['is_member'] as bool? ?? false,
       requestPending: j['request_pending'] as bool? ?? false,
+      tag: cleanName(j['tag'] as String? ?? ''),
+      tagColor: j['tag_color'] as String? ?? '',
     );
   }
 
@@ -929,6 +1131,8 @@ class LinkChatPreview {
   final bool approval;
   final bool isMember;
   final bool requestPending;
+  final String tag;
+  final String tagColor;
 
   bool get isChannel => type == 'channel';
 
@@ -950,6 +1154,8 @@ class LinkChatPreview {
     approval: approval,
     isMember: isMember,
     requestPending: requestPending ?? this.requestPending,
+    tag: tag,
+    tagColor: tagColor,
   );
 }
 

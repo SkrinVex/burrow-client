@@ -15,7 +15,14 @@ abstract interface class BurrowApi {
   Future<SyncPage> sync(int since);
   Future<List<Chat>> chats();
   Future<List<Message>> history(String chatId, {int? before, int limit});
-  Future<Message> send(String chatId, String clientMsgId, Content content, {String? replyTo});
+  Future<Message> send(
+    String chatId,
+    String clientMsgId,
+    Content content, {
+    String? replyTo,
+    String? forwardedFrom,
+    bool hideForwardSender = false,
+  });
   Future<void> markRead(String chatId, int upTo);
   Future<Message> edit(String messageId, String text, {LinkPreview? preview});
   Future<void> deleteMessage(String messageId, {required bool forAll});
@@ -284,6 +291,24 @@ class ApiClient implements BurrowApi {
   Future<void> setRole(String chatId, String userId, String role) =>
       _call(() => _dio.put<void>('/chats/${_seg(chatId)}/members/${_seg(userId)}/role', data: {'role': role}));
 
+  /// Назначить тег, цвет (#RRGGBB) и права участника (признак link_privileges).
+  Future<Member> updateMemberTag(
+    String chatId,
+    String userId, {
+    String? tag,
+    String? tagColor,
+    List<String>? privileges,
+  }) => _call(() async {
+    if (!await supports(ServerFeatures.linkPrivileges)) {
+      throw ApiException(0, 'unsupported', 'Сервер пока не поддерживает теги и права по ссылкам');
+    }
+    final r = await _dio.put<Map<String, dynamic>>(
+      '/chats/${_seg(chatId)}/members/${_seg(userId)}/tag',
+      data: {'tag': ?tag, 'tag_color': ?tagColor, 'privileges': ?privileges},
+    );
+    return Member.fromJson(r.data!);
+  });
+
   Future<Chat> updateChat(String chatId, {String? title, String? about, String? avatarMedia}) => _call(() async {
     final r = await _dio.patch<Map<String, dynamic>>(
       '/chats/${_seg(chatId)}',
@@ -449,10 +474,24 @@ class ApiClient implements BurrowApi {
   });
 
   @override
-  Future<Message> send(String chatId, String clientMsgId, Content content, {String? replyTo}) => _call(() async {
+  Future<Message> send(
+    String chatId,
+    String clientMsgId,
+    Content content, {
+    String? replyTo,
+    String? forwardedFrom,
+    bool hideForwardSender = false,
+  }) => _call(() async {
+    final canForward = forwardedFrom != null && await supports(ServerFeatures.messageForward);
     final r = await _dio.post<Map<String, dynamic>>(
       '/chats/${_seg(chatId)}/messages',
-      data: {'client_msg_id': clientMsgId, 'content': await _gated(content.toJson()), 'reply_to': ?replyTo},
+      data: {
+        'client_msg_id': clientMsgId,
+        'content': await _gated(content.toJson()),
+        'reply_to': ?replyTo,
+        if (canForward) 'forwarded_from': forwardedFrom,
+        if (canForward && hideForwardSender) 'hide_forward_sender': true,
+      },
     );
     return Message.fromJson(r.data!);
   });
@@ -584,6 +623,28 @@ class ApiClient implements BurrowApi {
     await File(tmp).rename(path);
   });
 
+  /// Скачать серверную миниатюру видео/фото в [path] (признак media_thumb).
+  Future<bool> downloadThumb(String mediaId, String path, {CancelToken? cancel}) => _call(() async {
+    if (!await supports(ServerFeatures.mediaThumb)) return false;
+    final tmp = '$path.part';
+    try {
+      await _dio.download(
+        '/media/${_seg(mediaId)}/thumb',
+        tmp,
+        cancelToken: cancel,
+        options: Options(receiveTimeout: const Duration(minutes: 1)),
+      );
+      final dst = File(path);
+      if (await dst.exists()) await dst.delete();
+      await File(tmp).rename(path);
+      return true;
+    } catch (_) {
+      final part = File(tmp);
+      if (await part.exists()) await part.delete();
+      rethrow;
+    }
+  });
+
   @override
   Future<void> markRead(String chatId, int upTo) =>
       _call(() => _dio.post<void>('/chats/${_seg(chatId)}/read', data: {'up_to': upTo}));
@@ -597,15 +658,24 @@ class ApiClient implements BurrowApi {
   @override
   Future<bool> supports(String feature) async => (await features()).has(feature);
 
-  /// Превью ссылки уходит, только если сервер его понимает: старый ответил бы 400 на всё сообщение.
+  /// Новые поля контента уходят, только если сервер их понимает: старый ответил бы 400.
   Future<Map<String, dynamic>> _gated(Map<String, dynamic> content) async {
+    Map<String, dynamic>? copy;
+    Map<String, dynamic> ensure() => copy ??= {...content};
+
     final p = content['preview'];
-    if (p == null) return content;
-    // Ссылка превью должна стоять в тексте целиком — иначе сервер отвергнет всё сообщение.
-    final url = p is Map ? p['url'] : null;
-    final whole = url is String && containsWholeLink(content['text'] as String? ?? '', url);
-    if (!whole || !await supports(ServerFeatures.linkPreview)) return {...content}..remove('preview');
-    return content;
+    if (p != null) {
+      final url = p is Map ? p['url'] : null;
+      final whole = url is String && containsWholeLink(content['text'] as String? ?? '', url);
+      if (!whole || !await supports(ServerFeatures.linkPreview)) ensure().remove('preview');
+    }
+    if (content.containsKey('thumbnail') && !await supports(ServerFeatures.videoNotes)) {
+      ensure().remove('thumbnail');
+    }
+    if (content.containsKey('media_meta') && !await supports(ServerFeatures.mediaMeta)) {
+      ensure().remove('media_meta');
+    }
+    return copy ?? content;
   }
 
   /// Публичная группа или канал по имени (/c/{name}).
@@ -650,6 +720,26 @@ class ApiClient implements BurrowApi {
       },
     );
     return User.fromJson(r.data!);
+  });
+
+  /// Предпроверка существования аккаунтов/сайтов в ссылках профиля (признак profile_links_verify).
+  Future<List<LinkVerifyResult>> verifyProfileLinks(List<ProfileLink> links) => _call(() async {
+    if (links.isEmpty) return const [];
+    if (!await supports(ServerFeatures.profileLinksVerify)) {
+      return [
+        for (final l in links) LinkVerifyResult(kind: l.kind, value: l.value, status: 'unverifiable', reason: ''),
+      ];
+    }
+    final r = await _dio.post<Map<String, dynamic>>(
+      '/me/links/verify',
+      data: {
+        'links': [for (final l in links) l.toJson()],
+      },
+    );
+    return [
+      for (final item in (r.data!['results'] as List? ?? const []))
+        if (item is Map<String, dynamic>) LinkVerifyResult.fromJson(item),
+    ];
   });
 
   @override
@@ -736,7 +826,12 @@ class ApiClient implements BurrowApi {
     int? maxUses,
     bool approval = false,
     String title = '',
+    String? grantRole,
+    String? tag,
+    String? tagColor,
+    List<String>? privileges,
   }) => _call(() async {
+    final canPriv = await supports(ServerFeatures.linkPrivileges);
     final r = await _dio.post<Map<String, dynamic>>(
       '/chats/${_seg(chatId)}/links',
       data: {
@@ -744,6 +839,42 @@ class ApiClient implements BurrowApi {
         'max_uses': ?maxUses,
         'approval': approval,
         if (title.isNotEmpty) 'title': title,
+        if (canPriv && grantRole != null && grantRole.isNotEmpty) 'grant_role': grantRole,
+        if (canPriv && tag != null && tag.isNotEmpty) 'tag': tag,
+        if (canPriv && tagColor != null && tagColor.isNotEmpty) 'tag_color': tagColor,
+        if (canPriv && privileges != null && privileges.isNotEmpty) 'privileges': privileges,
+      },
+    );
+    return ChatLink.fromJson(r.data!);
+  });
+
+  /// Изменить активную пригласительную ссылку (признак link_privileges).
+  Future<ChatLink> updateChatLink(
+    String chatId,
+    String code, {
+    int? expiresInSec,
+    int? maxUses,
+    bool? approval,
+    String? title,
+    String? grantRole,
+    String? tag,
+    String? tagColor,
+    List<String>? privileges,
+  }) => _call(() async {
+    if (!await supports(ServerFeatures.linkPrivileges)) {
+      throw ApiException(0, 'unsupported', 'Сервер пока не поддерживает редактирование ссылок');
+    }
+    final r = await _dio.patch<Map<String, dynamic>>(
+      '/chats/${_seg(chatId)}/links/${_seg(code)}',
+      data: {
+        'expires_in_sec': ?expiresInSec,
+        'max_uses': ?maxUses,
+        'approval': ?approval,
+        'title': ?title,
+        'grant_role': ?grantRole,
+        'tag': ?tag,
+        'tag_color': ?tagColor,
+        'privileges': ?privileges,
       },
     );
     return ChatLink.fromJson(r.data!);

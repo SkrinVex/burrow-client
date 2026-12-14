@@ -11,6 +11,7 @@ class PushPayload {
     required this.chatId,
     required this.messageId,
     required this.mention,
+    this.chatSeq = 0,
     this.to = '',
     this.chatType = '',
     this.chatTitle = '',
@@ -23,6 +24,7 @@ class PushPayload {
   final String chatId;
   final String messageId;
   final bool mention;
+  final int chatSeq;
 
   /// Id получателя: на устройстве может быть несколько аккаунтов одного сервера.
   final String to;
@@ -70,6 +72,7 @@ class PushPayload {
         chatId: chat,
         messageId: id,
         mention: j['mention'] == true,
+        chatSeq: (j['chat_seq'] as num?)?.toInt() ?? 0,
         to: str('to', 64),
         chatType: str('chat_type', 16),
         chatTitle: str('chat_title', 128),

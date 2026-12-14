@@ -3,10 +3,14 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../../app/server_features.dart';
 import '../../core/api/models.dart';
-import '../../core/text/public_name.dart';
+import '../../core/api/server_features.dart';
+import '../../core/db/database.dart';
+import '../../core/text/public_name.dart' show webOrigin;
+import '../../widgets/member_tag.dart';
 import '../../widgets/panel.dart';
-import 'chat_link_sheet.dart';
+import '../links/share_links.dart' show publicChatUrl, shareInvite, sharePublicChat;
 
 final _linksProvider = FutureProvider.autoDispose.family<List<ChatLink>, String>((ref, chatId) async {
   final api = ref.watch(apiProvider);
@@ -14,7 +18,7 @@ final _linksProvider = FutureProvider.autoDispose.family<List<ChatLink>, String>
   return api.chatLinks(chatId);
 });
 
-/// «Пригласительные ссылки» группы или канала: список, создание, отзыв.
+/// Пригласительные ссылки группы или канала: список, создание, правка тегов/привилегий и отзыв.
 class ChatLinksScreen extends ConsumerWidget {
   const ChatLinksScreen({super.key, required this.chatId});
 
@@ -23,38 +27,113 @@ class ChatLinksScreen extends ConsumerWidget {
   void _snack(BuildContext context, String text) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
-  String _url(WidgetRef ref, String path) {
+  String _origin(WidgetRef ref) {
+    final api = ref.read(apiProvider);
+    if (api != null) return api.origin;
     final s = ref.read(sessionProvider).value;
-    return s == null ? path : '${webOrigin(s.domain, s.apiBase)}$path';
+    return s == null ? '' : webOrigin(s.domain, s.apiBase);
   }
 
-  Future<void> _create(BuildContext context, WidgetRef ref) async {
+  Future<void> _create(
+    BuildContext context,
+    WidgetRef ref, {
+    required ChatRow? chat,
+    required String chatTitle,
+    required bool channel,
+    required bool supportsPrivs,
+  }) async {
     final api = ref.read(apiProvider);
     if (api == null) return;
-    final opts = await showModalBottomSheet<_NewLink>(
+    final opts = await showModalBottomSheet<_LinkFormResult>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => const _NewLinkSheet(),
+      builder: (_) => _LinkEditorSheet(
+        supportsPrivileges: supportsPrivs,
+        channel: channel,
+        isOwner: chat?.role == 'owner',
+        actorIsAdmin: chat?.isChatAdmin ?? false,
+        actorPrivileges: chat?.privilegesList.toSet() ?? const {},
+      ),
     );
     if (opts == null || !context.mounted) return;
     try {
       final link = await api.createChatLink(
         chatId,
         title: opts.title,
-        expiresIn: opts.expiresIn,
-        maxUses: opts.maxUses,
+        expiresIn: (opts.expiresInSec ?? 0) > 0 ? Duration(seconds: opts.expiresInSec!) : null,
+        maxUses: opts.maxUses > 0 ? opts.maxUses : null,
         approval: opts.approval,
+        grantRole: supportsPrivs && opts.grantAdmin ? 'admin' : null,
+        tag: supportsPrivs && opts.tag.isNotEmpty ? opts.tag : null,
+        tagColor: supportsPrivs && opts.tag.isNotEmpty && opts.tagColor.isNotEmpty ? opts.tagColor : null,
+        privileges: supportsPrivs && !channel && !opts.grantAdmin && opts.privileges.isNotEmpty
+            ? opts.privileges
+            : null,
       );
       ref.invalidate(_linksProvider(chatId));
       if (context.mounted) {
-        await showChatLinkSheet(
+        await shareInvite(
           context,
-          url: _url(ref, link.urlPath),
-          title: 'Ссылка создана',
-          subtitle: _describe(link),
+          origin: _origin(ref),
+          code: link.code,
+          title: chatTitle.isEmpty ? (link.title.isEmpty ? 'Пригласительная ссылка' : link.title) : chatTitle,
+          subtitle: link.title.isEmpty
+              ? _describe(link, channel: channel)
+              : '${link.title} · ${_describe(link, channel: channel)}',
         );
       }
+    } on ApiException catch (e) {
+      if (context.mounted) _snack(context, e.message);
+    } catch (_) {
+      if (context.mounted) _snack(context, 'Нет связи с сервером');
+    }
+  }
+
+  Future<void> _edit(
+    BuildContext context,
+    WidgetRef ref,
+    ChatLink link, {
+    required ChatRow? chat,
+    required bool channel,
+    required bool supportsPrivs,
+  }) async {
+    final api = ref.read(apiProvider);
+    if (api == null) return;
+    final actorPrivs = chat?.privilegesList.toSet() ?? const <String>{};
+    final actorIsAdmin = chat?.isChatAdmin ?? false;
+    final isOwner = chat?.role == 'owner';
+    final opts = await showModalBottomSheet<_LinkFormResult>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => _LinkEditorSheet(
+        initial: link,
+        supportsPrivileges: supportsPrivs,
+        channel: channel,
+        isOwner: isOwner,
+        actorIsAdmin: actorIsAdmin,
+        actorPrivileges: actorPrivs,
+      ),
+    );
+    if (opts == null || !context.mounted) return;
+    final newGrantRole = opts.grantAdmin ? 'admin' : '';
+    final canSendPrivs =
+        supportsPrivs && !channel && !opts.grantAdmin && (actorIsAdmin || link.privileges.every(actorPrivs.contains));
+    try {
+      await api.updateChatLink(
+        chatId,
+        link.code,
+        expiresInSec: opts.expiresInSec,
+        maxUses: opts.maxUses,
+        approval: opts.approval,
+        title: opts.title,
+        grantRole: supportsPrivs && isOwner && newGrantRole != link.grantRole ? newGrantRole : null,
+        tag: supportsPrivs ? opts.tag : null,
+        tagColor: supportsPrivs ? (opts.tag.isEmpty ? '' : opts.tagColor) : null,
+        privileges: canSendPrivs ? opts.privileges : (supportsPrivs && !channel && opts.grantAdmin ? const [] : null),
+      );
+      ref.invalidate(_linksProvider(chatId));
     } on ApiException catch (e) {
       if (context.mounted) _snack(context, e.message);
     } catch (_) {
@@ -96,12 +175,20 @@ class ChatLinksScreen extends ConsumerWidget {
     final t = Theme.of(context);
     final links = ref.watch(_linksProvider(chatId));
     final info = ref.watch(chatInfoProvider(chatId)).value;
+    final chat = ref.watch(chatProvider(chatId)).value;
+    final api = ref.watch(apiProvider);
     final s = ref.watch(sessionProvider).value;
+    final supportsPrivs = ref.watch(activeSupportsProvider(ServerFeatures.linkPrivileges));
+    final channel = (info?.type ?? chat?.type) == 'channel';
+    final origin = api?.origin ?? (s == null ? '' : webOrigin(s.domain, s.apiBase));
+    final chatTitle = info?.title.isNotEmpty == true ? info!.title : (chat?.title ?? '');
     final list = links.value ?? const <ChatLink>[];
+
     return Scaffold(
       appBar: AppBar(title: const Text('Пригласительные ссылки')),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _create(context, ref),
+        onPressed: () =>
+            _create(context, ref, chat: chat, chatTitle: chatTitle, channel: channel, supportsPrivs: supportsPrivs),
         icon: const Icon(Icons.add_link_rounded),
         label: const Text('Создать'),
       ),
@@ -110,25 +197,34 @@ class ChatLinksScreen extends ConsumerWidget {
         child: ListView(
           padding: readablePadding(context, bottom: 96),
           children: [
-            if (info?.publicName != null && s != null) ...[
+            if (info?.publicName != null && origin.isNotEmpty) ...[
               const SectionLabel('Публичная ссылка'),
               Panel(
                 padding: EdgeInsets.zero,
                 child: ListTile(
                   leading: const Icon(Icons.public_rounded),
-                  title: Text(publicChatUrl(s.domain, s.apiBase, info!.publicName!)),
+                  title: Text(publicChatUrl(origin, info!.publicName!)),
                   subtitle: Text(switch (info.joinMode) {
-                    'request' => 'Вступление по заявке',
-                    'invite' => 'Вступление только по приглашениям',
-                    _ => 'Вступают все',
+                    'request' => channel ? 'Подписка по заявке' : 'Вступление по заявке',
+                    'invite' => channel ? 'Подписка только по приглашениям' : 'Вступление только по приглашениям',
+                    _ => channel ? 'Подписываются все' : 'Вступают все',
                   }),
                   trailing: const Icon(Icons.copy_rounded),
-                  onTap: () => showChatLinkSheet(
+                  onTap: () => sharePublicChat(
                     context,
-                    url: publicChatUrl(s.domain, s.apiBase, info.publicName!),
-                    title: info.title,
-                    subtitle: 'Публичная ссылка',
+                    origin: origin,
+                    publicName: info.publicName!,
+                    title: chatTitle.isEmpty ? '@${info.publicName}' : chatTitle,
                   ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 6, 8, 4),
+                child: Text(
+                  channel
+                      ? 'Публичная ссылка — подписавшиеся по ней становятся обычными подписчиками без специальных тегов и прав.'
+                      : 'Публичная ссылка — вступившие по ней становятся обычными участниками без специальных тегов и прав.',
+                  style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
                 ),
               ),
             ],
@@ -150,8 +246,11 @@ class ChatLinksScreen extends ConsumerWidget {
             else if (list.isEmpty)
               Panel(
                 child: Text(
-                  'Ссылок пока нет. Создайте ссылку и отправьте её тем, кого хотите позвать, — '
-                  'можно ограничить срок, число вступлений или одобрять каждого.',
+                  channel
+                      ? 'Ссылок пока нет. Создайте ссылку и отправьте её тем, кого хотите пригласить в канал, — '
+                            'можно ограничить срок, число подписок, назначить тег или одобрять заявки.'
+                      : 'Ссылок пока нет. Создайте ссылку и отправьте её тем, кого хотите позвать, — '
+                            'можно ограничить срок, число вступлений, назначить тег или права.',
                   style: TextStyle(color: t.colorScheme.onSurfaceVariant),
                 ),
               )
@@ -163,13 +262,22 @@ class ChatLinksScreen extends ConsumerWidget {
                     for (final l in list)
                       _LinkTile(
                         link: l,
-                        onTap: l.active
-                            ? () => showChatLinkSheet(
+                        channel: channel,
+                        onTap: l.active && origin.isNotEmpty
+                            ? () => shareInvite(
                                 context,
-                                url: _url(ref, l.urlPath),
-                                title: l.title.isEmpty ? 'Пригласительная ссылка' : l.title,
-                                subtitle: _describe(l),
+                                origin: origin,
+                                code: l.code,
+                                title: chatTitle.isEmpty
+                                    ? (l.title.isEmpty ? 'Пригласительная ссылка' : l.title)
+                                    : chatTitle,
+                                subtitle: l.title.isEmpty
+                                    ? _describe(l, channel: channel)
+                                    : '${l.title} · ${_describe(l, channel: channel)}',
                               )
+                            : null,
+                        onEdit: supportsPrivs && l.active
+                            ? () => _edit(context, ref, l, chat: chat, channel: channel, supportsPrivs: supportsPrivs)
                             : null,
                         onRevoke: l.revoked ? null : () => _revoke(context, ref, l),
                       ),
@@ -183,10 +291,11 @@ class ChatLinksScreen extends ConsumerWidget {
   }
 }
 
-/// «3 из 10 · до 12 дек., 14:00» — сколько вступило и когда истекает.
-String _describe(ChatLink l) {
+/// «вступили 3 из 10 · до 12 дек., 14:00» — сколько вступило и когда истекает.
+String _describe(ChatLink l, {bool channel = false}) {
+  final countLabel = channel ? 'подписались' : 'вступили';
   final parts = <String>[
-    l.maxUses > 0 ? 'вступили ${l.uses} из ${l.maxUses}' : 'вступили ${l.uses}',
+    l.maxUses > 0 ? '$countLabel ${l.uses} из ${l.maxUses}' : '$countLabel ${l.uses}',
     if (l.revoked)
       'отозвана'
     else if (l.expired())
@@ -200,10 +309,18 @@ String _describe(ChatLink l) {
 }
 
 class _LinkTile extends StatelessWidget {
-  const _LinkTile({required this.link, required this.onTap, required this.onRevoke});
+  const _LinkTile({
+    required this.link,
+    required this.channel,
+    required this.onTap,
+    required this.onEdit,
+    required this.onRevoke,
+  });
 
   final ChatLink link;
+  final bool channel;
   final VoidCallback? onTap;
+  final VoidCallback? onEdit;
   final VoidCallback? onRevoke;
 
   @override
@@ -211,6 +328,12 @@ class _LinkTile extends StatelessWidget {
     final t = Theme.of(context);
     final dim = !link.active;
     final color = dim ? t.colorScheme.onSurfaceVariant.withValues(alpha: 0.6) : null;
+    final privSummary = link.grantRole == 'admin'
+        ? 'Назначает администратором'
+        : link.privileges.isEmpty
+        ? ''
+        : link.privileges.map((p) => privilegeLabel(p, channel: channel)).join(', ');
+
     return ListTile(
       onTap: onTap,
       leading: Icon(dim ? Icons.link_off_rounded : Icons.link_rounded, color: color ?? t.colorScheme.primary),
@@ -226,8 +349,15 @@ class _LinkTile extends StatelessWidget {
               style: TextStyle(color: color),
             ),
           ),
+          if (link.tag.isNotEmpty) ...[
+            const SizedBox(width: 6),
+            Flexible(
+              flex: 0,
+              child: MemberTagBadge(tag: link.tag, colorHex: link.tagColor, compact: true),
+            ),
+          ],
           if (link.approval) ...[
-            const SizedBox(width: 8),
+            const SizedBox(width: 6),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
               decoration: BoxDecoration(
@@ -239,62 +369,146 @@ class _LinkTile extends StatelessWidget {
           ],
         ],
       ),
-      subtitle: Text(_describe(link), style: TextStyle(color: color)),
-      trailing: onRevoke == null
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            _describe(link, channel: channel),
+            style: TextStyle(color: color),
+          ),
+          if (privSummary.isNotEmpty)
+            Text(
+              privSummary,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: t.textTheme.bodySmall?.copyWith(color: color ?? t.colorScheme.primary),
+            ),
+        ],
+      ),
+      trailing: (onEdit == null && onRevoke == null)
           ? null
-          : IconButton(tooltip: 'Отозвать', icon: const Icon(Icons.block_rounded), onPressed: onRevoke),
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (onEdit != null)
+                  IconButton(tooltip: 'Изменить', icon: const Icon(Icons.edit_outlined), onPressed: onEdit),
+                if (onRevoke != null)
+                  IconButton(tooltip: 'Отозвать', icon: const Icon(Icons.block_rounded), onPressed: onRevoke),
+              ],
+            ),
     );
   }
 }
 
-class _NewLink {
-  const _NewLink({required this.title, this.expiresIn, this.maxUses, required this.approval});
+class _LinkFormResult {
+  const _LinkFormResult({
+    required this.title,
+    required this.expiresInSec,
+    required this.maxUses,
+    required this.approval,
+    required this.grantAdmin,
+    required this.tag,
+    required this.tagColor,
+    required this.privileges,
+  });
 
   final String title;
-  final Duration? expiresIn;
-  final int? maxUses;
+  final int? expiresInSec;
+  final int maxUses;
   final bool approval;
+  final bool grantAdmin;
+  final String tag;
+  final String tagColor;
+  final List<String> privileges;
 }
 
-class _NewLinkSheet extends StatefulWidget {
-  const _NewLinkSheet();
+class _LinkEditorSheet extends StatefulWidget {
+  const _LinkEditorSheet({
+    this.initial,
+    required this.supportsPrivileges,
+    required this.channel,
+    required this.isOwner,
+    required this.actorIsAdmin,
+    required this.actorPrivileges,
+  });
+
+  final ChatLink? initial;
+  final bool supportsPrivileges;
+  final bool channel;
+  final bool isOwner;
+  final bool actorIsAdmin;
+  final Set<String> actorPrivileges;
 
   @override
-  State<_NewLinkSheet> createState() => _NewLinkSheetState();
+  State<_LinkEditorSheet> createState() => _LinkEditorSheetState();
 }
 
-class _NewLinkSheetState extends State<_NewLinkSheet> {
-  final _title = TextEditingController();
-  Duration? _expires;
-  int? _maxUses;
-  bool _approval = false;
+class _LinkEditorSheetState extends State<_LinkEditorSheet> {
+  late final TextEditingController _title;
+  late final TextEditingController _tag;
+  int? _expiresSec;
+  late int _maxUses;
+  late bool _approval;
+  late bool _grantAdmin;
+  late String _tagColor;
+  late Set<String> _privileges;
 
-  static const _expiry = <(Duration?, String)>[
-    (Duration(hours: 1), '1 час'),
-    (Duration(days: 1), '1 день'),
-    (Duration(days: 7), '7 дней'),
-    (null, 'Без срока'),
-  ];
-  static const _uses = <(int?, String)>[(null, 'Без лимита'), (1, '1'), (10, '10'), (100, '100')];
+  bool get _editing => widget.initial != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final init = widget.initial;
+    _title = TextEditingController(text: init?.title ?? '');
+    _tag = TextEditingController(text: init?.tag ?? '');
+    _expiresSec = _editing ? null : 0;
+    _maxUses = init?.maxUses ?? 0;
+    _approval = init?.approval ?? false;
+    _grantAdmin = init?.grantRole == 'admin';
+    _tagColor = init?.tagColor ?? '';
+    _privileges = {...?init?.privileges};
+  }
 
   @override
   void dispose() {
     _title.dispose();
+    _tag.dispose();
     super.dispose();
   }
 
-  Widget _chips<T>(List<(T, String)> options, T value, ValueChanged<T> onChanged) => Wrap(
-    spacing: 8,
-    runSpacing: 8,
-    children: [
-      for (final (v, label) in options)
-        ChoiceChip(label: Text(label), selected: v == value, onSelected: (_) => setState(() => onChanged(v))),
-    ],
-  );
+  List<(int?, String)> get _expiryOptions => [
+    if (_editing) (null, 'Без изменений'),
+    const (3600, '1 час'),
+    const (86400, '1 день'),
+    const (604800, '7 дней'),
+    const (0, 'Без срока'),
+  ];
+
+  List<(int, String)> get _useOptions {
+    const base = [0, 1, 10, 100];
+    final current = widget.initial?.maxUses ?? 0;
+    final values = base.contains(current) ? base : ([...base, current]..sort());
+    return [for (final v in values) (v, v == 0 ? 'Без лимита' : '$v')];
+  }
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context);
+    final init = widget.initial;
+    final minUses = init?.uses ?? 0;
+    final assignablePrivs = [
+      for (final p in ChatPrivileges.all)
+        if (widget.actorIsAdmin || widget.actorPrivileges.contains(p)) p,
+    ];
+    final canEditPrivList =
+        widget.supportsPrivileges &&
+        !widget.channel &&
+        !_grantAdmin &&
+        assignablePrivs.isNotEmpty &&
+        (init == null || widget.actorIsAdmin || init.privileges.every(widget.actorPrivileges.contains));
+    final tagPreview = _tag.text.trim();
+
     return Padding(
       padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + MediaQuery.viewInsetsOf(context).bottom),
       child: SingleChildScrollView(
@@ -302,7 +516,7 @@ class _NewLinkSheetState extends State<_NewLinkSheet> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text('Новая ссылка', style: t.textTheme.titleLarge),
+            Text(_editing ? 'Изменить ссылку' : 'Новая ссылка', style: t.textTheme.titleLarge),
             const SizedBox(height: 12),
             TextField(
               controller: _title,
@@ -315,26 +529,128 @@ class _NewLinkSheetState extends State<_NewLinkSheet> {
             const SizedBox(height: 8),
             Text('Срок действия', style: t.textTheme.labelLarge),
             const SizedBox(height: 8),
-            _chips(_expiry, _expires, (v) => _expires = v),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final (v, label) in _expiryOptions)
+                  ChoiceChip(
+                    label: Text(label),
+                    selected: v == _expiresSec,
+                    onSelected: (_) => setState(() => _expiresSec = v),
+                  ),
+              ],
+            ),
             const SizedBox(height: 16),
-            Text('Сколько человек может вступить', style: t.textTheme.labelLarge),
+            Text(
+              widget.channel ? 'Сколько человек может подписаться' : 'Сколько человек может вступить',
+              style: t.textTheme.labelLarge,
+            ),
             const SizedBox(height: 8),
-            _chips(_uses, _maxUses, (v) => _maxUses = v),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final (v, label) in _useOptions)
+                  ChoiceChip(
+                    label: Text(label),
+                    selected: v == _maxUses,
+                    onSelected: (v == 0 || v >= minUses) ? (_) => setState(() => _maxUses = v) : null,
+                  ),
+              ],
+            ),
             const SizedBox(height: 8),
             SwitchListTile(
               value: _approval,
               onChanged: (v) => setState(() => _approval = v),
               contentPadding: EdgeInsets.zero,
-              title: const Text('Одобрять вступление'),
+              title: Text(widget.channel ? 'Одобрять подписку' : 'Одобрять вступление'),
               subtitle: const Text('По ссылке приходит заявка, админ решает, принять ли'),
             ),
-            const SizedBox(height: 12),
-            FilledButton(
-              onPressed: () => Navigator.pop(
-                context,
-                _NewLink(title: _title.text.trim(), expiresIn: _expires, maxUses: _maxUses, approval: _approval),
+            if (widget.supportsPrivileges) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Text(widget.channel ? 'Тег при подписке' : 'Тег при вступлении', style: t.textTheme.labelLarge),
+                  if (tagPreview.isNotEmpty) ...[
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: MemberTagBadge(tag: tagPreview, colorHex: _tagColor),
+                    ),
+                  ],
+                ],
               ),
-              child: const Text('Создать ссылку'),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _tag,
+                maxLength: 24,
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(
+                  labelText: 'Тег возле имени (необязательно)',
+                  hintText: 'Например: VIP или Редактор',
+                  suffixIcon: _tag.text.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'Очистить',
+                          icon: const Icon(Icons.clear_rounded),
+                          onPressed: () => setState(() {
+                            _tag.clear();
+                            _tagColor = '';
+                          }),
+                        ),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text('Цвет тега', style: t.textTheme.labelMedium),
+              const SizedBox(height: 8),
+              TagColorPicker(selected: _tagColor, onSelected: (c) => setState(() => _tagColor = c)),
+              if (widget.isOwner) ...[
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  value: _grantAdmin,
+                  onChanged: (v) => setState(() => _grantAdmin = v),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Назначить администратором'),
+                  subtitle: Text(
+                    widget.channel
+                        ? 'Подписавшийся по этой ссылке сразу станет администратором канала'
+                        : 'Вступивший по этой ссылке сразу станет администратором группы',
+                  ),
+                ),
+              ],
+              if (canEditPrivList) ...[
+                const SizedBox(height: 8),
+                Text('Привилегии по ссылке', style: t.textTheme.labelLarge),
+                const SizedBox(height: 4),
+                for (final p in assignablePrivs)
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: _privileges.contains(p),
+                    title: Text(privilegeLabel(p, channel: widget.channel)),
+                    onChanged: (v) => setState(() => v == true ? _privileges.add(p) : _privileges.remove(p)),
+                  ),
+              ],
+            ],
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: () {
+                final cleanTag = _tag.text.trim();
+                Navigator.pop(
+                  context,
+                  _LinkFormResult(
+                    title: _title.text.trim(),
+                    expiresInSec: _expiresSec,
+                    maxUses: _maxUses,
+                    approval: _approval,
+                    grantAdmin: _grantAdmin,
+                    tag: cleanTag,
+                    tagColor: cleanTag.isEmpty ? '' : _tagColor,
+                    privileges: _grantAdmin || widget.channel ? const [] : _privileges.toList(),
+                  ),
+                );
+              },
+              child: Text(_editing ? 'Сохранить' : 'Создать ссылку'),
             ),
           ],
         ),

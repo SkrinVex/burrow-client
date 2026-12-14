@@ -667,6 +667,40 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, ChatRow> {
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _myTagMeta = const VerificationMeta('myTag');
+  @override
+  late final GeneratedColumn<String> myTag = GeneratedColumn<String>(
+    'my_tag',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _myTagColorMeta = const VerificationMeta(
+    'myTagColor',
+  );
+  @override
+  late final GeneratedColumn<String> myTagColor = GeneratedColumn<String>(
+    'my_tag_color',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _myPrivilegesJsonMeta = const VerificationMeta(
+    'myPrivilegesJson',
+  );
+  @override
+  late final GeneratedColumn<String> myPrivilegesJson = GeneratedColumn<String>(
+    'my_privileges_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     accountId,
@@ -692,6 +726,9 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, ChatRow> {
     mutedUntil,
     archived,
     lastSenderId,
+    myTag,
+    myTagColor,
+    myPrivilegesJson,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -867,6 +904,30 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, ChatRow> {
         ),
       );
     }
+    if (data.containsKey('my_tag')) {
+      context.handle(
+        _myTagMeta,
+        myTag.isAcceptableOrUnknown(data['my_tag']!, _myTagMeta),
+      );
+    }
+    if (data.containsKey('my_tag_color')) {
+      context.handle(
+        _myTagColorMeta,
+        myTagColor.isAcceptableOrUnknown(
+          data['my_tag_color']!,
+          _myTagColorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('my_privileges_json')) {
+      context.handle(
+        _myPrivilegesJsonMeta,
+        myPrivilegesJson.isAcceptableOrUnknown(
+          data['my_privileges_json']!,
+          _myPrivilegesJsonMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -968,6 +1029,18 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, ChatRow> {
         DriftSqlType.string,
         data['${effectivePrefix}last_sender_id'],
       ),
+      myTag: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}my_tag'],
+      )!,
+      myTagColor: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}my_tag_color'],
+      )!,
+      myPrivilegesJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}my_privileges_json'],
+      )!,
     );
   }
 
@@ -1001,6 +1074,9 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
   final int mutedUntil;
   final bool archived;
   final String? lastSenderId;
+  final String myTag;
+  final String myTagColor;
+  final String myPrivilegesJson;
   const ChatRow({
     required this.accountId,
     required this.id,
@@ -1025,6 +1101,9 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
     required this.mutedUntil,
     required this.archived,
     this.lastSenderId,
+    required this.myTag,
+    required this.myTagColor,
+    required this.myPrivilegesJson,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -1064,6 +1143,9 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
     if (!nullToAbsent || lastSenderId != null) {
       map['last_sender_id'] = Variable<String>(lastSenderId);
     }
+    map['my_tag'] = Variable<String>(myTag);
+    map['my_tag_color'] = Variable<String>(myTagColor);
+    map['my_privileges_json'] = Variable<String>(myPrivilegesJson);
     return map;
   }
 
@@ -1104,6 +1186,9 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
       lastSenderId: lastSenderId == null && nullToAbsent
           ? const Value.absent()
           : Value(lastSenderId),
+      myTag: Value(myTag),
+      myTagColor: Value(myTagColor),
+      myPrivilegesJson: Value(myPrivilegesJson),
     );
   }
 
@@ -1136,6 +1221,9 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
       mutedUntil: serializer.fromJson<int>(json['mutedUntil']),
       archived: serializer.fromJson<bool>(json['archived']),
       lastSenderId: serializer.fromJson<String?>(json['lastSenderId']),
+      myTag: serializer.fromJson<String>(json['myTag']),
+      myTagColor: serializer.fromJson<String>(json['myTagColor']),
+      myPrivilegesJson: serializer.fromJson<String>(json['myPrivilegesJson']),
     );
   }
   @override
@@ -1165,6 +1253,9 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
       'mutedUntil': serializer.toJson<int>(mutedUntil),
       'archived': serializer.toJson<bool>(archived),
       'lastSenderId': serializer.toJson<String?>(lastSenderId),
+      'myTag': serializer.toJson<String>(myTag),
+      'myTagColor': serializer.toJson<String>(myTagColor),
+      'myPrivilegesJson': serializer.toJson<String>(myPrivilegesJson),
     };
   }
 
@@ -1192,6 +1283,9 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
     int? mutedUntil,
     bool? archived,
     Value<String?> lastSenderId = const Value.absent(),
+    String? myTag,
+    String? myTagColor,
+    String? myPrivilegesJson,
   }) => ChatRow(
     accountId: accountId ?? this.accountId,
     id: id ?? this.id,
@@ -1216,6 +1310,9 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
     mutedUntil: mutedUntil ?? this.mutedUntil,
     archived: archived ?? this.archived,
     lastSenderId: lastSenderId.present ? lastSenderId.value : this.lastSenderId,
+    myTag: myTag ?? this.myTag,
+    myTagColor: myTagColor ?? this.myTagColor,
+    myPrivilegesJson: myPrivilegesJson ?? this.myPrivilegesJson,
   );
   ChatRow copyWithCompanion(ChatsCompanion data) {
     return ChatRow(
@@ -1260,6 +1357,13 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
       lastSenderId: data.lastSenderId.present
           ? data.lastSenderId.value
           : this.lastSenderId,
+      myTag: data.myTag.present ? data.myTag.value : this.myTag,
+      myTagColor: data.myTagColor.present
+          ? data.myTagColor.value
+          : this.myTagColor,
+      myPrivilegesJson: data.myPrivilegesJson.present
+          ? data.myPrivilegesJson.value
+          : this.myPrivilegesJson,
     );
   }
 
@@ -1288,7 +1392,10 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
           ..write('memberCount: $memberCount, ')
           ..write('mutedUntil: $mutedUntil, ')
           ..write('archived: $archived, ')
-          ..write('lastSenderId: $lastSenderId')
+          ..write('lastSenderId: $lastSenderId, ')
+          ..write('myTag: $myTag, ')
+          ..write('myTagColor: $myTagColor, ')
+          ..write('myPrivilegesJson: $myPrivilegesJson')
           ..write(')'))
         .toString();
   }
@@ -1318,6 +1425,9 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
     mutedUntil,
     archived,
     lastSenderId,
+    myTag,
+    myTagColor,
+    myPrivilegesJson,
   ]);
   @override
   bool operator ==(Object other) =>
@@ -1345,7 +1455,10 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
           other.memberCount == this.memberCount &&
           other.mutedUntil == this.mutedUntil &&
           other.archived == this.archived &&
-          other.lastSenderId == this.lastSenderId);
+          other.lastSenderId == this.lastSenderId &&
+          other.myTag == this.myTag &&
+          other.myTagColor == this.myTagColor &&
+          other.myPrivilegesJson == this.myPrivilegesJson);
 }
 
 class ChatsCompanion extends UpdateCompanion<ChatRow> {
@@ -1372,6 +1485,9 @@ class ChatsCompanion extends UpdateCompanion<ChatRow> {
   final Value<int> mutedUntil;
   final Value<bool> archived;
   final Value<String?> lastSenderId;
+  final Value<String> myTag;
+  final Value<String> myTagColor;
+  final Value<String> myPrivilegesJson;
   final Value<int> rowid;
   const ChatsCompanion({
     this.accountId = const Value.absent(),
@@ -1397,6 +1513,9 @@ class ChatsCompanion extends UpdateCompanion<ChatRow> {
     this.mutedUntil = const Value.absent(),
     this.archived = const Value.absent(),
     this.lastSenderId = const Value.absent(),
+    this.myTag = const Value.absent(),
+    this.myTagColor = const Value.absent(),
+    this.myPrivilegesJson = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   ChatsCompanion.insert({
@@ -1423,6 +1542,9 @@ class ChatsCompanion extends UpdateCompanion<ChatRow> {
     this.mutedUntil = const Value.absent(),
     this.archived = const Value.absent(),
     this.lastSenderId = const Value.absent(),
+    this.myTag = const Value.absent(),
+    this.myTagColor = const Value.absent(),
+    this.myPrivilegesJson = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : accountId = Value(accountId),
        id = Value(id),
@@ -1451,6 +1573,9 @@ class ChatsCompanion extends UpdateCompanion<ChatRow> {
     Expression<int>? mutedUntil,
     Expression<bool>? archived,
     Expression<String>? lastSenderId,
+    Expression<String>? myTag,
+    Expression<String>? myTagColor,
+    Expression<String>? myPrivilegesJson,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -1477,6 +1602,9 @@ class ChatsCompanion extends UpdateCompanion<ChatRow> {
       if (mutedUntil != null) 'muted_until': mutedUntil,
       if (archived != null) 'archived': archived,
       if (lastSenderId != null) 'last_sender_id': lastSenderId,
+      if (myTag != null) 'my_tag': myTag,
+      if (myTagColor != null) 'my_tag_color': myTagColor,
+      if (myPrivilegesJson != null) 'my_privileges_json': myPrivilegesJson,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -1505,6 +1633,9 @@ class ChatsCompanion extends UpdateCompanion<ChatRow> {
     Value<int>? mutedUntil,
     Value<bool>? archived,
     Value<String?>? lastSenderId,
+    Value<String>? myTag,
+    Value<String>? myTagColor,
+    Value<String>? myPrivilegesJson,
     Value<int>? rowid,
   }) {
     return ChatsCompanion(
@@ -1531,6 +1662,9 @@ class ChatsCompanion extends UpdateCompanion<ChatRow> {
       mutedUntil: mutedUntil ?? this.mutedUntil,
       archived: archived ?? this.archived,
       lastSenderId: lastSenderId ?? this.lastSenderId,
+      myTag: myTag ?? this.myTag,
+      myTagColor: myTagColor ?? this.myTagColor,
+      myPrivilegesJson: myPrivilegesJson ?? this.myPrivilegesJson,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -1607,6 +1741,15 @@ class ChatsCompanion extends UpdateCompanion<ChatRow> {
     if (lastSenderId.present) {
       map['last_sender_id'] = Variable<String>(lastSenderId.value);
     }
+    if (myTag.present) {
+      map['my_tag'] = Variable<String>(myTag.value);
+    }
+    if (myTagColor.present) {
+      map['my_tag_color'] = Variable<String>(myTagColor.value);
+    }
+    if (myPrivilegesJson.present) {
+      map['my_privileges_json'] = Variable<String>(myPrivilegesJson.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -1639,6 +1782,9 @@ class ChatsCompanion extends UpdateCompanion<ChatRow> {
           ..write('mutedUntil: $mutedUntil, ')
           ..write('archived: $archived, ')
           ..write('lastSenderId: $lastSenderId, ')
+          ..write('myTag: $myTag, ')
+          ..write('myTagColor: $myTagColor, ')
+          ..write('myPrivilegesJson: $myPrivilegesJson, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -1863,6 +2009,43 @@ class $MessagesTable extends Messages
     ),
     defaultValue: const Constant(false),
   );
+  static const VerificationMeta _forwardedFromMeta = const VerificationMeta(
+    'forwardedFrom',
+  );
+  @override
+  late final GeneratedColumn<String> forwardedFrom = GeneratedColumn<String>(
+    'forwarded_from',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _forwardMetaJsonMeta = const VerificationMeta(
+    'forwardMetaJson',
+  );
+  @override
+  late final GeneratedColumn<String> forwardMetaJson = GeneratedColumn<String>(
+    'forward_meta_json',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _hideForwardSenderMeta = const VerificationMeta(
+    'hideForwardSender',
+  );
+  @override
+  late final GeneratedColumn<bool> hideForwardSender = GeneratedColumn<bool>(
+    'hide_forward_sender',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("hide_forward_sender" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     accountId,
@@ -1884,6 +2067,9 @@ class $MessagesTable extends Messages
     attachments,
     error,
     voiceListened,
+    forwardedFrom,
+    forwardMetaJson,
+    hideForwardSender,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -2031,6 +2217,33 @@ class $MessagesTable extends Messages
         ),
       );
     }
+    if (data.containsKey('forwarded_from')) {
+      context.handle(
+        _forwardedFromMeta,
+        forwardedFrom.isAcceptableOrUnknown(
+          data['forwarded_from']!,
+          _forwardedFromMeta,
+        ),
+      );
+    }
+    if (data.containsKey('forward_meta_json')) {
+      context.handle(
+        _forwardMetaJsonMeta,
+        forwardMetaJson.isAcceptableOrUnknown(
+          data['forward_meta_json']!,
+          _forwardMetaJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('hide_forward_sender')) {
+      context.handle(
+        _hideForwardSenderMeta,
+        hideForwardSender.isAcceptableOrUnknown(
+          data['hide_forward_sender']!,
+          _hideForwardSenderMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -2116,6 +2329,18 @@ class $MessagesTable extends Messages
         DriftSqlType.bool,
         data['${effectivePrefix}voice_listened'],
       )!,
+      forwardedFrom: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}forwarded_from'],
+      ),
+      forwardMetaJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}forward_meta_json'],
+      ),
+      hideForwardSender: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}hide_forward_sender'],
+      )!,
     );
   }
 
@@ -2145,6 +2370,9 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
   final String attachments;
   final String? error;
   final bool voiceListened;
+  final String? forwardedFrom;
+  final String? forwardMetaJson;
+  final bool hideForwardSender;
   const MessageRow({
     required this.accountId,
     required this.clientMsgId,
@@ -2165,6 +2393,9 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
     required this.attachments,
     this.error,
     required this.voiceListened,
+    this.forwardedFrom,
+    this.forwardMetaJson,
+    required this.hideForwardSender,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -2198,6 +2429,13 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
       map['error'] = Variable<String>(error);
     }
     map['voice_listened'] = Variable<bool>(voiceListened);
+    if (!nullToAbsent || forwardedFrom != null) {
+      map['forwarded_from'] = Variable<String>(forwardedFrom);
+    }
+    if (!nullToAbsent || forwardMetaJson != null) {
+      map['forward_meta_json'] = Variable<String>(forwardMetaJson);
+    }
+    map['hide_forward_sender'] = Variable<bool>(hideForwardSender);
     return map;
   }
 
@@ -2230,6 +2468,13 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
           ? const Value.absent()
           : Value(error),
       voiceListened: Value(voiceListened),
+      forwardedFrom: forwardedFrom == null && nullToAbsent
+          ? const Value.absent()
+          : Value(forwardedFrom),
+      forwardMetaJson: forwardMetaJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(forwardMetaJson),
+      hideForwardSender: Value(hideForwardSender),
     );
   }
 
@@ -2258,6 +2503,9 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
       attachments: serializer.fromJson<String>(json['attachments']),
       error: serializer.fromJson<String?>(json['error']),
       voiceListened: serializer.fromJson<bool>(json['voiceListened']),
+      forwardedFrom: serializer.fromJson<String?>(json['forwardedFrom']),
+      forwardMetaJson: serializer.fromJson<String?>(json['forwardMetaJson']),
+      hideForwardSender: serializer.fromJson<bool>(json['hideForwardSender']),
     );
   }
   @override
@@ -2283,6 +2531,9 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
       'attachments': serializer.toJson<String>(attachments),
       'error': serializer.toJson<String?>(error),
       'voiceListened': serializer.toJson<bool>(voiceListened),
+      'forwardedFrom': serializer.toJson<String?>(forwardedFrom),
+      'forwardMetaJson': serializer.toJson<String?>(forwardMetaJson),
+      'hideForwardSender': serializer.toJson<bool>(hideForwardSender),
     };
   }
 
@@ -2306,6 +2557,9 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
     String? attachments,
     Value<String?> error = const Value.absent(),
     bool? voiceListened,
+    Value<String?> forwardedFrom = const Value.absent(),
+    Value<String?> forwardMetaJson = const Value.absent(),
+    bool? hideForwardSender,
   }) => MessageRow(
     accountId: accountId ?? this.accountId,
     clientMsgId: clientMsgId ?? this.clientMsgId,
@@ -2326,6 +2580,13 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
     attachments: attachments ?? this.attachments,
     error: error.present ? error.value : this.error,
     voiceListened: voiceListened ?? this.voiceListened,
+    forwardedFrom: forwardedFrom.present
+        ? forwardedFrom.value
+        : this.forwardedFrom,
+    forwardMetaJson: forwardMetaJson.present
+        ? forwardMetaJson.value
+        : this.forwardMetaJson,
+    hideForwardSender: hideForwardSender ?? this.hideForwardSender,
   );
   MessageRow copyWithCompanion(MessagesCompanion data) {
     return MessageRow(
@@ -2354,6 +2615,15 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
       voiceListened: data.voiceListened.present
           ? data.voiceListened.value
           : this.voiceListened,
+      forwardedFrom: data.forwardedFrom.present
+          ? data.forwardedFrom.value
+          : this.forwardedFrom,
+      forwardMetaJson: data.forwardMetaJson.present
+          ? data.forwardMetaJson.value
+          : this.forwardMetaJson,
+      hideForwardSender: data.hideForwardSender.present
+          ? data.hideForwardSender.value
+          : this.hideForwardSender,
     );
   }
 
@@ -2378,13 +2648,16 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
           ..write('reactedBy: $reactedBy, ')
           ..write('attachments: $attachments, ')
           ..write('error: $error, ')
-          ..write('voiceListened: $voiceListened')
+          ..write('voiceListened: $voiceListened, ')
+          ..write('forwardedFrom: $forwardedFrom, ')
+          ..write('forwardMetaJson: $forwardMetaJson, ')
+          ..write('hideForwardSender: $hideForwardSender')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
     accountId,
     clientMsgId,
     id,
@@ -2404,7 +2677,10 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
     attachments,
     error,
     voiceListened,
-  );
+    forwardedFrom,
+    forwardMetaJson,
+    hideForwardSender,
+  ]);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -2427,7 +2703,10 @@ class MessageRow extends DataClass implements Insertable<MessageRow> {
           other.reactedBy == this.reactedBy &&
           other.attachments == this.attachments &&
           other.error == this.error &&
-          other.voiceListened == this.voiceListened);
+          other.voiceListened == this.voiceListened &&
+          other.forwardedFrom == this.forwardedFrom &&
+          other.forwardMetaJson == this.forwardMetaJson &&
+          other.hideForwardSender == this.hideForwardSender);
 }
 
 class MessagesCompanion extends UpdateCompanion<MessageRow> {
@@ -2450,6 +2729,9 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
   final Value<String> attachments;
   final Value<String?> error;
   final Value<bool> voiceListened;
+  final Value<String?> forwardedFrom;
+  final Value<String?> forwardMetaJson;
+  final Value<bool> hideForwardSender;
   final Value<int> rowid;
   const MessagesCompanion({
     this.accountId = const Value.absent(),
@@ -2471,6 +2753,9 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     this.attachments = const Value.absent(),
     this.error = const Value.absent(),
     this.voiceListened = const Value.absent(),
+    this.forwardedFrom = const Value.absent(),
+    this.forwardMetaJson = const Value.absent(),
+    this.hideForwardSender = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   MessagesCompanion.insert({
@@ -2493,6 +2778,9 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     this.attachments = const Value.absent(),
     this.error = const Value.absent(),
     this.voiceListened = const Value.absent(),
+    this.forwardedFrom = const Value.absent(),
+    this.forwardMetaJson = const Value.absent(),
+    this.hideForwardSender = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : accountId = Value(accountId),
        clientMsgId = Value(clientMsgId),
@@ -2521,6 +2809,9 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     Expression<String>? attachments,
     Expression<String>? error,
     Expression<bool>? voiceListened,
+    Expression<String>? forwardedFrom,
+    Expression<String>? forwardMetaJson,
+    Expression<bool>? hideForwardSender,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -2543,6 +2834,9 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
       if (attachments != null) 'attachments': attachments,
       if (error != null) 'error': error,
       if (voiceListened != null) 'voice_listened': voiceListened,
+      if (forwardedFrom != null) 'forwarded_from': forwardedFrom,
+      if (forwardMetaJson != null) 'forward_meta_json': forwardMetaJson,
+      if (hideForwardSender != null) 'hide_forward_sender': hideForwardSender,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -2567,6 +2861,9 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     Value<String>? attachments,
     Value<String?>? error,
     Value<bool>? voiceListened,
+    Value<String?>? forwardedFrom,
+    Value<String?>? forwardMetaJson,
+    Value<bool>? hideForwardSender,
     Value<int>? rowid,
   }) {
     return MessagesCompanion(
@@ -2589,6 +2886,9 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
       attachments: attachments ?? this.attachments,
       error: error ?? this.error,
       voiceListened: voiceListened ?? this.voiceListened,
+      forwardedFrom: forwardedFrom ?? this.forwardedFrom,
+      forwardMetaJson: forwardMetaJson ?? this.forwardMetaJson,
+      hideForwardSender: hideForwardSender ?? this.hideForwardSender,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -2653,6 +2953,15 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
     if (voiceListened.present) {
       map['voice_listened'] = Variable<bool>(voiceListened.value);
     }
+    if (forwardedFrom.present) {
+      map['forwarded_from'] = Variable<String>(forwardedFrom.value);
+    }
+    if (forwardMetaJson.present) {
+      map['forward_meta_json'] = Variable<String>(forwardMetaJson.value);
+    }
+    if (hideForwardSender.present) {
+      map['hide_forward_sender'] = Variable<bool>(hideForwardSender.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -2681,6 +2990,9 @@ class MessagesCompanion extends UpdateCompanion<MessageRow> {
           ..write('attachments: $attachments, ')
           ..write('error: $error, ')
           ..write('voiceListened: $voiceListened, ')
+          ..write('forwardedFrom: $forwardedFrom, ')
+          ..write('forwardMetaJson: $forwardMetaJson, ')
+          ..write('hideForwardSender: $hideForwardSender, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -2769,6 +3081,32 @@ class $OutboxTable extends Outbox with TableInfo<$OutboxTable, OutboxRow> {
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
+  static const VerificationMeta _forwardedFromMeta = const VerificationMeta(
+    'forwardedFrom',
+  );
+  @override
+  late final GeneratedColumn<String> forwardedFrom = GeneratedColumn<String>(
+    'forwarded_from',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _hideForwardSenderMeta = const VerificationMeta(
+    'hideForwardSender',
+  );
+  @override
+  late final GeneratedColumn<bool> hideForwardSender = GeneratedColumn<bool>(
+    'hide_forward_sender',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("hide_forward_sender" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     accountId,
@@ -2778,6 +3116,8 @@ class $OutboxTable extends Outbox with TableInfo<$OutboxTable, OutboxRow> {
     replyTo,
     attempts,
     nextAttemptAt,
+    forwardedFrom,
+    hideForwardSender,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -2847,6 +3187,24 @@ class $OutboxTable extends Outbox with TableInfo<$OutboxTable, OutboxRow> {
         ),
       );
     }
+    if (data.containsKey('forwarded_from')) {
+      context.handle(
+        _forwardedFromMeta,
+        forwardedFrom.isAcceptableOrUnknown(
+          data['forwarded_from']!,
+          _forwardedFromMeta,
+        ),
+      );
+    }
+    if (data.containsKey('hide_forward_sender')) {
+      context.handle(
+        _hideForwardSenderMeta,
+        hideForwardSender.isAcceptableOrUnknown(
+          data['hide_forward_sender']!,
+          _hideForwardSenderMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -2884,6 +3242,14 @@ class $OutboxTable extends Outbox with TableInfo<$OutboxTable, OutboxRow> {
         DriftSqlType.int,
         data['${effectivePrefix}next_attempt_at'],
       )!,
+      forwardedFrom: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}forwarded_from'],
+      ),
+      hideForwardSender: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}hide_forward_sender'],
+      )!,
     );
   }
 
@@ -2901,6 +3267,8 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
   final String? replyTo;
   final int attempts;
   final int nextAttemptAt;
+  final String? forwardedFrom;
+  final bool hideForwardSender;
   const OutboxRow({
     required this.accountId,
     required this.clientMsgId,
@@ -2909,6 +3277,8 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
     this.replyTo,
     required this.attempts,
     required this.nextAttemptAt,
+    this.forwardedFrom,
+    required this.hideForwardSender,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -2922,6 +3292,10 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
     }
     map['attempts'] = Variable<int>(attempts);
     map['next_attempt_at'] = Variable<int>(nextAttemptAt);
+    if (!nullToAbsent || forwardedFrom != null) {
+      map['forwarded_from'] = Variable<String>(forwardedFrom);
+    }
+    map['hide_forward_sender'] = Variable<bool>(hideForwardSender);
     return map;
   }
 
@@ -2936,6 +3310,10 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
           : Value(replyTo),
       attempts: Value(attempts),
       nextAttemptAt: Value(nextAttemptAt),
+      forwardedFrom: forwardedFrom == null && nullToAbsent
+          ? const Value.absent()
+          : Value(forwardedFrom),
+      hideForwardSender: Value(hideForwardSender),
     );
   }
 
@@ -2952,6 +3330,8 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
       replyTo: serializer.fromJson<String?>(json['replyTo']),
       attempts: serializer.fromJson<int>(json['attempts']),
       nextAttemptAt: serializer.fromJson<int>(json['nextAttemptAt']),
+      forwardedFrom: serializer.fromJson<String?>(json['forwardedFrom']),
+      hideForwardSender: serializer.fromJson<bool>(json['hideForwardSender']),
     );
   }
   @override
@@ -2965,6 +3345,8 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
       'replyTo': serializer.toJson<String?>(replyTo),
       'attempts': serializer.toJson<int>(attempts),
       'nextAttemptAt': serializer.toJson<int>(nextAttemptAt),
+      'forwardedFrom': serializer.toJson<String?>(forwardedFrom),
+      'hideForwardSender': serializer.toJson<bool>(hideForwardSender),
     };
   }
 
@@ -2976,6 +3358,8 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
     Value<String?> replyTo = const Value.absent(),
     int? attempts,
     int? nextAttemptAt,
+    Value<String?> forwardedFrom = const Value.absent(),
+    bool? hideForwardSender,
   }) => OutboxRow(
     accountId: accountId ?? this.accountId,
     clientMsgId: clientMsgId ?? this.clientMsgId,
@@ -2984,6 +3368,10 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
     replyTo: replyTo.present ? replyTo.value : this.replyTo,
     attempts: attempts ?? this.attempts,
     nextAttemptAt: nextAttemptAt ?? this.nextAttemptAt,
+    forwardedFrom: forwardedFrom.present
+        ? forwardedFrom.value
+        : this.forwardedFrom,
+    hideForwardSender: hideForwardSender ?? this.hideForwardSender,
   );
   OutboxRow copyWithCompanion(OutboxCompanion data) {
     return OutboxRow(
@@ -2998,6 +3386,12 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
       nextAttemptAt: data.nextAttemptAt.present
           ? data.nextAttemptAt.value
           : this.nextAttemptAt,
+      forwardedFrom: data.forwardedFrom.present
+          ? data.forwardedFrom.value
+          : this.forwardedFrom,
+      hideForwardSender: data.hideForwardSender.present
+          ? data.hideForwardSender.value
+          : this.hideForwardSender,
     );
   }
 
@@ -3010,7 +3404,9 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
           ..write('content: $content, ')
           ..write('replyTo: $replyTo, ')
           ..write('attempts: $attempts, ')
-          ..write('nextAttemptAt: $nextAttemptAt')
+          ..write('nextAttemptAt: $nextAttemptAt, ')
+          ..write('forwardedFrom: $forwardedFrom, ')
+          ..write('hideForwardSender: $hideForwardSender')
           ..write(')'))
         .toString();
   }
@@ -3024,6 +3420,8 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
     replyTo,
     attempts,
     nextAttemptAt,
+    forwardedFrom,
+    hideForwardSender,
   );
   @override
   bool operator ==(Object other) =>
@@ -3035,7 +3433,9 @@ class OutboxRow extends DataClass implements Insertable<OutboxRow> {
           other.content == this.content &&
           other.replyTo == this.replyTo &&
           other.attempts == this.attempts &&
-          other.nextAttemptAt == this.nextAttemptAt);
+          other.nextAttemptAt == this.nextAttemptAt &&
+          other.forwardedFrom == this.forwardedFrom &&
+          other.hideForwardSender == this.hideForwardSender);
 }
 
 class OutboxCompanion extends UpdateCompanion<OutboxRow> {
@@ -3046,6 +3446,8 @@ class OutboxCompanion extends UpdateCompanion<OutboxRow> {
   final Value<String?> replyTo;
   final Value<int> attempts;
   final Value<int> nextAttemptAt;
+  final Value<String?> forwardedFrom;
+  final Value<bool> hideForwardSender;
   final Value<int> rowid;
   const OutboxCompanion({
     this.accountId = const Value.absent(),
@@ -3055,6 +3457,8 @@ class OutboxCompanion extends UpdateCompanion<OutboxRow> {
     this.replyTo = const Value.absent(),
     this.attempts = const Value.absent(),
     this.nextAttemptAt = const Value.absent(),
+    this.forwardedFrom = const Value.absent(),
+    this.hideForwardSender = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   OutboxCompanion.insert({
@@ -3065,6 +3469,8 @@ class OutboxCompanion extends UpdateCompanion<OutboxRow> {
     this.replyTo = const Value.absent(),
     this.attempts = const Value.absent(),
     this.nextAttemptAt = const Value.absent(),
+    this.forwardedFrom = const Value.absent(),
+    this.hideForwardSender = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : accountId = Value(accountId),
        clientMsgId = Value(clientMsgId),
@@ -3078,6 +3484,8 @@ class OutboxCompanion extends UpdateCompanion<OutboxRow> {
     Expression<String>? replyTo,
     Expression<int>? attempts,
     Expression<int>? nextAttemptAt,
+    Expression<String>? forwardedFrom,
+    Expression<bool>? hideForwardSender,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -3088,6 +3496,8 @@ class OutboxCompanion extends UpdateCompanion<OutboxRow> {
       if (replyTo != null) 'reply_to': replyTo,
       if (attempts != null) 'attempts': attempts,
       if (nextAttemptAt != null) 'next_attempt_at': nextAttemptAt,
+      if (forwardedFrom != null) 'forwarded_from': forwardedFrom,
+      if (hideForwardSender != null) 'hide_forward_sender': hideForwardSender,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -3100,6 +3510,8 @@ class OutboxCompanion extends UpdateCompanion<OutboxRow> {
     Value<String?>? replyTo,
     Value<int>? attempts,
     Value<int>? nextAttemptAt,
+    Value<String?>? forwardedFrom,
+    Value<bool>? hideForwardSender,
     Value<int>? rowid,
   }) {
     return OutboxCompanion(
@@ -3110,6 +3522,8 @@ class OutboxCompanion extends UpdateCompanion<OutboxRow> {
       replyTo: replyTo ?? this.replyTo,
       attempts: attempts ?? this.attempts,
       nextAttemptAt: nextAttemptAt ?? this.nextAttemptAt,
+      forwardedFrom: forwardedFrom ?? this.forwardedFrom,
+      hideForwardSender: hideForwardSender ?? this.hideForwardSender,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -3138,6 +3552,12 @@ class OutboxCompanion extends UpdateCompanion<OutboxRow> {
     if (nextAttemptAt.present) {
       map['next_attempt_at'] = Variable<int>(nextAttemptAt.value);
     }
+    if (forwardedFrom.present) {
+      map['forwarded_from'] = Variable<String>(forwardedFrom.value);
+    }
+    if (hideForwardSender.present) {
+      map['hide_forward_sender'] = Variable<bool>(hideForwardSender.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -3154,6 +3574,8 @@ class OutboxCompanion extends UpdateCompanion<OutboxRow> {
           ..write('replyTo: $replyTo, ')
           ..write('attempts: $attempts, ')
           ..write('nextAttemptAt: $nextAttemptAt, ')
+          ..write('forwardedFrom: $forwardedFrom, ')
+          ..write('hideForwardSender: $hideForwardSender, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -3923,8 +4345,50 @@ class $ChatMembersTable extends ChatMembers
     requiredDuringInsert: false,
     defaultValue: const Constant('member'),
   );
+  static const VerificationMeta _tagMeta = const VerificationMeta('tag');
   @override
-  List<GeneratedColumn> get $columns => [accountId, chatId, userId, role];
+  late final GeneratedColumn<String> tag = GeneratedColumn<String>(
+    'tag',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _tagColorMeta = const VerificationMeta(
+    'tagColor',
+  );
+  @override
+  late final GeneratedColumn<String> tagColor = GeneratedColumn<String>(
+    'tag_color',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _privilegesJsonMeta = const VerificationMeta(
+    'privilegesJson',
+  );
+  @override
+  late final GeneratedColumn<String> privilegesJson = GeneratedColumn<String>(
+    'privileges_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    accountId,
+    chatId,
+    userId,
+    role,
+    tag,
+    tagColor,
+    privilegesJson,
+  ];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -3967,6 +4431,27 @@ class $ChatMembersTable extends ChatMembers
         role.isAcceptableOrUnknown(data['role']!, _roleMeta),
       );
     }
+    if (data.containsKey('tag')) {
+      context.handle(
+        _tagMeta,
+        tag.isAcceptableOrUnknown(data['tag']!, _tagMeta),
+      );
+    }
+    if (data.containsKey('tag_color')) {
+      context.handle(
+        _tagColorMeta,
+        tagColor.isAcceptableOrUnknown(data['tag_color']!, _tagColorMeta),
+      );
+    }
+    if (data.containsKey('privileges_json')) {
+      context.handle(
+        _privilegesJsonMeta,
+        privilegesJson.isAcceptableOrUnknown(
+          data['privileges_json']!,
+          _privilegesJsonMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -3992,6 +4477,18 @@ class $ChatMembersTable extends ChatMembers
         DriftSqlType.string,
         data['${effectivePrefix}role'],
       )!,
+      tag: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}tag'],
+      )!,
+      tagColor: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}tag_color'],
+      )!,
+      privilegesJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}privileges_json'],
+      )!,
     );
   }
 
@@ -4006,11 +4503,17 @@ class ChatMemberRow extends DataClass implements Insertable<ChatMemberRow> {
   final String chatId;
   final String userId;
   final String role;
+  final String tag;
+  final String tagColor;
+  final String privilegesJson;
   const ChatMemberRow({
     required this.accountId,
     required this.chatId,
     required this.userId,
     required this.role,
+    required this.tag,
+    required this.tagColor,
+    required this.privilegesJson,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -4019,6 +4522,9 @@ class ChatMemberRow extends DataClass implements Insertable<ChatMemberRow> {
     map['chat_id'] = Variable<String>(chatId);
     map['user_id'] = Variable<String>(userId);
     map['role'] = Variable<String>(role);
+    map['tag'] = Variable<String>(tag);
+    map['tag_color'] = Variable<String>(tagColor);
+    map['privileges_json'] = Variable<String>(privilegesJson);
     return map;
   }
 
@@ -4028,6 +4534,9 @@ class ChatMemberRow extends DataClass implements Insertable<ChatMemberRow> {
       chatId: Value(chatId),
       userId: Value(userId),
       role: Value(role),
+      tag: Value(tag),
+      tagColor: Value(tagColor),
+      privilegesJson: Value(privilegesJson),
     );
   }
 
@@ -4041,6 +4550,9 @@ class ChatMemberRow extends DataClass implements Insertable<ChatMemberRow> {
       chatId: serializer.fromJson<String>(json['chatId']),
       userId: serializer.fromJson<String>(json['userId']),
       role: serializer.fromJson<String>(json['role']),
+      tag: serializer.fromJson<String>(json['tag']),
+      tagColor: serializer.fromJson<String>(json['tagColor']),
+      privilegesJson: serializer.fromJson<String>(json['privilegesJson']),
     );
   }
   @override
@@ -4051,6 +4563,9 @@ class ChatMemberRow extends DataClass implements Insertable<ChatMemberRow> {
       'chatId': serializer.toJson<String>(chatId),
       'userId': serializer.toJson<String>(userId),
       'role': serializer.toJson<String>(role),
+      'tag': serializer.toJson<String>(tag),
+      'tagColor': serializer.toJson<String>(tagColor),
+      'privilegesJson': serializer.toJson<String>(privilegesJson),
     };
   }
 
@@ -4059,11 +4574,17 @@ class ChatMemberRow extends DataClass implements Insertable<ChatMemberRow> {
     String? chatId,
     String? userId,
     String? role,
+    String? tag,
+    String? tagColor,
+    String? privilegesJson,
   }) => ChatMemberRow(
     accountId: accountId ?? this.accountId,
     chatId: chatId ?? this.chatId,
     userId: userId ?? this.userId,
     role: role ?? this.role,
+    tag: tag ?? this.tag,
+    tagColor: tagColor ?? this.tagColor,
+    privilegesJson: privilegesJson ?? this.privilegesJson,
   );
   ChatMemberRow copyWithCompanion(ChatMembersCompanion data) {
     return ChatMemberRow(
@@ -4071,6 +4592,11 @@ class ChatMemberRow extends DataClass implements Insertable<ChatMemberRow> {
       chatId: data.chatId.present ? data.chatId.value : this.chatId,
       userId: data.userId.present ? data.userId.value : this.userId,
       role: data.role.present ? data.role.value : this.role,
+      tag: data.tag.present ? data.tag.value : this.tag,
+      tagColor: data.tagColor.present ? data.tagColor.value : this.tagColor,
+      privilegesJson: data.privilegesJson.present
+          ? data.privilegesJson.value
+          : this.privilegesJson,
     );
   }
 
@@ -4080,13 +4606,24 @@ class ChatMemberRow extends DataClass implements Insertable<ChatMemberRow> {
           ..write('accountId: $accountId, ')
           ..write('chatId: $chatId, ')
           ..write('userId: $userId, ')
-          ..write('role: $role')
+          ..write('role: $role, ')
+          ..write('tag: $tag, ')
+          ..write('tagColor: $tagColor, ')
+          ..write('privilegesJson: $privilegesJson')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(accountId, chatId, userId, role);
+  int get hashCode => Object.hash(
+    accountId,
+    chatId,
+    userId,
+    role,
+    tag,
+    tagColor,
+    privilegesJson,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -4094,7 +4631,10 @@ class ChatMemberRow extends DataClass implements Insertable<ChatMemberRow> {
           other.accountId == this.accountId &&
           other.chatId == this.chatId &&
           other.userId == this.userId &&
-          other.role == this.role);
+          other.role == this.role &&
+          other.tag == this.tag &&
+          other.tagColor == this.tagColor &&
+          other.privilegesJson == this.privilegesJson);
 }
 
 class ChatMembersCompanion extends UpdateCompanion<ChatMemberRow> {
@@ -4102,12 +4642,18 @@ class ChatMembersCompanion extends UpdateCompanion<ChatMemberRow> {
   final Value<String> chatId;
   final Value<String> userId;
   final Value<String> role;
+  final Value<String> tag;
+  final Value<String> tagColor;
+  final Value<String> privilegesJson;
   final Value<int> rowid;
   const ChatMembersCompanion({
     this.accountId = const Value.absent(),
     this.chatId = const Value.absent(),
     this.userId = const Value.absent(),
     this.role = const Value.absent(),
+    this.tag = const Value.absent(),
+    this.tagColor = const Value.absent(),
+    this.privilegesJson = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   ChatMembersCompanion.insert({
@@ -4115,6 +4661,9 @@ class ChatMembersCompanion extends UpdateCompanion<ChatMemberRow> {
     required String chatId,
     required String userId,
     this.role = const Value.absent(),
+    this.tag = const Value.absent(),
+    this.tagColor = const Value.absent(),
+    this.privilegesJson = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : accountId = Value(accountId),
        chatId = Value(chatId),
@@ -4124,6 +4673,9 @@ class ChatMembersCompanion extends UpdateCompanion<ChatMemberRow> {
     Expression<String>? chatId,
     Expression<String>? userId,
     Expression<String>? role,
+    Expression<String>? tag,
+    Expression<String>? tagColor,
+    Expression<String>? privilegesJson,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -4131,6 +4683,9 @@ class ChatMembersCompanion extends UpdateCompanion<ChatMemberRow> {
       if (chatId != null) 'chat_id': chatId,
       if (userId != null) 'user_id': userId,
       if (role != null) 'role': role,
+      if (tag != null) 'tag': tag,
+      if (tagColor != null) 'tag_color': tagColor,
+      if (privilegesJson != null) 'privileges_json': privilegesJson,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -4140,6 +4695,9 @@ class ChatMembersCompanion extends UpdateCompanion<ChatMemberRow> {
     Value<String>? chatId,
     Value<String>? userId,
     Value<String>? role,
+    Value<String>? tag,
+    Value<String>? tagColor,
+    Value<String>? privilegesJson,
     Value<int>? rowid,
   }) {
     return ChatMembersCompanion(
@@ -4147,6 +4705,9 @@ class ChatMembersCompanion extends UpdateCompanion<ChatMemberRow> {
       chatId: chatId ?? this.chatId,
       userId: userId ?? this.userId,
       role: role ?? this.role,
+      tag: tag ?? this.tag,
+      tagColor: tagColor ?? this.tagColor,
+      privilegesJson: privilegesJson ?? this.privilegesJson,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -4166,6 +4727,15 @@ class ChatMembersCompanion extends UpdateCompanion<ChatMemberRow> {
     if (role.present) {
       map['role'] = Variable<String>(role.value);
     }
+    if (tag.present) {
+      map['tag'] = Variable<String>(tag.value);
+    }
+    if (tagColor.present) {
+      map['tag_color'] = Variable<String>(tagColor.value);
+    }
+    if (privilegesJson.present) {
+      map['privileges_json'] = Variable<String>(privilegesJson.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -4179,6 +4749,9 @@ class ChatMembersCompanion extends UpdateCompanion<ChatMemberRow> {
           ..write('chatId: $chatId, ')
           ..write('userId: $userId, ')
           ..write('role: $role, ')
+          ..write('tag: $tag, ')
+          ..write('tagColor: $tagColor, ')
+          ..write('privilegesJson: $privilegesJson, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -4457,6 +5030,9 @@ typedef $$ChatsTableCreateCompanionBuilder = ChatsCompanion Function({
   Value<int> mutedUntil,
   Value<bool> archived,
   Value<String?> lastSenderId,
+  Value<String> myTag,
+  Value<String> myTagColor,
+  Value<String> myPrivilegesJson,
   Value<int> rowid,
 });
 typedef $$ChatsTableUpdateCompanionBuilder = ChatsCompanion Function({
@@ -4483,6 +5059,9 @@ typedef $$ChatsTableUpdateCompanionBuilder = ChatsCompanion Function({
   Value<int> mutedUntil,
   Value<bool> archived,
   Value<String?> lastSenderId,
+  Value<String> myTag,
+  Value<String> myTagColor,
+  Value<String> myPrivilegesJson,
   Value<int> rowid,
 });
 
@@ -4606,6 +5185,21 @@ class $$ChatsTableFilterComposer extends Composer<_$AppDatabase, $ChatsTable> {
 
   ColumnFilters<String> get lastSenderId => $composableBuilder(
     column: $table.lastSenderId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get myTag => $composableBuilder(
+    column: $table.myTag,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get myTagColor => $composableBuilder(
+    column: $table.myTagColor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get myPrivilegesJson => $composableBuilder(
+    column: $table.myPrivilegesJson,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -4733,6 +5327,21 @@ class $$ChatsTableOrderingComposer
     column: $table.lastSenderId,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get myTag => $composableBuilder(
+    column: $table.myTag,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get myTagColor => $composableBuilder(
+    column: $table.myTagColor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get myPrivilegesJson => $composableBuilder(
+    column: $table.myPrivilegesJson,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$ChatsTableAnnotationComposer
@@ -4830,6 +5439,19 @@ class $$ChatsTableAnnotationComposer
     column: $table.lastSenderId,
     builder: (column) => column,
   );
+
+  GeneratedColumn<String> get myTag =>
+      $composableBuilder(column: $table.myTag, builder: (column) => column);
+
+  GeneratedColumn<String> get myTagColor => $composableBuilder(
+    column: $table.myTagColor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get myPrivilegesJson => $composableBuilder(
+    column: $table.myPrivilegesJson,
+    builder: (column) => column,
+  );
 }
 
 class $$ChatsTableTableManager
@@ -4883,6 +5505,9 @@ class $$ChatsTableTableManager
                 Value<int> mutedUntil = const Value.absent(),
                 Value<bool> archived = const Value.absent(),
                 Value<String?> lastSenderId = const Value.absent(),
+                Value<String> myTag = const Value.absent(),
+                Value<String> myTagColor = const Value.absent(),
+                Value<String> myPrivilegesJson = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ChatsCompanion(
                 accountId: accountId,
@@ -4908,6 +5533,9 @@ class $$ChatsTableTableManager
                 mutedUntil: mutedUntil,
                 archived: archived,
                 lastSenderId: lastSenderId,
+                myTag: myTag,
+                myTagColor: myTagColor,
+                myPrivilegesJson: myPrivilegesJson,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -4935,6 +5563,9 @@ class $$ChatsTableTableManager
                 Value<int> mutedUntil = const Value.absent(),
                 Value<bool> archived = const Value.absent(),
                 Value<String?> lastSenderId = const Value.absent(),
+                Value<String> myTag = const Value.absent(),
+                Value<String> myTagColor = const Value.absent(),
+                Value<String> myPrivilegesJson = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ChatsCompanion.insert(
                 accountId: accountId,
@@ -4960,6 +5591,9 @@ class $$ChatsTableTableManager
                 mutedUntil: mutedUntil,
                 archived: archived,
                 lastSenderId: lastSenderId,
+                myTag: myTag,
+                myTagColor: myTagColor,
+                myPrivilegesJson: myPrivilegesJson,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
@@ -5013,6 +5647,9 @@ typedef $$MessagesTableCreateCompanionBuilder = MessagesCompanion Function({
   Value<String> attachments,
   Value<String?> error,
   Value<bool> voiceListened,
+  Value<String?> forwardedFrom,
+  Value<String?> forwardMetaJson,
+  Value<bool> hideForwardSender,
   Value<int> rowid,
 });
 typedef $$MessagesTableUpdateCompanionBuilder = MessagesCompanion Function({
@@ -5035,6 +5672,9 @@ typedef $$MessagesTableUpdateCompanionBuilder = MessagesCompanion Function({
   Value<String> attachments,
   Value<String?> error,
   Value<bool> voiceListened,
+  Value<String?> forwardedFrom,
+  Value<String?> forwardMetaJson,
+  Value<bool> hideForwardSender,
   Value<int> rowid,
 });
 
@@ -5139,6 +5779,21 @@ class $$MessagesTableFilterComposer
 
   ColumnFilters<bool> get voiceListened => $composableBuilder(
     column: $table.voiceListened,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get forwardedFrom => $composableBuilder(
+    column: $table.forwardedFrom,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get forwardMetaJson => $composableBuilder(
+    column: $table.forwardMetaJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get hideForwardSender => $composableBuilder(
+    column: $table.hideForwardSender,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -5246,6 +5901,21 @@ class $$MessagesTableOrderingComposer
     column: $table.voiceListened,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get forwardedFrom => $composableBuilder(
+    column: $table.forwardedFrom,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get forwardMetaJson => $composableBuilder(
+    column: $table.forwardMetaJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get hideForwardSender => $composableBuilder(
+    column: $table.hideForwardSender,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$MessagesTableAnnotationComposer
@@ -5319,6 +5989,21 @@ class $$MessagesTableAnnotationComposer
     column: $table.voiceListened,
     builder: (column) => column,
   );
+
+  GeneratedColumn<String> get forwardedFrom => $composableBuilder(
+    column: $table.forwardedFrom,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get forwardMetaJson => $composableBuilder(
+    column: $table.forwardMetaJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get hideForwardSender => $composableBuilder(
+    column: $table.hideForwardSender,
+    builder: (column) => column,
+  );
 }
 
 class $$MessagesTableTableManager
@@ -5371,6 +6056,9 @@ class $$MessagesTableTableManager
                 Value<String> attachments = const Value.absent(),
                 Value<String?> error = const Value.absent(),
                 Value<bool> voiceListened = const Value.absent(),
+                Value<String?> forwardedFrom = const Value.absent(),
+                Value<String?> forwardMetaJson = const Value.absent(),
+                Value<bool> hideForwardSender = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => MessagesCompanion(
                 accountId: accountId,
@@ -5392,6 +6080,9 @@ class $$MessagesTableTableManager
                 attachments: attachments,
                 error: error,
                 voiceListened: voiceListened,
+                forwardedFrom: forwardedFrom,
+                forwardMetaJson: forwardMetaJson,
+                hideForwardSender: hideForwardSender,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -5415,6 +6106,9 @@ class $$MessagesTableTableManager
                 Value<String> attachments = const Value.absent(),
                 Value<String?> error = const Value.absent(),
                 Value<bool> voiceListened = const Value.absent(),
+                Value<String?> forwardedFrom = const Value.absent(),
+                Value<String?> forwardMetaJson = const Value.absent(),
+                Value<bool> hideForwardSender = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => MessagesCompanion.insert(
                 accountId: accountId,
@@ -5436,6 +6130,9 @@ class $$MessagesTableTableManager
                 attachments: attachments,
                 error: error,
                 voiceListened: voiceListened,
+                forwardedFrom: forwardedFrom,
+                forwardMetaJson: forwardMetaJson,
+                hideForwardSender: hideForwardSender,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
@@ -5477,6 +6174,8 @@ typedef $$OutboxTableCreateCompanionBuilder = OutboxCompanion Function({
   Value<String?> replyTo,
   Value<int> attempts,
   Value<int> nextAttemptAt,
+  Value<String?> forwardedFrom,
+  Value<bool> hideForwardSender,
   Value<int> rowid,
 });
 typedef $$OutboxTableUpdateCompanionBuilder = OutboxCompanion Function({
@@ -5487,6 +6186,8 @@ typedef $$OutboxTableUpdateCompanionBuilder = OutboxCompanion Function({
   Value<String?> replyTo,
   Value<int> attempts,
   Value<int> nextAttemptAt,
+  Value<String?> forwardedFrom,
+  Value<bool> hideForwardSender,
   Value<int> rowid,
 });
 
@@ -5531,6 +6232,16 @@ class $$OutboxTableFilterComposer
 
   ColumnFilters<int> get nextAttemptAt => $composableBuilder(
     column: $table.nextAttemptAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get forwardedFrom => $composableBuilder(
+    column: $table.forwardedFrom,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get hideForwardSender => $composableBuilder(
+    column: $table.hideForwardSender,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -5578,6 +6289,16 @@ class $$OutboxTableOrderingComposer
     column: $table.nextAttemptAt,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get forwardedFrom => $composableBuilder(
+    column: $table.forwardedFrom,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get hideForwardSender => $composableBuilder(
+    column: $table.hideForwardSender,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$OutboxTableAnnotationComposer
@@ -5611,6 +6332,16 @@ class $$OutboxTableAnnotationComposer
 
   GeneratedColumn<int> get nextAttemptAt => $composableBuilder(
     column: $table.nextAttemptAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get forwardedFrom => $composableBuilder(
+    column: $table.forwardedFrom,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get hideForwardSender => $composableBuilder(
+    column: $table.hideForwardSender,
     builder: (column) => column,
   );
 }
@@ -5650,6 +6381,8 @@ class $$OutboxTableTableManager
                 Value<String?> replyTo = const Value.absent(),
                 Value<int> attempts = const Value.absent(),
                 Value<int> nextAttemptAt = const Value.absent(),
+                Value<String?> forwardedFrom = const Value.absent(),
+                Value<bool> hideForwardSender = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => OutboxCompanion(
                 accountId: accountId,
@@ -5659,6 +6392,8 @@ class $$OutboxTableTableManager
                 replyTo: replyTo,
                 attempts: attempts,
                 nextAttemptAt: nextAttemptAt,
+                forwardedFrom: forwardedFrom,
+                hideForwardSender: hideForwardSender,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -5670,6 +6405,8 @@ class $$OutboxTableTableManager
                 Value<String?> replyTo = const Value.absent(),
                 Value<int> attempts = const Value.absent(),
                 Value<int> nextAttemptAt = const Value.absent(),
+                Value<String?> forwardedFrom = const Value.absent(),
+                Value<bool> hideForwardSender = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => OutboxCompanion.insert(
                 accountId: accountId,
@@ -5679,6 +6416,8 @@ class $$OutboxTableTableManager
                 replyTo: replyTo,
                 attempts: attempts,
                 nextAttemptAt: nextAttemptAt,
+                forwardedFrom: forwardedFrom,
+                hideForwardSender: hideForwardSender,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
@@ -6126,6 +6865,9 @@ typedef $$ChatMembersTableCreateCompanionBuilder =
       required String chatId,
       required String userId,
       Value<String> role,
+      Value<String> tag,
+      Value<String> tagColor,
+      Value<String> privilegesJson,
       Value<int> rowid,
     });
 typedef $$ChatMembersTableUpdateCompanionBuilder =
@@ -6134,6 +6876,9 @@ typedef $$ChatMembersTableUpdateCompanionBuilder =
       Value<String> chatId,
       Value<String> userId,
       Value<String> role,
+      Value<String> tag,
+      Value<String> tagColor,
+      Value<String> privilegesJson,
       Value<int> rowid,
     });
 
@@ -6163,6 +6908,21 @@ class $$ChatMembersTableFilterComposer
 
   ColumnFilters<String> get role => $composableBuilder(
     column: $table.role,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get tag => $composableBuilder(
+    column: $table.tag,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get tagColor => $composableBuilder(
+    column: $table.tagColor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get privilegesJson => $composableBuilder(
+    column: $table.privilegesJson,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -6195,6 +6955,21 @@ class $$ChatMembersTableOrderingComposer
     column: $table.role,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get tag => $composableBuilder(
+    column: $table.tag,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get tagColor => $composableBuilder(
+    column: $table.tagColor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get privilegesJson => $composableBuilder(
+    column: $table.privilegesJson,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$ChatMembersTableAnnotationComposer
@@ -6217,6 +6992,17 @@ class $$ChatMembersTableAnnotationComposer
 
   GeneratedColumn<String> get role =>
       $composableBuilder(column: $table.role, builder: (column) => column);
+
+  GeneratedColumn<String> get tag =>
+      $composableBuilder(column: $table.tag, builder: (column) => column);
+
+  GeneratedColumn<String> get tagColor =>
+      $composableBuilder(column: $table.tagColor, builder: (column) => column);
+
+  GeneratedColumn<String> get privilegesJson => $composableBuilder(
+    column: $table.privilegesJson,
+    builder: (column) => column,
+  );
 }
 
 class $$ChatMembersTableTableManager
@@ -6254,12 +7040,18 @@ class $$ChatMembersTableTableManager
                 Value<String> chatId = const Value.absent(),
                 Value<String> userId = const Value.absent(),
                 Value<String> role = const Value.absent(),
+                Value<String> tag = const Value.absent(),
+                Value<String> tagColor = const Value.absent(),
+                Value<String> privilegesJson = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ChatMembersCompanion(
                 accountId: accountId,
                 chatId: chatId,
                 userId: userId,
                 role: role,
+                tag: tag,
+                tagColor: tagColor,
+                privilegesJson: privilegesJson,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -6268,12 +7060,18 @@ class $$ChatMembersTableTableManager
                 required String chatId,
                 required String userId,
                 Value<String> role = const Value.absent(),
+                Value<String> tag = const Value.absent(),
+                Value<String> tagColor = const Value.absent(),
+                Value<String> privilegesJson = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ChatMembersCompanion.insert(
                 accountId: accountId,
                 chatId: chatId,
                 userId: userId,
                 role: role,
+                tag: tag,
+                tagColor: tagColor,
+                privilegesJson: privilegesJson,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

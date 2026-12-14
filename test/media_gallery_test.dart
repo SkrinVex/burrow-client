@@ -130,6 +130,7 @@ void main() {
       reactedBy: '{}',
       attachments: '[]',
       voiceListened: false,
+      hideForwardSender: false,
     );
     final items = [
       for (final a in atts)

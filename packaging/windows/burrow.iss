@@ -53,9 +53,10 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 Type: filesandordirs; Name: "{app}\data"
 
 [Icons]
-Name: "{group}\Burrow"; Filename: "{app}\burrow.exe"
+Name: "{group}\Burrow"; Filename: "{app}\burrow.exe"; AppUserModelID: "Burrow.Messenger"
 Name: "{group}\{cm:UninstallProgram,Burrow}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\Burrow"; Filename: "{app}\burrow.exe"; Tasks: desktopicon
+Name: "{usersendto}\Burrow"; Filename: "{app}\burrow.exe"
 
 [Registry]
 ; Ссылки burrow://{домен}/u|c|join/… открывают Burrow (HKA: HKCU без прав администратора, HKLM с ними).

@@ -3,11 +3,15 @@
 #include <flutter_linux/flutter_linux.h>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "camera_channel.h"
 #include "clipboard_channel.h"
+#include "media_player_channel.h"
+#include "tray_channel.h"
 
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
+  gboolean skip_first_command_line;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -26,7 +30,7 @@ static void my_application_activate(GApplication* application) {
   // (сигнал command-line приходит сюда по D-Bus от второго процесса).
   GList* windows = gtk_application_get_windows(GTK_APPLICATION(application));
   if (windows) {
-    gtk_window_present(GTK_WINDOW(windows->data));
+    burrow_tray_handle_cli_args(GTK_WINDOW(windows->data), nullptr);
     return;
   }
 
@@ -75,6 +79,11 @@ static void my_application_activate(GApplication* application) {
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
   burrow_clipboard_channel_register(fl_view_get_engine(view), G_OBJECT(view));
+  burrow_tray_channel_register(
+      fl_view_get_engine(view), window,
+      const_cast<const gchar* const*>(self->dart_entrypoint_arguments));
+  burrow_media_player_channel_register(fl_view_get_engine(view), G_OBJECT(view));
+  burrow_camera_channel_register(fl_view_get_engine(view), G_OBJECT(view));
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
@@ -103,12 +112,34 @@ static gboolean my_application_local_command_line(GApplication* application,
     }
   }
 
-  g_application_activate(application);
+  if (!g_application_get_is_remote(application)) {
+    self->skip_first_command_line = TRUE;
+    g_application_activate(application);
+  }
   *exit_status = 0;
 
   // FALSE: дальше командная строка идёт сигналом command-line — в этом процессе
   // или, если Burrow уже запущен, в его процесс по D-Bus. Оттуда ссылку берёт app_links.
   return FALSE;
+}
+
+// Обрабатывает повторный запуск на Linux (восстановление из трея и передача файлов).
+static gint my_application_command_line(GApplication* application,
+                                        GApplicationCommandLine* command_line) {
+  MyApplication* self = MY_APPLICATION(application);
+  if (self->skip_first_command_line) {
+    self->skip_first_command_line = FALSE;
+    return 0;
+  }
+  gint argc = 0;
+  g_auto(GStrv) argv = g_application_command_line_get_arguments(command_line, &argc);
+  GList* windows = gtk_application_get_windows(GTK_APPLICATION(application));
+  if (windows != nullptr) {
+    const gchar* const* extra =
+        argc > 1 ? const_cast<const gchar* const*>(argv + 1) : nullptr;
+    burrow_tray_handle_cli_args(GTK_WINDOW(windows->data), extra);
+  }
+  return 0;
 }
 
 // Implements GApplication::startup.
@@ -140,6 +171,7 @@ static void my_application_class_init(MyApplicationClass* klass) {
   G_APPLICATION_CLASS(klass)->activate = my_application_activate;
   G_APPLICATION_CLASS(klass)->local_command_line =
       my_application_local_command_line;
+  G_APPLICATION_CLASS(klass)->command_line = my_application_command_line;
   G_APPLICATION_CLASS(klass)->startup = my_application_startup;
   G_APPLICATION_CLASS(klass)->shutdown = my_application_shutdown;
   G_OBJECT_CLASS(klass)->dispose = my_application_dispose;

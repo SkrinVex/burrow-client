@@ -34,6 +34,7 @@ MessageRow _msg({
   reactedBy: reactedBy,
   attachments: attachments,
   voiceListened: voiceListened,
+  hideForwardSender: false,
 );
 
 void main() {

@@ -1,21 +1,96 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:material_ui/material_ui.dart' show Color, debugPrint;
 
+import '../desktop/tray.dart';
 import 'fcm.dart';
 
-/// Системные уведомления: от кого и начало текста (можно скрыть в настройках).
+/// Убирает управляющие символы, ломающие Windows Toast XML и системные уведомления.
+String sanitizeNotifText(String s) => s.replaceAll(RegExp(r'[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]'), ' ').trim();
+
+/// Разобранное действие пользователя над уведомлением.
+sealed class NotifAction {
+  const NotifAction();
+}
+
+class OpenChatAction extends NotifAction {
+  const OpenChatAction(this.target);
+  final OpenChat target;
+}
+
+class MarkReadAction extends NotifAction {
+  const MarkReadAction({required this.chatId, this.account, required this.chatSeq});
+  final String chatId;
+  final String? account;
+  final int chatSeq;
+}
+
+class QuickReplyAction extends NotifAction {
+  const QuickReplyAction({required this.chatId, this.account, required this.text, required this.chatSeq});
+  final String chatId;
+  final String? account;
+  final String text;
+  final int chatSeq;
+}
+
+Map<String, dynamic>? _decodeMap(String? raw) {
+  if (raw == null || raw.isEmpty) return null;
+  try {
+    final v = jsonDecode(raw);
+    return v is Map<String, dynamic> ? v : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Разбирает отклик уведомления с Android, Linux и Windows (включая quick reply в data['reply']).
+NotifAction? parseNotificationResponse({
+  String? actionId,
+  String? payload,
+  String? input,
+  Map<String, dynamic> data = const {},
+}) {
+  final actJson = _decodeMap(actionId);
+  final payJson = _decodeMap(payload);
+  final base = actJson ?? payJson;
+  if (base == null) return null;
+
+  final chatId = base['chat_id'];
+  if (chatId is! String || !Notifications.isChatId(chatId)) return null;
+  final account = base['account'] is String ? base['account'] as String : null;
+  final chatSeq = (base['chat_seq'] as num?)?.toInt() ?? (payJson?['chat_seq'] as num?)?.toInt() ?? 0;
+
+  final act = actJson?['act'] as String? ?? (actionId == 'mark_read' || actionId == 'reply' ? actionId : null);
+  if (act == 'mark_read') {
+    return MarkReadAction(chatId: chatId, account: account, chatSeq: chatSeq);
+  }
+  if (act == 'reply') {
+    final text = (input != null && input.isNotEmpty) ? input : (data['reply']?.toString() ?? '');
+    return QuickReplyAction(chatId: chatId, account: account, text: text, chatSeq: chatSeq);
+  }
+
+  return OpenChatAction(OpenChat(chatId, account: account, requests: base['open'] == 'requests'));
+}
+
+/// Системные уведомления: от кого, текст, кнопки «Прочитано» и «Ответить».
 class Notifications {
   Notifications._();
 
   static final _plugin = FlutterLocalNotificationsPlugin();
   static bool _ready = false;
 
-  /// Нажали на уведомление — открыть чат (задаётся приложением). [account] — id
-  /// аккаунта, в который пришло сообщение (null — старое уведомление, открытый аккаунт).
+  /// Нажали на уведомление — открыть чат (задаётся приложением).
   static void Function(OpenChat target)? onOpenChat;
+
+  /// Нажали «Прочитано» прямо в уведомлении.
+  static Future<void> Function(String chatId, String? account, int chatSeq)? onMarkRead;
+
+  /// Отправили быстрый ответ из уведомления.
+  static Future<void> Function(String chatId, String? account, String text, int chatSeq)? onQuickReply;
+
   static OpenChat? _pendingChat;
 
   /// Чат, по уведомлению которого приложение было запущено.
@@ -25,20 +100,30 @@ class Notifications {
     return c;
   }
 
+  static String? _windowsIconPath() {
+    try {
+      final dir = File(Platform.resolvedExecutable).parent.path;
+      final icon = File('$dir/data/flutter_assets/assets/brand/icon-256.png');
+      if (icon.existsSync()) return icon.path;
+    } catch (_) {}
+    return null;
+  }
+
   static Future<void> init() async {
     if (_ready) return;
     try {
       await _plugin.initialize(
-        settings: const InitializationSettings(
-          android: AndroidInitializationSettings('@drawable/ic_stat_burrow'),
-          linux: LinuxInitializationSettings(defaultActionName: 'Открыть'),
+        settings: InitializationSettings(
+          android: const AndroidInitializationSettings('@drawable/ic_stat_burrow'),
+          linux: const LinuxInitializationSettings(defaultActionName: 'Открыть'),
           windows: WindowsInitializationSettings(
             appName: 'Burrow',
             appUserModelId: 'Burrow.Messenger',
             guid: '6b0f7c62-3f9e-4d0b-9f6b-2a4c1b7e5d10',
+            iconPath: _windowsIconPath(),
           ),
         ),
-        onDidReceiveNotificationResponse: (r) => _open(r.payload),
+        onDidReceiveNotificationResponse: _handleResponse,
       );
       _ready = true;
     } catch (e) {
@@ -48,7 +133,15 @@ class Notifications {
     }
     try {
       final launch = await _plugin.getNotificationAppLaunchDetails();
-      if (launch?.didNotificationLaunchApp ?? false) _pendingChat = _chatOf(launch!.notificationResponse?.payload);
+      if (launch?.didNotificationLaunchApp ?? false) {
+        final act = parseNotificationResponse(
+          actionId: launch!.notificationResponse?.actionId,
+          payload: launch.notificationResponse?.payload,
+          input: launch.notificationResponse?.input,
+          data: launch.notificationResponse?.data ?? const {},
+        );
+        if (act is OpenChatAction) _pendingChat = act.target;
+      }
     } catch (_) {
       // На Linux запуск по уведомлению не поддерживается — не страшно.
     }
@@ -62,26 +155,25 @@ class Notifications {
         ?.requestNotificationsPermission();
   }
 
-  static OpenChat? _chatOf(String? payload) {
-    if (payload == null) return null;
-    try {
-      final j = jsonDecode(payload) as Map<String, dynamic>;
-      final id = j['chat_id'], acc = j['account'];
-      return id is String && isChatId(id)
-          ? OpenChat(id, account: acc is String ? acc : null, requests: j['open'] == 'requests')
-          : null;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  static void _open(String? payload) {
-    final chat = _chatOf(payload);
-    if (chat == null) return;
-    if (onOpenChat != null) {
-      onOpenChat!(chat);
-    } else {
-      _pendingChat = chat;
+  static void _handleResponse(NotificationResponse r) {
+    final act = parseNotificationResponse(actionId: r.actionId, payload: r.payload, input: r.input, data: r.data);
+    switch (act) {
+      case OpenChatAction(:final target):
+        unawaited(DesktopTray.showWindow());
+        if (onOpenChat != null) {
+          onOpenChat!(target);
+        } else {
+          _pendingChat = target;
+        }
+      case MarkReadAction(:final chatId, :final account, :final chatSeq):
+        unawaited(onMarkRead?.call(chatId, account, chatSeq));
+      case QuickReplyAction(:final chatId, :final account, :final text, :final chatSeq):
+        final trimmed = text.trim();
+        if (trimmed.isNotEmpty) {
+          unawaited(onQuickReply?.call(chatId, account, trimmed, chatSeq));
+        }
+      case null:
+        break;
     }
   }
 
@@ -90,8 +182,7 @@ class Notifications {
   static String keyFor(String chatId, String server, String userId) => '$server/$userId/$chatId';
 
   /// Один чат — одно уведомление: новое заменяет предыдущее.
-  /// FNV-1a — тот же номер считает Android-часть (PushBridge.notificationId),
-  /// поэтому открытый чат убирает и уведомление, показанное без Flutter.
+  /// FNV-1a — тот же номер считает Android-часть (PushBridge.notificationId).
   static int idFor(String chatId) {
     var h = 0x811c9dc5;
     for (final b in utf8.encode(chatId)) {
@@ -100,16 +191,24 @@ class Notifications {
     return h & 0x7fffffff;
   }
 
-  /// Похоже на id чата (UUID). Чат открывается по адресу `/chat/id`, а запустить
-  /// приложение с произвольным id может любое другое приложение на телефоне, — поэтому
-  /// всё остальное отбрасываем, чтобы нельзя было подсунуть другой путь.
+  /// Похоже на id чата (UUID). Отбрасываем произвольные пути при запуске извне.
   static bool isChatId(String id) => RegExp(r'^[0-9a-fA-F-]{8,64}$').hasMatch(id);
 
   /// Открыть чат по нажатию на уведомление (в том числе нативное, FCM).
-  static void openChat(String chatId, {String? account}) => _open(jsonEncode({'chat_id': chatId, 'account': ?account}));
+  static void openChat(String chatId, {String? account}) {
+    if (!isChatId(chatId)) return;
+    final target = OpenChat(chatId, account: account);
+    if (onOpenChat != null) {
+      onOpenChat!(target);
+    } else {
+      _pendingChat = target;
+    }
+  }
 
-  /// Уведомление о заявке на вступление: админу — новая заявка (нажатие открывает
-  /// список заявок), заявителю — отказ. Отдельный канал: их не путать с сообщениями.
+  static String _actionArgs(String act, String chatId, String? account, int chatSeq) =>
+      jsonEncode({'act': act, 'chat_id': chatId, 'account': ?account, 'chat_seq': chatSeq});
+
+  /// Уведомление о заявке на вступление.
   static Future<void> showJoin({
     required String chatId,
     String? account,
@@ -118,13 +217,13 @@ class Notifications {
     required String body,
     bool requests = false,
   }) async {
+    if (!_ready) await init();
     if (!_ready) return;
     try {
       await _plugin.show(
         id: idFor(key),
-        title: title,
-        body: body,
-        // Отказ открывать некуда: в чат заявителя не пустили.
+        title: sanitizeNotifText(title),
+        body: sanitizeNotifText(body),
         payload: requests ? jsonEncode({'chat_id': chatId, 'account': ?account, 'open': 'requests'}) : null,
         notificationDetails: const NotificationDetails(
           android: AndroidNotificationDetails(
@@ -143,24 +242,20 @@ class Notifications {
     }
   }
 
-  /// Ключ уведомления о заявках чата: своё, не заменяет уведомление о сообщениях.
-  /// Так же считает Android-часть (PushBridge, пуш join_request).
   static String requestsKey(String chatId, String server, String userId) =>
       '${keyFor(chatId, server, userId)}/requests';
 
-  /// Ключ уведомления о безопасности аккаунта: одно на аккаунт, новое заменяет старое.
-  /// Так же считает Android-часть (PushBridge, пуш security).
   static String securityKey(String server, String userId) => 'security/$server/$userId';
 
-  /// Тревога о безопасности аккаунта (чужой вход без кода, 2FA выключил администратор).
-  /// Нажатие просто открывает приложение: там висит плашка с подробностями.
+  /// Тревога о безопасности аккаунта.
   static Future<void> showSecurity({required String key, required String body}) async {
+    if (!_ready) await init();
     if (!_ready) return;
     try {
       await _plugin.show(
         id: idFor(key),
         title: 'Безопасность аккаунта',
-        body: body,
+        body: sanitizeNotifText(body),
         notificationDetails: const NotificationDetails(
           android: AndroidNotificationDetails(
             'security',
@@ -186,14 +281,19 @@ class Notifications {
     required String title,
     required String body,
     bool mention = false,
+    int chatSeq = 0,
+    bool canReply = true,
   }) async {
+    if (!_ready) await init();
     if (!_ready) return;
+    final cleanTitle = sanitizeNotifText(title);
+    final cleanBody = sanitizeNotifText(body);
     try {
       await _plugin.show(
         id: idFor(key ?? chatId),
-        title: title,
-        body: body,
-        payload: jsonEncode({'chat_id': chatId, 'account': ?account}),
+        title: cleanTitle.isEmpty ? 'Burrow' : cleanTitle,
+        body: cleanBody.isEmpty ? 'Новое сообщение' : cleanBody,
+        payload: jsonEncode({'chat_id': chatId, 'account': ?account, 'chat_seq': chatSeq}),
         notificationDetails: NotificationDetails(
           android: AndroidNotificationDetails(
             mention ? 'mentions' : 'messages',
@@ -201,11 +301,41 @@ class Notifications {
             importance: Importance.high,
             priority: Priority.high,
             category: AndroidNotificationCategory.message,
-            // На заблокированном экране — без текста.
             visibility: NotificationVisibility.private,
             color: const Color(0xFFFF8A3D),
+            actions: [
+              const AndroidNotificationAction(
+                'mark_read',
+                'Прочитано',
+                showsUserInterface: false,
+                cancelNotification: true,
+              ),
+              if (canReply)
+                const AndroidNotificationAction(
+                  'reply',
+                  'Ответить',
+                  showsUserInterface: false,
+                  cancelNotification: true,
+                  inputs: [AndroidNotificationActionInput(label: 'Ответить…')],
+                ),
+            ],
           ),
-          linux: const LinuxNotificationDetails(category: LinuxNotificationCategory.imReceived),
+          linux: const LinuxNotificationDetails(
+            category: LinuxNotificationCategory.imReceived,
+            actions: [LinuxNotificationAction(key: 'mark_read', label: 'Прочитано')],
+          ),
+          windows: WindowsNotificationDetails(
+            inputs: canReply ? const [WindowsTextInput(id: 'reply', placeHolderContent: 'Ответить…')] : const [],
+            actions: [
+              if (canReply)
+                WindowsAction(
+                  content: 'Ответить',
+                  arguments: _actionArgs('reply', chatId, account, chatSeq),
+                  inputId: 'reply',
+                ),
+              WindowsAction(content: 'Прочитано', arguments: _actionArgs('mark_read', chatId, account, chatSeq)),
+            ],
+          ),
         ),
       );
     } catch (e) {

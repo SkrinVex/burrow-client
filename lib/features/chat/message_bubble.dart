@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,12 +12,14 @@ import '../../core/db/database.dart';
 import '../../core/media/media_cache.dart';
 import '../../core/sync/sync_engine.dart';
 import '../../widgets/avatar.dart';
+import '../../widgets/member_tag.dart';
 import '../voice/player.dart' show VoiceTrack;
 import '../voice/voice_widgets.dart' show VoiceMessageView;
 import 'attachments.dart';
 import 'burrow_link_card.dart';
 import 'link_preview_card.dart';
 import 'message_text.dart';
+import 'video_note_bubble.dart';
 
 /// Что показать в цитате над ответом.
 class ReplyPreview {
@@ -49,6 +52,8 @@ class MessageBubble extends StatelessWidget {
     required this.mine,
     required this.readByPeer,
     this.senderName,
+    this.senderTag,
+    this.senderTagColor = '',
     this.showAvatarSlot = false,
     this.showAvatar = false,
     this.senderAvatarTitle = '',
@@ -71,6 +76,11 @@ class MessageBubble extends StatelessWidget {
     this.voiceTitle = '',
     this.voiceChat = '',
     this.showOutgoingVoiceDot = false,
+    this.forward,
+    this.onForwardTap,
+    this.selecting = false,
+    this.selected = false,
+    this.onSelectToggle,
   });
 
   /// Для голосового: чей аккаунт, кто записал и в каком чате (для плеера и уведомления).
@@ -78,12 +88,19 @@ class MessageBubble extends StatelessWidget {
   final String voiceTitle;
   final String voiceChat;
   final bool showOutgoingVoiceDot;
+  final ForwardInfo? forward;
+  final VoidCallback? onForwardTap;
+  final bool selecting;
+  final bool selected;
+  final VoidCallback? onSelectToggle;
 
   final MessageRow message;
   final MediaCache? cache; // откуда брать вложения
   final bool mine;
   final bool readByPeer;
   final String? senderName; // в группах — имя автора над чужим сообщением
+  final String? senderTag;
+  final String senderTagColor;
   final bool showAvatarSlot;
   final bool showAvatar;
   final String senderAvatarTitle;
@@ -119,7 +136,10 @@ class MessageBubble extends StatelessWidget {
     final fg = mine ? c.onBubbleOut : c.onBubbleIn;
     final metaColor = fg.withValues(alpha: 0.65);
     final content = Content.fromJson(jsonDecode(message.content) as Map<String, dynamic>);
+    final atts = Attachment.listFromJson(jsonDecode(message.attachments));
+    final isVideoNote = !message.deleted && content.isVideoNote && atts.isNotEmpty;
     final failed = message.status == MsgStatus.failed;
+    final clearCircle = isVideoNote && !failed && forward == null && reply == null;
     final gutter = showAvatarSlot ? _avatarSize + _avatarGap : 0.0;
     // Широкое окно ПК: пузырь не растягивается на всю ширину.
     final maxBubble = ((MediaQuery.sizeOf(context).width * 0.78).clamp(0.0, 560.0) - gutter).clamp(160.0, 560.0);
@@ -132,7 +152,169 @@ class MessageBubble extends StatelessWidget {
           )
         : _content(context, content, fg, mine ? c.linkOnBubbleOut : c.link, maxBubble);
 
-    final sideTarget = onActions != null && !message.deleted;
+    final sideTarget = onActions != null && !message.deleted && !selecting;
+    final metaRow = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (message.editedAt != null) Text('изм. ', style: TextStyle(color: metaColor, fontSize: 11)),
+        Text(time, style: TextStyle(color: metaColor, fontSize: 11)),
+        if (mine) ...[const SizedBox(width: 4), _status(context, metaColor)],
+      ],
+    );
+
+    Widget row = Align(
+      alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          if (showAvatarSlot) ...[
+            if (showAvatar)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 2),
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: selecting ? onSelectToggle : onSenderTap,
+                    child: Avatar(
+                      title: senderAvatarTitle,
+                      seed: message.senderId,
+                      mediaId: senderAvatarMedia,
+                      size: _avatarSize,
+                    ),
+                  ),
+                ),
+              )
+            else
+              const SizedBox(width: _avatarSize),
+            const SizedBox(width: _avatarGap),
+          ],
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: maxBubble),
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: selecting ? onSelectToggle : (failed ? onRetry : () {}),
+              onLongPress: selecting ? onSelectToggle : (sideTarget ? onActions : null),
+              onSecondaryTap: selecting ? onSelectToggle : (sideTarget ? onActions : null),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 250),
+                margin: const EdgeInsets.symmetric(vertical: 2),
+                padding: clearCircle ? const EdgeInsets.all(2) : const EdgeInsets.fromLTRB(14, 9, 14, 7),
+                decoration: BoxDecoration(
+                  color: clearCircle
+                      ? (highlighted
+                            ? Color.alphaBlend(c.link.withValues(alpha: 0.28), Colors.transparent)
+                            : Colors.transparent)
+                      : (highlighted ? Color.alphaBlend(c.link.withValues(alpha: 0.28), bg) : bg),
+                  borderRadius: BorderRadius.only(
+                    topLeft: const Radius.circular(Radii.bubble),
+                    topRight: const Radius.circular(Radii.bubble),
+                    bottomLeft: Radius.circular(mine || !hasTail ? Radii.bubble : 6),
+                    bottomRight: Radius.circular(!mine || !hasTail ? Radii.bubble : 6),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: clearCircle && mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (senderName != null)
+                      MouseRegion(
+                        cursor: onSenderTap != null && !selecting ? SystemMouseCursors.click : MouseCursor.defer,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: selecting ? onSelectToggle : onSenderTap,
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 3),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    senderName!,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(color: c.link, fontWeight: FontWeight.w600, fontSize: 13),
+                                  ),
+                                ),
+                                if (senderTag != null && senderTag!.isNotEmpty) ...[
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    flex: 0,
+                                    child: MemberTagBadge(tag: senderTag!, colorHex: senderTagColor, compact: true),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (forward != null && !message.deleted)
+                      _ForwardBanner(
+                        info: forward!,
+                        accent: mine ? c.linkOnBubbleOut : c.link,
+                        onTap: selecting ? onSelectToggle : onForwardTap,
+                      ),
+                    if (reply != null && !message.deleted)
+                      _Quote(
+                        reply: reply!,
+                        accent: mine ? c.linkOnBubbleOut : c.link,
+                        fg: fg,
+                        onTap: selecting ? onSelectToggle : onReplyTap,
+                      ),
+                    body,
+                    if (!message.deleted) ..._reactions(context, fg),
+                    if (failed)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          '${message.error ?? 'Не отправлено'} · нажмите, чтобы повторить',
+                          style: TextStyle(color: fg, fontSize: 12, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    const SizedBox(height: 2),
+                    if (clearCircle)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(10)),
+                        child: metaRow,
+                      )
+                    else
+                      metaRow,
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (selecting) {
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onSelectToggle,
+        child: Container(
+          decoration: selected
+              ? BoxDecoration(color: c.link.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(14))
+              : null,
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Row(
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: Icon(
+                  selected ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
+                  size: 22,
+                  color: selected ? c.link : Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+              Expanded(child: row),
+            ],
+          ),
+        ),
+      );
+    }
 
     return Stack(
       children: [
@@ -145,105 +327,7 @@ class MessageBubble extends StatelessWidget {
               onSecondaryTap: onActions,
             ),
           ),
-        Align(
-          alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              if (showAvatarSlot) ...[
-                if (showAvatar)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 2),
-                    child: Material(
-                      type: MaterialType.transparency,
-                      child: InkWell(
-                        customBorder: const CircleBorder(),
-                        onTap: onSenderTap,
-                        child: Avatar(
-                          title: senderAvatarTitle,
-                          seed: message.senderId,
-                          mediaId: senderAvatarMedia,
-                          size: _avatarSize,
-                        ),
-                      ),
-                    ),
-                  )
-                else
-                  const SizedBox(width: _avatarSize),
-                const SizedBox(width: _avatarGap),
-              ],
-              ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: maxBubble),
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: failed ? onRetry : () {},
-                  onLongPress: sideTarget ? onActions : null,
-                  onSecondaryTap: sideTarget ? onActions : null,
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 250),
-                    margin: const EdgeInsets.symmetric(vertical: 2),
-                    padding: const EdgeInsets.fromLTRB(14, 9, 14, 7),
-                    decoration: BoxDecoration(
-                      color: highlighted ? Color.alphaBlend(c.link.withValues(alpha: 0.28), bg) : bg,
-                      borderRadius: BorderRadius.only(
-                        topLeft: const Radius.circular(Radii.bubble),
-                        topRight: const Radius.circular(Radii.bubble),
-                        bottomLeft: Radius.circular(mine || !hasTail ? Radii.bubble : 6),
-                        bottomRight: Radius.circular(!mine || !hasTail ? Radii.bubble : 6),
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (senderName != null)
-                          MouseRegion(
-                            cursor: onSenderTap != null ? SystemMouseCursors.click : MouseCursor.defer,
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: onSenderTap,
-                              child: Padding(
-                                padding: const EdgeInsets.only(bottom: 3),
-                                child: Text(
-                                  senderName!,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(color: c.link, fontWeight: FontWeight.w600, fontSize: 13),
-                                ),
-                              ),
-                            ),
-                          ),
-                        if (reply != null && !message.deleted)
-                          _Quote(reply: reply!, accent: mine ? c.linkOnBubbleOut : c.link, fg: fg, onTap: onReplyTap),
-                        body,
-                        if (!message.deleted) ..._reactions(context, fg),
-                        if (failed)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 4),
-                            child: Text(
-                              '${message.error ?? 'Не отправлено'} · нажмите, чтобы повторить',
-                              style: TextStyle(color: fg, fontSize: 12, fontWeight: FontWeight.w600),
-                            ),
-                          ),
-                        const SizedBox(height: 2),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (message.editedAt != null)
-                              Text('изм. ', style: TextStyle(color: metaColor, fontSize: 11)),
-                            Text(time, style: TextStyle(color: metaColor, fontSize: 11)),
-                            if (mine) ...[const SizedBox(width: 4), _status(context, metaColor)],
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
+        row,
       ],
     );
   }
@@ -257,6 +341,22 @@ class MessageBubble extends StatelessWidget {
       mine: mine,
     );
     final atts = Attachment.listFromJson(jsonDecode(message.attachments));
+    if (content.isVideoNote && atts.isNotEmpty) {
+      return VideoNoteBubble(
+        messageKey: message.clientMsgId,
+        videoMediaId: atts.first.id,
+        thumbMediaId: content.thumbnail,
+        durationMs: content.duration,
+        cache: cache,
+        mine: mine,
+        listened: message.voiceListened,
+        showOutgoingDot: showOutgoingVoiceDot,
+        onListened: () {
+          if (mine || message.id == null || voiceAccount == null) return;
+          unawaited(engineById(voiceAccount!)?.markVoiceListened(message.id!));
+        },
+      );
+    }
     if (content.type == 'voice' && atts.isNotEmpty && voiceAccount != null) {
       return VoiceMessageView(
         track: VoiceTrack(
@@ -319,7 +419,21 @@ class MessageBubble extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        AttachmentsView(items: atts, cache: cache, maxWidth: width, onOpenImage: onOpenImage),
+        AttachmentsView(
+          items: atts,
+          cache: cache,
+          maxWidth: width,
+          onOpenImage: onOpenImage,
+          mediaMeta: content.mediaMeta,
+          accountId: voiceAccount,
+          chatId: message.chatId,
+          messageKey: message.clientMsgId,
+          voiceTitle: voiceTitle,
+          voiceChat: voiceChat,
+          createdAt: message.createdAt,
+          mine: mine,
+          foreground: fg,
+        ),
         if (content.text.isNotEmpty) ...[const SizedBox(height: 6), text],
       ],
     );
@@ -485,6 +599,52 @@ class _Faces extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+/// Плашка «Переслано от …» над содержимым пересланного сообщения.
+class _ForwardBanner extends StatelessWidget {
+  const _ForwardBanner({required this.info, required this.accent, this.onTap});
+
+  final ForwardInfo info;
+  final Color accent;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final String label;
+    if (info.fromChannel && info.chatTitle.isNotEmpty) {
+      label = 'Переслано из «${info.chatTitle}»';
+    } else if (info.senderName.isNotEmpty) {
+      label = 'Переслано от ${info.senderName}';
+    } else if (info.chatTitle.isNotEmpty) {
+      label = 'Переслано из «${info.chatTitle}»';
+    } else {
+      label = 'Переслано';
+    }
+    final row = Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.shortcut_rounded, size: 14, color: accent),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: accent, fontWeight: FontWeight.w600, fontSize: 12.5),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (onTap == null) return row;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: onTap, child: row),
     );
   }
 }

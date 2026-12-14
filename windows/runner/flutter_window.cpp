@@ -3,6 +3,7 @@
 #include <optional>
 
 #include "clipboard_channel.h"
+#include "utils.h"
 #include "flutter/generated_plugin_registrant.h"
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
@@ -28,6 +29,17 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   clipboard_channel_ = RegisterClipboardChannel(
       flutter_controller_->engine()->messenger(), GetHandle());
+  tray_controller_ = std::make_unique<TrayController>(
+      flutter_controller_->engine()->messenger(), GetHandle(),
+      GetCommandLineArguments());
+  media_registrar_ = std::make_unique<flutter::PluginRegistrarWindows>(
+      flutter_controller_->engine()->GetRegistrarForPlugin("BurrowMedia"));
+  media_controller_ =
+      std::make_unique<MediaPlayerController>(media_registrar_.get(), GetHandle());
+  camera_registrar_ = std::make_unique<flutter::PluginRegistrarWindows>(
+      flutter_controller_->engine()->GetRegistrarForPlugin("BurrowCamera"));
+  camera_controller_ =
+      std::make_unique<CameraController>(camera_registrar_.get(), GetHandle());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -47,6 +59,11 @@ void FlutterWindow::OnDestroy() {
     clipboard_channel_->SetMethodCallHandler(nullptr);
     clipboard_channel_.reset();
   }
+  camera_controller_.reset();
+  camera_registrar_.reset();
+  media_controller_.reset();
+  media_registrar_.reset();
+  tray_controller_.reset();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -65,6 +82,30 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                                                       lparam);
     if (result) {
       return *result;
+    }
+  }
+
+  if (tray_controller_) {
+    std::optional<LRESULT> tray_res =
+        tray_controller_->HandleMessage(hwnd, message, wparam, lparam);
+    if (tray_res) {
+      return *tray_res;
+    }
+  }
+
+  if (media_controller_) {
+    std::optional<LRESULT> media_res =
+        media_controller_->HandleMessage(hwnd, message, wparam, lparam);
+    if (media_res) {
+      return *media_res;
+    }
+  }
+
+  if (camera_controller_) {
+    std::optional<LRESULT> cam_res =
+        camera_controller_->HandleMessage(hwnd, message, wparam, lparam);
+    if (cam_res) {
+      return *cam_res;
     }
   }
 

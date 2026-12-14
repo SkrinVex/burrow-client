@@ -176,6 +176,7 @@ struct CameraHub {
   int64_t texture_id = 0;
 
   bool recording = false;
+  bool mirrored_in_pipeline = false;
   std::string current_device;
   std::string video_path;
   std::chrono::steady_clock::time_point started_at;
@@ -216,6 +217,9 @@ gboolean notify_frame_idle(gpointer user_data) {
         fl_value_set_string_take(args, "width", fl_value_new_int(wpx));
         fl_value_set_string_take(args, "height", fl_value_new_int(hpx));
         fl_value_set_string_take(args, "rotation", fl_value_new_int(0));
+        fl_value_set_string_take(
+            args, "mirrored",
+            fl_value_new_bool(h->recording && !h->mirrored_in_pipeline));
         fl_method_channel_invoke_method(h->channel, "onPreviewLayout", args,
                                         nullptr, nullptr, nullptr);
       }
@@ -327,6 +331,7 @@ void stop_session(CameraHub* h, bool send_eos, bool delete_video) {
     h->video_path.clear();
   }
   h->recording = false;
+  h->mirrored_in_pipeline = false;
 }
 
 bool save_latest_frame_jpeg(CameraHub* h,
@@ -401,6 +406,7 @@ bool launch_pipeline(const std::shared_ptr<CameraHub>& h,
   std::vector<std::string> audio_candidates;
   std::string enc;
   std::string crop_seg;
+  std::string flip_seg;
   std::string aac_parse_seg;
 
   if (record) {
@@ -414,6 +420,11 @@ bool launch_pipeline(const std::shared_ptr<CameraHub>& h,
     if (crop_fac != nullptr) {
       crop_seg = "aspectratiocrop aspect-ratio=1/1 ! ";
       gst_object_unref(crop_fac);
+    }
+    GstElementFactory* flip_fac = gst_element_factory_find("videoflip");
+    if (flip_fac != nullptr) {
+      flip_seg = "videoflip method=horizontal-flip ! ";
+      gst_object_unref(flip_fac);
     }
     GstElementFactory* aac_fac = gst_element_factory_find("avenc_aac");
     if (aac_fac != nullptr) {
@@ -441,7 +452,9 @@ bool launch_pipeline(const std::shared_ptr<CameraHub>& h,
       pipe_desc =
           "v4l2src device=" + device + " ! videoconvert ! " + crop_seg +
           "videoscale ! "
-          "video/x-raw,width=480,height=480,pixel-aspect-ratio=1/1 ! tee name=t "
+          "video/x-raw,width=480,height=480,pixel-aspect-ratio=1/1 ! " +
+          flip_seg +
+          "tee name=t "
           "t. ! queue leaky=downstream ! videoconvert ! "
           "video/x-raw,format=RGBA ! "
           "appsink name=sink emit-signals=true max-buffers=2 drop=true "
@@ -499,6 +512,7 @@ bool launch_pipeline(const std::shared_ptr<CameraHub>& h,
     h->texture_id = fl_texture_get_id(FL_TEXTURE(tex));
     h->current_device = device;
     h->recording = record;
+    h->mirrored_in_pipeline = record && !flip_seg.empty();
     h->video_path = record ? video_out : "";
     h->started_at = std::chrono::steady_clock::now();
     h->notified_w = 0;
@@ -652,6 +666,8 @@ void camera_method_call_cb(FlMethodChannel* channel,
     fl_value_set_string_take(res, "width", fl_value_new_int(480));
     fl_value_set_string_take(res, "height", fl_value_new_int(480));
     fl_value_set_string_take(res, "camera", fl_value_new_string(dev.c_str()));
+    fl_value_set_string_take(res, "mirrored",
+                             fl_value_new_bool(!h->mirrored_in_pipeline));
     fl_method_call_respond_success(method_call, res, nullptr);
     return;
   }
@@ -668,6 +684,9 @@ void camera_method_call_cb(FlMethodChannel* channel,
         fl_value_set_string_take(res, "width", fl_value_new_int(480));
         fl_value_set_string_take(res, "height", fl_value_new_int(480));
       }
+      fl_value_set_string_take(
+          res, "mirrored",
+          fl_value_new_bool(h->recording && !h->mirrored_in_pipeline));
       fl_method_call_respond_success(method_call, res, nullptr);
       return;
     }
@@ -693,6 +712,9 @@ void camera_method_call_cb(FlMethodChannel* channel,
       fl_value_set_string_take(res, "width", fl_value_new_int(480));
       fl_value_set_string_take(res, "height", fl_value_new_int(480));
     }
+    fl_value_set_string_take(
+        res, "mirrored",
+        fl_value_new_bool(h->recording && !h->mirrored_in_pipeline));
     fl_method_call_respond_success(method_call, res, nullptr);
     return;
   }

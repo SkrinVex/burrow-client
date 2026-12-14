@@ -1054,7 +1054,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final canDeleteSelected =
         selectedMsgs.isNotEmpty &&
         selectedMsgs.every((m) => m.id != null) &&
-        (chat?.role == 'owner' || chat?.role == 'admin' || moderator || selectedMsgs.every((m) => m.senderId == myId));
+        (chat?.role == 'owner' ||
+            chat?.role == 'admin' ||
+            moderator ||
+            (chat?.hasPrivilege(ChatPrivileges.deleteMessages) ?? false) ||
+            selectedMsgs.every((m) => m.senderId == myId));
 
     // Системная «назад» на телефоне сначала снимает выделение или отменяет ответ/правку.
     return PopScope(

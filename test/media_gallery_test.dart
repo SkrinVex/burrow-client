@@ -7,6 +7,7 @@ import 'package:burrow/core/db/shared_media.dart';
 import 'package:burrow/core/media/media_cache.dart';
 import 'package:burrow/features/chat/attachments.dart';
 import 'package:burrow/features/media/media_gallery.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:material_ui/material_ui.dart';
@@ -181,4 +182,167 @@ void main() {
     await t.tap(images.at(1));
     expect(picked?.id, 'img2');
   });
+
+  test('clampZoomMatrix и zoomMatrixAt ограничивают масштаб и смещение', () {
+    const viewport = Size(400, 800);
+    expect(clampZoomMatrix(Matrix4.identity(), viewport), Matrix4.identity());
+    expect(clampZoomMatrix(Matrix4.diagonal3Values(0.5, 0.5, 1), viewport), Matrix4.identity());
+
+    final over = Matrix4.diagonal3Values(2.0, 2.0, 1)..setTranslationRaw(50, 80, 0);
+    final clamped = clampZoomMatrix(over, viewport);
+    expect(clamped.getMaxScaleOnAxis(), closeTo(2.0, 0.001));
+    expect(clamped.getTranslation().x, 0.0);
+    expect(clamped.getTranslation().y, 0.0);
+
+    const focal = Offset(200, 300);
+    final zoomed = zoomMatrixAt(current: Matrix4.identity(), targetScale: 2.5, focalPoint: focal, viewport: viewport);
+    expect(zoomed.getMaxScaleOnAxis(), closeTo(2.5, 0.001));
+    final transformed = MatrixUtils.transformPoint(zoomed, focal);
+    expect(transformed.dx, closeTo(focal.dx, 0.5));
+    expect(transformed.dy, closeTo(focal.dy, 0.5));
+
+    final maxClamped = zoomMatrixAt(current: zoomed, targetScale: 10.0, focalPoint: focal, viewport: viewport);
+    expect(maxClamped.getMaxScaleOnAxis(), closeTo(galleryMaxScale, 0.001));
+  });
+
+  testWidgets(
+    'MediaGallery поддерживает зум кнопками, колесом мыши, тап-оверлеи, миниатюры, свайп-закрытие и сохранение',
+    (t) async {
+      const row = MessageRow(
+        accountId: 'acc',
+        clientMsgId: 'c1',
+        id: 'm1',
+        chatId: 'ch',
+        chatSeq: 1,
+        senderId: 'bob',
+        sender: '@bob:test.local',
+        createdAt: 1700000000000,
+        revision: 0,
+        deleted: false,
+        content: '{"type":"media","text":"Подпись"}',
+        reactions: '{}',
+        status: MsgStatus.sent,
+        reactedBy: '{}',
+        attachments: '[]',
+        voiceListened: false,
+        hideForwardSender: false,
+        anonymousForward: false,
+      );
+      final items = [
+        for (final a in atts)
+          SharedItem(
+            message: row,
+            attachment: a,
+            content: Content(type: 'media', text: 'Подпись'),
+          ),
+      ];
+      String? savedOne;
+      List<String>? savedAll;
+
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () => openGallery(
+                  context,
+                  items: items,
+                  index: 0,
+                  cache: cache,
+                  senderNameOf: (_) => 'Боб Романов',
+                  onSave: (a) async => savedOne = a.id,
+                  onSaveAll: (all) async => savedAll = [for (final a in all) a.id],
+                ),
+                child: const Text('Открыть'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.tap(find.text('Открыть'));
+      await t.pumpAndSettle();
+      await _waitForImages(t, 1);
+      await t.pumpAndSettle();
+
+      expect(find.text('1 из 3'), findsOneWidget);
+      expect(find.textContaining('Боб Романов'), findsOneWidget);
+
+      // Сохранить текущий и сохранить все.
+      await t.tap(find.byTooltip('Сохранить'));
+      await t.pump();
+      expect(savedOne, 'img1');
+
+      await t.tap(find.byTooltip('Сохранить все (3)'));
+      await t.pump();
+      expect(savedAll, ['img1', 'img2', 'img3']);
+
+      // Кнопки масштаба и сброс.
+      await t.tap(find.byTooltip('Приблизить'));
+      await t.pumpAndSettle();
+      expect(find.text('135%'), findsOneWidget);
+
+      await t.tap(find.byTooltip('Отдалить'));
+      await t.pumpAndSettle();
+      expect(find.text('100%'), findsOneWidget);
+
+      // Колесо мыши приближает и отдаляет вокруг курсора.
+      final pvCenter = t.getCenter(find.byType(PageView));
+      final mouse = TestPointer(1, PointerDeviceKind.mouse);
+      await t.sendEventToBinding(mouse.hover(pvCenter));
+      await t.sendEventToBinding(mouse.scroll(const Offset(0, -120)));
+      await t.pumpAndSettle();
+      expect(find.text('118%'), findsOneWidget);
+      await t.sendEventToBinding(mouse.scroll(const Offset(0, 120)));
+      await t.pumpAndSettle();
+      expect(find.text('100%'), findsOneWidget);
+
+      // Двойной тап приближает на 250%, повторный сбрасывает на 100%.
+      await t.tapAt(pvCenter);
+      await t.pump(const Duration(milliseconds: 50));
+      await t.tapAt(pvCenter);
+      await t.pumpAndSettle();
+      expect(find.text('250%'), findsOneWidget);
+
+      await t.tapAt(pvCenter);
+      await t.pump(const Duration(milliseconds: 50));
+      await t.tapAt(pvCenter);
+      await t.pumpAndSettle();
+      expect(find.text('100%'), findsOneWidget);
+
+      // Одиночный тап скрывает и возвращает оверлеи.
+      await t.tapAt(pvCenter);
+      await t.pump(const Duration(milliseconds: 350));
+      await t.pumpAndSettle();
+      final hiddenOpacity = t.widget<AnimatedOpacity>(find.byType(AnimatedOpacity).first);
+      expect(hiddenOpacity.opacity, 0.0);
+
+      await t.tapAt(pvCenter);
+      await t.pump(const Duration(milliseconds: 350));
+      await t.pumpAndSettle();
+      final shownOpacity = t.widget<AnimatedOpacity>(find.byType(AnimatedOpacity).first);
+      expect(shownOpacity.opacity, 1.0);
+
+      // Переключение по нижней ленте миниатюр (тап по 2-й миниатюре).
+      await t.tap(find.byTooltip('Приблизить'));
+      await t.pumpAndSettle();
+      expect(find.text('135%'), findsOneWidget);
+
+      final thumbs = find.descendant(of: find.byType(ListView), matching: find.byType(GestureDetector));
+      expect(thumbs, findsNWidgets(3));
+      await t.tap(thumbs.at(1));
+      await t.pumpAndSettle();
+      expect(find.text('2 из 3'), findsOneWidget);
+      expect(find.text('100%'), findsOneWidget);
+
+      await t.tap(thumbs.at(0));
+      await t.pumpAndSettle();
+      expect(find.text('1 из 3'), findsOneWidget);
+      expect(find.text('100%'), findsOneWidget);
+
+      // Вертикальный свайп вниз закрывает галерею.
+      await t.fling(find.byType(PageView), const Offset(0, 260), 1200);
+      await t.pumpAndSettle();
+      expect(find.text('Открыть'), findsOneWidget);
+    },
+  );
 }

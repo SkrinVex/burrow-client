@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:open_filex/open_filex.dart';
@@ -993,7 +993,11 @@ Future<void> openExternally(BuildContext context, Attachment a, File f) async {
   if (a.mime.startsWith('video/') && hasVideoPlayer) {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => VideoScreen(file: f, title: a.name),
+        builder: (routeContext) => VideoScreen(
+          file: f,
+          title: a.name,
+          onSave: () => unawaited(saveAttachment(routeContext, a, null, file: f)),
+        ),
       ),
     );
     return;
@@ -1006,7 +1010,9 @@ Future<void> openExternally(BuildContext context, Attachment a, File f) async {
           content: const Text('Этот тип файла нельзя открыть напрямую — сохраните его на диск'),
           action: SnackBarAction(
             label: 'Сохранить',
-            onPressed: () => saveAs(context, a, null, file: f),
+            onPressed: () {
+              if (context.mounted) unawaited(saveAttachment(context, a, null, file: f));
+            },
           ),
         ),
       );
@@ -1021,7 +1027,9 @@ Future<void> openExternally(BuildContext context, Attachment a, File f) async {
         content: const Text('Нет программы, чтобы открыть этот файл'),
         action: SnackBarAction(
           label: 'Сохранить',
-          onPressed: () => saveAs(context, a, null, file: f),
+          onPressed: () {
+            if (context.mounted) unawaited(saveAttachment(context, a, null, file: f));
+          },
         ),
       ),
     );
@@ -1180,13 +1188,56 @@ String resolveOpenExtension(String name, String mime) {
   return '';
 }
 
+const _mediaStoreChannel = MethodChannel('burrow/media_store');
+
+/// Очистить имя файла для сохранения на диск и в системные коллекции.
+String sanitizeSaveFileName(String rawName, {String fallback = 'file'}) {
+  final clean = rawName.replaceAll(RegExp(r'[/\\\x00-\x1f\x7f:*?"<>|]'), '_').trim().replaceFirst(RegExp(r'^\.+'), '');
+  return clean.isEmpty ? fallback : clean;
+}
+
+/// Подобрать свободный путь в [dirPath], добавляя суффикс `(1)`, `(2)` при совпадении имён.
+String uniqueSavePath(String dirPath, String fileName, {bool Function(String path)? exists}) {
+  final check = exists ?? (p) => File(p).existsSync();
+  final trimmedDir = dirPath.replaceFirst(RegExp(r'[/\\]+$'), '');
+  final sep = dirPath.contains('\\') && !dirPath.contains('/') ? '\\' : Platform.pathSeparator;
+  final prefix = trimmedDir.isEmpty ? sep : '$trimmedDir$sep';
+  final safeName = sanitizeSaveFileName(fileName);
+  final dot = safeName.lastIndexOf('.');
+  final hasExt = dot > 0 && dot < safeName.length - 1;
+  final stem = hasExt ? safeName.substring(0, dot) : safeName;
+  final ext = hasExt ? safeName.substring(dot) : '';
+
+  var candidate = '$prefix$safeName';
+  var n = 1;
+  while (check(candidate)) {
+    candidate = '$prefix$stem ($n)$ext';
+    n++;
+  }
+  return candidate;
+}
+
+String _resolvedSaveName(Attachment a) {
+  var name = sanitizeSaveFileName(a.name.isEmpty ? a.id : a.name);
+  if (!name.contains('.')) {
+    final ext = resolveOpenExtension('', a.mime);
+    if (ext.isNotEmpty) name = '$name$ext';
+  }
+  return name;
+}
+
 /// «Сохранить как…»: файл из кеша приложения — в выбранное пользователем место.
-Future<void> saveAs(BuildContext context, Attachment a, MediaCache? cache, {File? file}) async {
+Future<bool> saveAs(BuildContext context, Attachment a, MediaCache? cache, {File? file}) async {
   final messenger = ScaffoldMessenger.of(context);
+  if (file == null && cache == null) {
+    if (messenger.mounted) {
+      messenger.showSnackBar(const SnackBar(content: Text('Не удалось сохранить файл')));
+    }
+    return false;
+  }
   try {
     final f = file ?? await cache!.get(a.id);
-    final clean = a.name.replaceAll(RegExp(r'[/\\\x00-\x1f]'), '_').trim();
-    final name = clean.isEmpty || clean.startsWith('.') ? 'file$clean' : clean;
+    final name = _resolvedSaveName(a);
     final Uri? saved;
     if (FilePicker.supportsSaveFileFromStream) {
       saved = await FilePicker.saveFileFromStream(
@@ -1197,9 +1248,375 @@ Future<void> saveAs(BuildContext context, Attachment a, MediaCache? cache, {File
     } else {
       saved = await FilePicker.saveFile(fileName: name, mimeType: a.mime, bytes: await f.readAsBytes());
     }
-    if (saved != null) messenger.showSnackBar(const SnackBar(content: Text('Сохранено')));
+    if (saved != null) {
+      if (messenger.mounted) {
+        messenger.showSnackBar(const SnackBar(content: Text('Сохранено')));
+      }
+      return true;
+    }
+    return false;
   } catch (e) {
-    messenger.showSnackBar(const SnackBar(content: Text('Не удалось сохранить файл')));
+    if (messenger.mounted) {
+      messenger.showSnackBar(const SnackBar(content: Text('Не удалось сохранить файл')));
+    }
+    return false;
+  }
+}
+
+/// Сохранить вложение: на Android в галерею/Загрузки через MediaStore, на ПК — через «Сохранить как…».
+Future<bool> saveAttachment(BuildContext context, Attachment a, MediaCache? cache, {File? file}) async {
+  final messenger = ScaffoldMessenger.of(context);
+  if (!Platform.isAndroid) {
+    return saveAs(context, a, cache, file: file);
+  }
+  File? resolved = file;
+  if (resolved == null) {
+    if (cache == null) {
+      if (messenger.mounted) {
+        messenger.showSnackBar(const SnackBar(content: Text('Не удалось сохранить файл')));
+      }
+      return false;
+    }
+    try {
+      resolved = await cache.get(a.id);
+    } catch (_) {
+      if (messenger.mounted) {
+        messenger.showSnackBar(const SnackBar(content: Text('Не удалось сохранить файл')));
+      }
+      return false;
+    }
+  }
+  try {
+    final name = _resolvedSaveName(a);
+    final savedUri = await _mediaStoreChannel.invokeMethod<String>('saveToMediaStore', {
+      'sourcePath': resolved.path,
+      'fileName': name,
+      'mimeType': a.mime,
+    });
+    if (savedUri != null && savedUri.isNotEmpty) {
+      final isMedia = (a.isImage && !a.isSvg) || a.isVideo;
+      if (messenger.mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(isMedia ? 'Сохранено в галерею' : 'Сохранено в Загрузки')));
+      }
+      return true;
+    }
+  } catch (_) {
+    // На старых устройствах или при ошибке MediaStore откатываемся на диалог сохранения.
+  }
+  if (!context.mounted) return false;
+  return saveAs(context, a, cache, file: resolved);
+}
+
+/// Пакетное сохранение вложений: на Android — в MediaStore, на ПК — в выбранную папку.
+Future<int> saveAllAttachments(BuildContext context, List<Attachment> atts, MediaCache? cache) async {
+  if (atts.isEmpty) return 0;
+  if (atts.length == 1) {
+    return await saveAttachment(context, atts.first, cache) ? 1 : 0;
+  }
+  final messenger = ScaffoldMessenger.of(context);
+  if (cache == null) {
+    if (messenger.mounted) {
+      messenger.showSnackBar(const SnackBar(content: Text('Не удалось сохранить файлы')));
+    }
+    return 0;
+  }
+  if (Platform.isAndroid) {
+    var saved = 0;
+    for (var i = 0; i < atts.length; i++) {
+      if (!context.mounted) return saved;
+      final a = atts[i];
+      try {
+        final f = await cache.get(a.id);
+        final savedUri = await _mediaStoreChannel.invokeMethod<String>('saveToMediaStore', {
+          'sourcePath': f.path,
+          'fileName': _resolvedSaveName(a),
+          'mimeType': a.mime,
+        });
+        if (savedUri != null && savedUri.isNotEmpty) {
+          saved++;
+          continue;
+        }
+        // На Android ниже Q откатываемся на стандартное сохранение.
+        if (!context.mounted) return saved;
+        if (await saveAs(context, a, cache, file: f)) saved++;
+      } catch (_) {
+        // Пропускаем отдельный сбой, чтобы сохранить остальные файлы пачки.
+      }
+    }
+    final allMedia = atts.every((a) => (a.isImage && !a.isSvg) || a.isVideo);
+    final msg = saved == 0
+        ? 'Не удалось сохранить файлы'
+        : saved < atts.length
+        ? 'Сохранено $saved из ${atts.length}'
+        : allMedia
+        ? 'Сохранено в галерею: $saved'
+        : 'Сохранено файлов: $saved';
+    if (messenger.mounted) {
+      messenger.showSnackBar(SnackBar(content: Text(msg)));
+    }
+    return saved;
+  }
+
+  try {
+    final dirUri = await FilePicker.pickDirectory(dialogTitle: 'Выберите папку для сохранения');
+    if (dirUri == null) return 0;
+    final dirPath = dirUri.scheme == 'file' ? dirUri.toFilePath() : dirUri.path;
+    if (dirPath.isEmpty || !await Directory(dirPath).exists()) {
+      if (messenger.mounted) {
+        messenger.showSnackBar(const SnackBar(content: Text('Не удалось открыть выбранную папку')));
+      }
+      return 0;
+    }
+    var saved = 0;
+    for (final a in atts) {
+      try {
+        final src = await cache.get(a.id);
+        final dest = uniqueSavePath(dirPath, _resolvedSaveName(a));
+        await src.copy(dest);
+        saved++;
+      } catch (_) {
+        // Ошибка одного файла не прерывает сохранение остальных.
+      }
+    }
+    final msg = saved == 0
+        ? 'Не удалось сохранить файлы'
+        : saved < atts.length
+        ? 'Сохранено $saved из ${atts.length}'
+        : 'Сохранено файлов: $saved';
+    if (messenger.mounted) {
+      messenger.showSnackBar(SnackBar(content: Text(msg)));
+    }
+    return saved;
+  } catch (_) {
+    if (messenger.mounted) {
+      messenger.showSnackBar(const SnackBar(content: Text('Не удалось сохранить файлы')));
+    }
+    return 0;
+  }
+}
+
+/// Пункт контекстного меню для сохранения одного или пачки вложений с превью.
+class AttachmentSaveMenuSection extends StatelessWidget {
+  const AttachmentSaveMenuSection({
+    super.key,
+    required this.attachments,
+    this.mediaMeta = const {},
+    required this.cache,
+    required this.expanded,
+    required this.onToggleExpanded,
+    required this.onSaveOne,
+    required this.onSaveAll,
+  });
+
+  final List<Attachment> attachments;
+  final Map<String, MediaMeta> mediaMeta;
+  final MediaCache? cache;
+  final bool expanded;
+  final VoidCallback onToggleExpanded;
+  final ValueChanged<int> onSaveOne;
+  final VoidCallback onSaveAll;
+
+  @override
+  Widget build(BuildContext context) {
+    if (attachments.isEmpty) return const SizedBox.shrink();
+    if (attachments.length == 1) {
+      return ListTile(
+        leading: const Icon(Icons.save_alt_rounded),
+        title: const Text('Сохранить как…'),
+        onTap: () => onSaveOne(0),
+      );
+    }
+    final allImages = attachments.every((a) => a.isPreviewableImage);
+    final label = allImages ? 'Сохранить фото (${attachments.length})' : 'Сохранить вложения (${attachments.length})';
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ListTile(
+          leading: const Icon(Icons.save_alt_rounded),
+          title: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextButton(
+                onPressed: onSaveAll,
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                ),
+                child: const Text('Скачать все'),
+              ),
+              Icon(expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded),
+            ],
+          ),
+          onTap: onToggleExpanded,
+        ),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: expanded
+              ? ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 240),
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.only(bottom: 4),
+                    itemCount: attachments.length,
+                    itemBuilder: (context, i) {
+                      final a = attachments[i];
+                      final title = a.isPreviewableImage
+                          ? 'Фото ${i + 1}'
+                          : (a.name.isNotEmpty ? a.name : 'Файл ${i + 1}');
+                      final subtitle = a.isPreviewableImage && a.name.isNotEmpty
+                          ? '${a.name} · ${formatSize(a.size)}'
+                          : formatSize(a.size);
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () => onSaveOne(i),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                          child: Row(
+                            children: [
+                              _SaveAttachmentThumb(attachment: a, thumbMediaId: mediaMeta[a.id]?.thumb, cache: cache),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                    Text(
+                                      subtitle,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: Theme.of(context).textTheme.bodySmall,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              const Icon(Icons.download_rounded, size: 20),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                )
+              : const SizedBox.shrink(),
+        ),
+      ],
+    );
+  }
+}
+
+class _SaveAttachmentThumb extends StatefulWidget {
+  const _SaveAttachmentThumb({required this.attachment, this.thumbMediaId, required this.cache});
+
+  final Attachment attachment;
+  final String? thumbMediaId;
+  final MediaCache? cache;
+
+  @override
+  State<_SaveAttachmentThumb> createState() => _SaveAttachmentThumbState();
+}
+
+class _SaveAttachmentThumbState extends State<_SaveAttachmentThumb> {
+  File? _file;
+  bool _svgOk = false;
+  int _loadGen = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  @override
+  void didUpdateWidget(_SaveAttachmentThumb old) {
+    super.didUpdateWidget(old);
+    if (old.attachment.id != widget.attachment.id ||
+        old.thumbMediaId != widget.thumbMediaId ||
+        old.cache != widget.cache) {
+      _file = null;
+      _svgOk = false;
+      unawaited(_load());
+    }
+  }
+
+  Future<void> _load() async {
+    final gen = ++_loadGen;
+    final c = widget.cache;
+    final a = widget.attachment;
+    if (c == null) return;
+    if (a.isVideo) {
+      final th = await c.getThumb(a.id, thumbMediaId: widget.thumbMediaId);
+      if (mounted && gen == _loadGen && th != null) setState(() => _file = th);
+      return;
+    }
+    if (!a.isPreviewableImage) return;
+    if (a.isSvg && a.size > maxInlineSvgBytes) return;
+    var f = await c.cached(a.id);
+    if (f == null && a.size <= autoDownloadBytes) {
+      try {
+        f = await c.get(a.id);
+      } catch (_) {}
+    }
+    if (f == null || !mounted || gen != _loadGen) return;
+    var svgOk = false;
+    if (a.isSvg) {
+      try {
+        final len = await f.length();
+        svgOk = len > 0 && len <= maxInlineSvgBytes;
+      } catch (_) {}
+      if (!svgOk) return;
+    }
+    if (mounted && gen == _loadGen) {
+      setState(() {
+        _file = f;
+        _svgOk = svgOk;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final f = _file;
+    Widget inner;
+    if (widget.attachment.isSvg && f != null && _svgOk) {
+      inner = SvgPicture.file(
+        f,
+        width: 44,
+        height: 44,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => Center(child: Icon(iconFor(widget.attachment.mime), size: 22)),
+      );
+    } else if (f != null && (widget.attachment.isImage || widget.attachment.isVideo)) {
+      inner = Stack(
+        fit: StackFit.expand,
+        children: [
+          Image.file(
+            f,
+            width: 44,
+            height: 44,
+            fit: BoxFit.cover,
+            cacheWidth: 120,
+            errorBuilder: (_, _, _) => Icon(iconFor(widget.attachment.mime), size: 22),
+          ),
+          if (widget.attachment.isVideo)
+            const ColoredBox(
+              color: Color(0x4D000000),
+              child: Center(child: Icon(Icons.play_arrow_rounded, color: Colors.white, size: 20)),
+            ),
+        ],
+      );
+    } else {
+      inner = Center(child: Icon(iconFor(widget.attachment.mime), size: 22));
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(8),
+      child: Container(width: 44, height: 44, color: t.colorScheme.surfaceContainerHighest, child: inner),
+    );
   }
 }
 

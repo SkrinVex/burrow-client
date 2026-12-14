@@ -15,10 +15,11 @@ bool get _useDesktopPlayer => Platform.isLinux || Platform.isWindows;
 
 /// Полноэкранный плеер для скачанного видео.
 class VideoScreen extends StatefulWidget {
-  const VideoScreen({super.key, required this.file, required this.title});
+  const VideoScreen({super.key, required this.file, required this.title, this.onSave});
 
   final File file;
   final String title;
+  final VoidCallback? onSave;
 
   @override
   State<VideoScreen> createState() => _VideoScreenState();
@@ -186,6 +187,14 @@ class _VideoScreenState extends State<VideoScreen> {
                   backgroundColor: Colors.black54,
                   foregroundColor: Colors.white,
                   title: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  actions: [
+                    if (widget.onSave != null)
+                      IconButton(
+                        tooltip: 'Сохранить',
+                        onPressed: widget.onSave,
+                        icon: const Icon(Icons.download_rounded),
+                      ),
+                  ],
                 )
               : null,
           body: GestureDetector(

@@ -7,6 +7,7 @@
 #include <mfidl.h>
 #include <mfobjects.h>
 #include <mfreadwrite.h>
+#include <mmdeviceapi.h>
 #include <objbase.h>
 #include <wincodec.h>
 #include <wrl/client.h>
@@ -136,6 +137,36 @@ bool CreateVideoSourceBySymlink(const std::wstring& sym,
 }
 
 bool CreateDefaultAudioSource(ComPtr<IMFMediaSource>* out_src) {
+  ComPtr<IMMDeviceEnumerator> enumerator;
+  if (SUCCEEDED(::CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr,
+                                   CLSCTX_ALL, IID_PPV_ARGS(&enumerator))) &&
+      enumerator) {
+    ComPtr<IMMDevice> def_dev;
+    if (SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eCapture, eConsole,
+                                                      &def_dev)) &&
+        def_dev) {
+      LPWSTR ep_id = nullptr;
+      if (SUCCEEDED(def_dev->GetId(&ep_id)) && ep_id != nullptr) {
+        ComPtr<IMFAttributes> ep_attrs;
+        bool ok = false;
+        if (SUCCEEDED(MFCreateAttributes(&ep_attrs, 2)) &&
+            SUCCEEDED(ep_attrs->SetGUID(
+                MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
+                MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_AUDCAP_GUID)) &&
+            SUCCEEDED(ep_attrs->SetString(
+                MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_AUDCAP_ENDPOINT_ID,
+                ep_id))) {
+          ok = SUCCEEDED(
+              MFCreateDeviceSource(ep_attrs.Get(), out_src->GetAddressOf()));
+        }
+        ::CoTaskMemFree(ep_id);
+        if (ok && *out_src) {
+          return true;
+        }
+      }
+    }
+  }
+
   ComPtr<IMFAttributes> attrs;
   if (FAILED(MFCreateAttributes(&attrs, 1))) return false;
   if (FAILED(attrs->SetGUID(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
@@ -451,78 +482,162 @@ CameraController::CameraController(flutter::PluginRegistrarWindows* registrar,
           sess->started_at = std::chrono::steady_clock::now();
 
           ComPtr<IMFSourceReader> areader;
+          UINT32 audio_rate = 48000;
+          UINT32 audio_channels = 1;
+          UINT32 audio_block_align = 2;
           if (record) {
             sess->video_path = MakeTempPathW(L"burrow-vn", L".mp4");
-            ComPtr<IMFAttributes> sattrs;
-            MFCreateAttributes(&sattrs, 1);
-            if (sattrs) {
-              sattrs->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
-            }
-            if (FAILED(MFCreateSinkWriterFromURL(
-                    sess->video_path.c_str(), nullptr, sattrs.Get(),
-                    &sess->sink_writer))) {
-              result->Error("record_failed", "Не удалось создать файл записи");
-              return;
-            }
-
-            ComPtr<IMFMediaType> h264;
-            MFCreateMediaType(&h264);
-            h264->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
-            h264->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264);
-            h264->SetUINT32(MF_MT_AVG_BITRATE, 900000);
-            h264->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
-            MFSetAttributeSize(h264.Get(), MF_MT_FRAME_SIZE, out_w, out_h);
-            MFSetAttributeRatio(h264.Get(), MF_MT_FRAME_RATE, 30, 1);
-            MFSetAttributeRatio(h264.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
-
-            ComPtr<IMFMediaType> vin;
-            MFCreateMediaType(&vin);
-            vin->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
-            vin->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
-            vin->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
-            vin->SetUINT32(MF_MT_DEFAULT_STRIDE, out_w * 4u);
-            MFSetAttributeSize(vin.Get(), MF_MT_FRAME_SIZE, out_w, out_h);
-            MFSetAttributeRatio(vin.Get(), MF_MT_FRAME_RATE, 30, 1);
-            MFSetAttributeRatio(vin.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
-
-            if (FAILED(sess->sink_writer->AddStream(h264.Get(),
-                                                    &sess->video_stream_idx)) ||
-                FAILED(sess->sink_writer->SetInputMediaType(
-                    sess->video_stream_idx, vin.Get(), nullptr))) {
+            auto create_video_sink_writer = [&]() -> bool {
               sess->sink_writer.Reset();
+              sess->has_audio_stream = false;
+              sess->audio_stream_idx = 0;
               ::DeleteFileW(sess->video_path.c_str());
+
+              ComPtr<IMFAttributes> sattrs;
+              MFCreateAttributes(&sattrs, 1);
+              if (sattrs) {
+                sattrs->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS,
+                                  TRUE);
+              }
+              if (FAILED(MFCreateSinkWriterFromURL(
+                      sess->video_path.c_str(), nullptr, sattrs.Get(),
+                      &sess->sink_writer))) {
+                return false;
+              }
+
+              ComPtr<IMFMediaType> h264;
+              MFCreateMediaType(&h264);
+              h264->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+              h264->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264);
+              h264->SetUINT32(MF_MT_AVG_BITRATE, 900000);
+              h264->SetUINT32(MF_MT_INTERLACE_MODE,
+                              MFVideoInterlace_Progressive);
+              MFSetAttributeSize(h264.Get(), MF_MT_FRAME_SIZE, out_w, out_h);
+              MFSetAttributeRatio(h264.Get(), MF_MT_FRAME_RATE, 30, 1);
+              MFSetAttributeRatio(h264.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
+
+              ComPtr<IMFMediaType> vin;
+              MFCreateMediaType(&vin);
+              vin->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+              vin->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
+              vin->SetUINT32(MF_MT_INTERLACE_MODE,
+                             MFVideoInterlace_Progressive);
+              vin->SetUINT32(MF_MT_DEFAULT_STRIDE, out_w * 4u);
+              MFSetAttributeSize(vin.Get(), MF_MT_FRAME_SIZE, out_w, out_h);
+              MFSetAttributeRatio(vin.Get(), MF_MT_FRAME_RATE, 30, 1);
+              MFSetAttributeRatio(vin.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
+
+              if (FAILED(sess->sink_writer->AddStream(
+                      h264.Get(), &sess->video_stream_idx)) ||
+                  FAILED(sess->sink_writer->SetInputMediaType(
+                      sess->video_stream_idx, vin.Get(), nullptr))) {
+                sess->sink_writer.Reset();
+                ::DeleteFileW(sess->video_path.c_str());
+                return false;
+              }
+              return true;
+            };
+
+            if (!create_video_sink_writer()) {
               result->Error("record_failed", "Не удалось настроить видеокодек");
               return;
             }
 
-            // Подключаем микрофон, если он доступен.
+            // Подключаем микрофон с параметрами как в голосовых (48 кГц, 128 кбит/с AAC).
             ComPtr<IMFMediaSource> asrc;
+            UINT32 audio_bits = 16;
             if (CreateDefaultAudioSource(&asrc) &&
                 SUCCEEDED(MFCreateSourceReaderFromMediaSource(
                     asrc.Get(), nullptr, &areader))) {
               ComPtr<IMFMediaType> apcm;
-              MFCreateMediaType(&apcm);
-              apcm->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
-              apcm->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM);
-              apcm->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
-              apcm->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, 44100);
-              apcm->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 1);
-              if (SUCCEEDED(areader->SetCurrentMediaType(
-                      static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM),
-                      nullptr, apcm.Get()))) {
-                ComPtr<IMFMediaType> aac;
-                MFCreateMediaType(&aac);
-                aac->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
-                aac->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_AAC);
-                aac->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
-                aac->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, 44100);
-                aac->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 1);
-                aac->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 12000);
-                if (SUCCEEDED(sess->sink_writer->AddStream(
-                        aac.Get(), &sess->audio_stream_idx)) &&
-                    SUCCEEDED(sess->sink_writer->SetInputMediaType(
-                        sess->audio_stream_idx, apcm.Get(), nullptr))) {
-                  sess->has_audio_stream = true;
+              bool pcm_ok = false;
+              const UINT32 kRates[] = {48000u, 44100u};
+              for (const UINT32 rate : kRates) {
+                ComPtr<IMFMediaType> try_pcm;
+                if (FAILED(MFCreateMediaType(&try_pcm))) continue;
+                try_pcm->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+                try_pcm->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM);
+                try_pcm->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+                try_pcm->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, rate);
+                try_pcm->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 1);
+                try_pcm->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, 2);
+                try_pcm->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, rate * 2u);
+                try_pcm->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, TRUE);
+                if (SUCCEEDED(areader->SetCurrentMediaType(
+                        static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM),
+                        nullptr, try_pcm.Get()))) {
+                  apcm = try_pcm;
+                  audio_rate = rate;
+                  pcm_ok = true;
+                  break;
+                }
+              }
+              if (pcm_ok) {
+                ComPtr<IMFMediaType> actual_pcm;
+                if (SUCCEEDED(areader->GetCurrentMediaType(
+                        static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM),
+                        &actual_pcm)) &&
+                    actual_pcm) {
+                  UINT32 r = 0;
+                  UINT32 ch = 0;
+                  UINT32 bits = 0;
+                  UINT32 ba = 0;
+                  if (SUCCEEDED(actual_pcm->GetUINT32(
+                          MF_MT_AUDIO_SAMPLES_PER_SECOND, &r)) &&
+                      r > 0) {
+                    audio_rate = r;
+                  }
+                  if (SUCCEEDED(actual_pcm->GetUINT32(MF_MT_AUDIO_NUM_CHANNELS,
+                                                      &ch)) &&
+                      ch > 0) {
+                    audio_channels = ch;
+                  }
+                  if (SUCCEEDED(actual_pcm->GetUINT32(
+                          MF_MT_AUDIO_BITS_PER_SAMPLE, &bits)) &&
+                      bits > 0) {
+                    audio_bits = bits;
+                  }
+                  if (SUCCEEDED(actual_pcm->GetUINT32(
+                          MF_MT_AUDIO_BLOCK_ALIGNMENT, &ba)) &&
+                      ba > 0) {
+                    audio_block_align = ba;
+                  } else {
+                    audio_block_align = audio_channels * (audio_bits / 8u);
+                  }
+                  apcm = actual_pcm;
+                }
+                if (audio_bits == 16u && audio_channels >= 1u &&
+                    audio_channels <= 2u && audio_block_align > 0u) {
+                  const UINT32 kBitrates[] = {16000u, 12000u};
+                  for (const UINT32 avg_bytes : kBitrates) {
+                    ComPtr<IMFMediaType> aac;
+                    if (FAILED(MFCreateMediaType(&aac))) continue;
+                    aac->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+                    aac->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_AAC);
+                    aac->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+                    aac->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, audio_rate);
+                    aac->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, audio_channels);
+                    aac->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, avg_bytes);
+                    aac->SetUINT32(MF_MT_AAC_PAYLOAD_TYPE, 0);
+                    aac->SetUINT32(MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION,
+                                   0x29);
+                    DWORD idx = 0;
+                    if (FAILED(sess->sink_writer->AddStream(aac.Get(), &idx))) {
+                      continue;
+                    }
+                    if (SUCCEEDED(sess->sink_writer->SetInputMediaType(
+                            idx, apcm.Get(), nullptr))) {
+                      sess->audio_stream_idx = idx;
+                      sess->has_audio_stream = true;
+                      break;
+                    }
+                    // Пересоздаём IMFSinkWriter без неполного аудиопотока.
+                    if (!create_video_sink_writer()) {
+                      result->Error("record_failed",
+                                    "Не удалось настроить видеокодек");
+                      return;
+                    }
+                  }
                 }
               }
             }
@@ -580,10 +695,12 @@ CameraController::CameraController(flutter::PluginRegistrarWindows* registrar,
               const HRESULT hr = vreader->ReadSample(
                   static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM), 0,
                   nullptr, &flags, &ts, &sample);
-              if (FAILED(hr) || (flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0) {
+              if (FAILED(hr) ||
+                  (flags & (MF_SOURCE_READERF_ENDOFSTREAM |
+                            MF_SOURCE_READERF_ERROR)) != 0) {
                 break;
               }
-              if (!sample) {
+              if ((flags & MF_SOURCE_READERF_STREAMTICK) != 0 || !sample) {
                 ::Sleep(5);
                 continue;
               }
@@ -669,33 +786,55 @@ CameraController::CameraController(flutter::PluginRegistrarWindows* registrar,
             vreader.Reset();
           });
 
-          if (rec_audio && areader) {
-            sess->audio_worker = std::thread([sess, areader]() mutable {
-              CoInitGuard co_init;
-              LONGLONG first_ts = -1;
-              while (!sess->stop_requested.load()) {
-                DWORD flags = 0;
-                LONGLONG ts = 0;
-                ComPtr<IMFSample> sample;
-                const HRESULT hr = areader->ReadSample(
-                    static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), 0,
-                    nullptr, &flags, &ts, &sample);
-                if (FAILED(hr) ||
-                    (flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0) {
-                  break;
-                }
-                if (!sample) continue;
-                if (first_ts < 0) first_ts = ts;
-                const LONGLONG rel = ts >= first_ts ? (ts - first_ts) : 0;
-                sample->SetSampleTime(rel);
-                std::lock_guard<std::mutex> wlock(sess->writer_mu);
-                if (sess->sink_writer) {
-                  sess->sink_writer->WriteSample(sess->audio_stream_idx,
-                                                 sample.Get());
-                }
-              }
-              areader.Reset();
-            });
+          if (rec_audio && areader && audio_rate > 0u && audio_channels > 0u &&
+              audio_block_align > 0u) {
+            sess->audio_worker = std::thread(
+                [sess, areader, audio_rate, audio_block_align]() mutable {
+                  CoInitGuard co_init;
+                  ULONGLONG total_frames = 0;
+                  const ULONGLONG bytes_per_frame =
+                      static_cast<ULONGLONG>(audio_block_align);
+                  while (!sess->stop_requested.load()) {
+                    DWORD flags = 0;
+                    ComPtr<IMFSample> sample;
+                    const HRESULT hr = areader->ReadSample(
+                        static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM),
+                        0, nullptr, &flags, nullptr, &sample);
+                    if (FAILED(hr) ||
+                        (flags & (MF_SOURCE_READERF_ENDOFSTREAM |
+                                  MF_SOURCE_READERF_ERROR)) != 0) {
+                      break;
+                    }
+                    if ((flags & MF_SOURCE_READERF_STREAMTICK) != 0 ||
+                        !sample) {
+                      ::Sleep(5);
+                      continue;
+                    }
+                    DWORD total_len = 0;
+                    if (FAILED(sample->GetTotalLength(&total_len)) ||
+                        total_len == 0) {
+                      continue;
+                    }
+                    const ULONGLONG frames =
+                        static_cast<ULONGLONG>(total_len) / bytes_per_frame;
+                    if (frames == 0ULL) continue;
+                    const LONGLONG pts = static_cast<LONGLONG>(
+                        (total_frames * 10000000ULL) /
+                        static_cast<ULONGLONG>(audio_rate));
+                    const LONGLONG dur = static_cast<LONGLONG>(
+                        (frames * 10000000ULL) /
+                        static_cast<ULONGLONG>(audio_rate));
+                    total_frames += frames;
+                    sample->SetSampleTime(pts);
+                    sample->SetSampleDuration(dur);
+                    std::lock_guard<std::mutex> wlock(sess->writer_mu);
+                    if (sess->sink_writer) {
+                      sess->sink_writer->WriteSample(sess->audio_stream_idx,
+                                                     sample.Get());
+                    }
+                  }
+                  areader.Reset();
+                });
           }
 
           flutter::EncodableMap map;

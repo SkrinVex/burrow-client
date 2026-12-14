@@ -32,7 +32,7 @@ import '../../widgets/skeleton.dart';
 import '../chats/chats_screen.dart';
 import '../forward/chat_picker_sheet.dart';
 import '../media/media_gallery.dart' show openGallery;
-import 'attachments.dart' show saveAs;
+import 'attachments.dart' show AttachmentSaveMenuSection, saveAllAttachments, saveAttachment;
 import 'chat_menu.dart';
 import 'composer.dart';
 import '../voice/recorder.dart' show VoiceRecording;
@@ -347,7 +347,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
 
   void _showProfile(String address) => context.push('/user/${Uri.encodeComponent(address)}');
 
-  void _openPhotoGallery(List<MessageRow> msgs, MessageRow target, Attachment tapped) {
+  void _openPhotoGallery(
+    List<MessageRow> msgs,
+    MessageRow target,
+    Attachment tapped, {
+    String? Function(MessageRow m)? senderNameOf,
+  }) {
     final items = <SharedItem>[];
     var targetIndex = -1;
     for (final m in msgs) {
@@ -362,7 +367,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       }
     }
     if (targetIndex < 0) return;
-    unawaited(openGallery(context, items: items, index: targetIndex, cache: ref.read(mediaCacheProvider)));
+    unawaited(
+      openGallery(
+        context,
+        items: items,
+        index: targetIndex,
+        cache: ref.read(mediaCacheProvider),
+        senderNameOf: senderNameOf,
+      ),
+    );
   }
 
   /// Имя автора для цитаты: «Вы», имя участника группы или собеседника.
@@ -558,6 +571,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         .map((e) => e.key)
         .toSet();
     var expandedReactions = false;
+    var expandedSave = false;
     final action = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
@@ -606,11 +620,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                       title: const Text('Отправить ещё раз'),
                       onTap: () => Navigator.pop(context, 'retry'),
                     ),
-                  for (final (i, a) in atts.indexed)
-                    ListTile(
-                      leading: const Icon(Icons.save_alt_rounded),
-                      title: Text(atts.length == 1 ? 'Сохранить как…' : 'Сохранить «${a.name}»'),
-                      onTap: () => Navigator.pop(context, 'save:$i'),
+                  if (atts.isNotEmpty)
+                    AttachmentSaveMenuSection(
+                      attachments: atts,
+                      mediaMeta: content.mediaMeta,
+                      cache: ref.read(mediaCacheProvider),
+                      expanded: expandedSave,
+                      onToggleExpanded: () => setSheetState(() => expandedSave = !expandedSave),
+                      onSaveOne: (i) => Navigator.pop(context, 'save:$i'),
+                      onSaveAll: () => Navigator.pop(context, 'save:all'),
                     ),
                   if (content.text.isNotEmpty)
                     ListTile(
@@ -644,9 +662,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       _react(m, e, !mineReactions.contains(e));
       return;
     }
+    if (action == 'save:all') {
+      await saveAllAttachments(context, atts, ref.read(mediaCacheProvider));
+      return;
+    }
     if (action.startsWith('save:')) {
       final i = int.parse(action.substring(5));
-      await saveAs(context, atts[i], ref.read(mediaCacheProvider));
+      await saveAttachment(context, atts[i], ref.read(mediaCacheProvider));
       return;
     }
     switch (action) {
@@ -1293,7 +1315,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                     ),
                               onReplyTap: replyDeleted ? null : () => _jumpTo(msgs, m.replyTo!),
                               onActions: m.deleted ? null : () => _actions(m, chat),
-                              onOpenImage: (a) => _openPhotoGallery(msgs, m, a),
+                              onOpenImage: (a) => _openPhotoGallery(
+                                msgs,
+                                m,
+                                a,
+                                senderNameOf: (msg) => _author(msg, names, chat, myId, domain),
+                              ),
                               myUserId: myId,
                               people: {
                                 for (final e in members.entries) e.key: (e.value.user.title, e.value.user.avatarMedia),

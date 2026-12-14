@@ -28,6 +28,7 @@ class MainActivity : AudioServiceActivity() {
         ClipboardBridge.attach(applicationContext, flutterEngine)
         ShareBridge.attach(applicationContext, flutterEngine)
         MediaMetaBridge.attach(applicationContext, flutterEngine)
+        MediaStoreBridge.attach(applicationContext, flutterEngine)
         cameraRecorder = VideoNoteRecorder(applicationContext, flutterEngine).apply {
             setActivity(this@MainActivity)
         }
@@ -91,6 +92,7 @@ class MainActivity : AudioServiceActivity() {
         PushBridge.channel = null
         ShareBridge.detach()
         MediaMetaBridge.detach()
+        MediaStoreBridge.detach()
         cameraRecorder?.detach()
         cameraRecorder = null
         super.cleanUpFlutterEngine(flutterEngine)

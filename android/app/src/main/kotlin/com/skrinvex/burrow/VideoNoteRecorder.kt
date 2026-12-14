@@ -6,10 +6,16 @@ import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
+import android.media.MediaMuxer
+import android.media.MediaRecorder
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Size
 import android.view.Surface
 import androidx.annotation.OptIn
@@ -36,10 +42,13 @@ import io.flutter.plugin.common.MethodChannel
 import io.flutter.view.TextureRegistry
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 
 /**
  * Запись видеосообщений-кружков через CameraX + SurfaceProducer (`burrow/camera`).
+ * Звук пишется отдельным MediaRecorder с настройками как у голосовых (AudioSource.MIC,
+ * 48 кГц, 128 кбит/с AAC-LC) и склеивается с видеодорожкой без перекодирования.
  */
 class VideoNoteRecorder(
     private val appContext: Context,
@@ -64,6 +73,11 @@ class VideoNoteRecorder(
 
     private var currentCamera = "front"
     private var videoFile: File? = null
+    private var audioRecorder: MediaRecorder? = null
+    private var audioFile: File? = null
+    private var audioStarted = false
+    private var videoStartNs = 0L
+    private var audioStartNs = 0L
 
     private fun displayRotation(): Int {
         val act = activity ?: return Surface.ROTATION_0
@@ -110,6 +124,7 @@ class VideoNoteRecorder(
             }
         }
     }
+
     private var startedAtMs = 0L
     private var canceled = false
     private var detached = false
@@ -247,6 +262,58 @@ class VideoNoteRecorder(
         }
     }
 
+    private fun createVoiceMediaRecorder(out: File): MediaRecorder? {
+        val mr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            MediaRecorder(appContext)
+        } else {
+            @Suppress("DEPRECATION")
+            MediaRecorder()
+        }
+        return try {
+            mr.setAudioSource(MediaRecorder.AudioSource.MIC)
+            mr.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            mr.setAudioSamplingRate(48_000)
+            mr.setAudioEncodingBitRate(128_000)
+            mr.setAudioChannels(1)
+            mr.setOutputFile(out.absolutePath)
+            mr.prepare()
+            mr
+        } catch (_: Exception) {
+            try {
+                mr.reset()
+            } catch (_: Exception) {}
+            try {
+                mr.release()
+            } catch (_: Exception) {}
+            null
+        }
+    }
+
+    private fun stopAndReleaseAudioRecorder(deleteFile: Boolean) {
+        val ar = audioRecorder
+        val started = audioStarted
+        audioRecorder = null
+        audioStarted = false
+        var stopFailed = false
+        if (ar != null) {
+            if (started) {
+                try {
+                    ar.stop()
+                } catch (_: Exception) {
+                    stopFailed = true
+                }
+            }
+            try {
+                ar.release()
+            } catch (_: Exception) {}
+        }
+        if (deleteFile || (ar != null && (!started || stopFailed))) {
+            audioFile?.delete()
+            audioFile = null
+        }
+    }
+
     @SuppressLint("MissingPermission")
     @OptIn(markerClass = [ExperimentalPersistentRecording::class])
     private fun startVideoNoteInternal(args: Map<*, *>?, result: MethodChannel.Result) {
@@ -310,19 +377,56 @@ class VideoNoteRecorder(
                 updatePreviewLayout(emit = false)
 
                 val dir = File(appContext.cacheDir, "videonotes").apply { mkdirs() }
-                val outFile = File(dir, "vn-${System.currentTimeMillis()}.mp4")
+                val stamp = System.currentTimeMillis()
+                val outFile = File(dir, "vn-$stamp.mp4")
                 videoFile = outFile
-                startedAtMs = System.currentTimeMillis()
+                startedAtMs = stamp
+                videoStartNs = 0L
+                audioStartNs = 0L
+                audioStarted = false
+
+                val hasAudioPerm = ContextCompat.checkSelfPermission(
+                    appContext,
+                    Manifest.permission.RECORD_AUDIO,
+                ) == PackageManager.PERMISSION_GRANTED
+                var useCameraXAudio = false
+                var recAudioFile: File? = null
+                if (hasAudioPerm) {
+                    val aFile = File(dir, "vn-audio-$stamp.m4a")
+                    val mr = createVoiceMediaRecorder(aFile)
+                    if (mr != null) {
+                        audioRecorder = mr
+                        audioFile = aFile
+                        recAudioFile = aFile
+                    } else {
+                        aFile.delete()
+                        useCameraXAudio = true
+                    }
+                }
 
                 var pending = recorder.prepareRecording(appContext, FileOutputOptions.Builder(outFile).build())
-                if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                if (useCameraXAudio && hasAudioPerm) {
                     pending = pending.withAudioEnabled()
                 }
                 recording = pending
                     .asPersistentRecording()
                     .start(ContextCompat.getMainExecutor(appContext)) { ev ->
-                        if (ev is VideoRecordEvent.Finalize) {
-                            onRecordingFinalized(ev)
+                        when (ev) {
+                            is VideoRecordEvent.Start -> {
+                                if (detached || canceled || gen != sessionGen) return@start
+                                videoStartNs = SystemClock.elapsedRealtimeNanos()
+                                val ar = audioRecorder
+                                if (ar != null && !audioStarted) {
+                                    try {
+                                        ar.start()
+                                        audioStartNs = SystemClock.elapsedRealtimeNanos()
+                                        audioStarted = true
+                                    } catch (_: Exception) {
+                                        stopAndReleaseAudioRecorder(deleteFile = true)
+                                    }
+                                }
+                            }
+                            is VideoRecordEvent.Finalize -> onRecordingFinalized(ev, gen, outFile, recAudioFile)
                         }
                     }
 
@@ -411,42 +515,272 @@ class VideoNoteRecorder(
             result.error("busy", "Остановка уже выполняется", null)
             return
         }
+        stopAndReleaseAudioRecorder(deleteFile = false)
         pendingStopResult = result
         rec.stop()
     }
 
-    private fun onRecordingFinalized(ev: VideoRecordEvent.Finalize) {
-        val outFile = videoFile
+    private fun readSampleWithResize(
+        ext: MediaExtractor,
+        currentBuf: ByteBuffer,
+        onResize: (ByteBuffer) -> Unit,
+    ): Int {
+        var buf = currentBuf
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val needed = ext.sampleSize
+            if (needed > buf.capacity() && needed <= 4 * 1024 * 1024) {
+                buf = ByteBuffer.allocateDirect(needed.toInt())
+                onResize(buf)
+            }
+        }
+        while (true) {
+            buf.clear()
+            try {
+                return ext.readSampleData(buf, 0)
+            } catch (e: IllegalArgumentException) {
+                val nextCap = buf.capacity() * 2
+                if (nextCap > 4 * 1024 * 1024) throw e
+                buf = ByteBuffer.allocateDirect(nextCap)
+                onResize(buf)
+            }
+        }
+    }
+
+    private fun findTrack(ext: MediaExtractor, mimePrefix: String): Pair<Int, MediaFormat>? {
+        for (i in 0 until ext.trackCount) {
+            val fmt = ext.getTrackFormat(i)
+            val mime = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
+            if (mime.startsWith(mimePrefix)) {
+                return i to fmt
+            }
+        }
+        return null
+    }
+
+    private fun muxVideoAndAudio(
+        videoSrc: File,
+        audioSrc: File,
+        muxDest: File,
+        audioOffsetUs: Long,
+        orientationHint: Int,
+    ): Boolean {
+        val vExt = MediaExtractor()
+        val aExt = MediaExtractor()
+        var muxer: MediaMuxer? = null
+        var muxStarted = false
+        try {
+            vExt.setDataSource(videoSrc.absolutePath)
+            aExt.setDataSource(audioSrc.absolutePath)
+            val (vIdx, vFmt) = findTrack(vExt, "video/") ?: return false
+            val (aIdx, aFmt) = findTrack(aExt, "audio/") ?: return false
+            vExt.selectTrack(vIdx)
+            aExt.selectTrack(aIdx)
+
+            val vFirstUs = vExt.sampleTime
+            val aFirstUs = aExt.sampleTime
+            if (vFirstUs < 0L || aFirstUs < 0L) return false
+
+            var hasV = true
+            var nextVPts = 0L
+            var hasA = true
+            var nextAPts = audioOffsetUs
+            while (hasA && nextAPts < 0L) {
+                aExt.advance()
+                val rawA = aExt.sampleTime
+                if (rawA < 0L) {
+                    hasA = false
+                } else {
+                    nextAPts = (rawA - aFirstUs) + audioOffsetUs
+                }
+            }
+            if (!hasA) return false
+
+            muxer = MediaMuxer(muxDest.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            if (orientationHint == 90 || orientationHint == 180 || orientationHint == 270) {
+                muxer.setOrientationHint(orientationHint)
+            }
+            val muxVTrack = muxer.addTrack(vFmt)
+            val muxATrack = muxer.addTrack(aFmt)
+            muxer.start()
+            muxStarted = true
+
+            var buf = ByteBuffer.allocateDirect(512 * 1024)
+            val info = MediaCodec.BufferInfo()
+            var lastVPtsUs = -1L
+            var lastAPtsUs = -1L
+
+            while (hasV || hasA) {
+                if (!hasV && lastVPtsUs >= 0L && nextAPts > lastVPtsUs + 150_000L) {
+                    break
+                }
+                val writeVideo = hasV && (!hasA || nextVPts <= nextAPts)
+                if (writeVideo) {
+                    val size = readSampleWithResize(vExt, buf) { buf = it }
+                    if (size < 0) {
+                        hasV = false
+                        continue
+                    }
+                    var pts = nextVPts
+                    if (pts <= lastVPtsUs) pts = lastVPtsUs + 1L
+                    lastVPtsUs = pts
+                    info.offset = 0
+                    info.size = size
+                    info.presentationTimeUs = pts
+                    info.flags = if ((vExt.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                        MediaCodec.BUFFER_FLAG_KEY_FRAME
+                    } else {
+                        0
+                    }
+                    buf.limit(size)
+                    buf.position(0)
+                    muxer.writeSampleData(muxVTrack, buf, info)
+                    vExt.advance()
+                    val rawNextV = vExt.sampleTime
+                    if (rawNextV < 0L) {
+                        hasV = false
+                    } else {
+                        nextVPts = (rawNextV - vFirstUs).coerceAtLeast(0L)
+                    }
+                } else {
+                    val size = readSampleWithResize(aExt, buf) { buf = it }
+                    if (size < 0) {
+                        hasA = false
+                        continue
+                    }
+                    val monoPts = if (nextAPts <= lastAPtsUs) lastAPtsUs + 1L else nextAPts
+                    lastAPtsUs = monoPts
+                    info.offset = 0
+                    info.size = size
+                    info.presentationTimeUs = monoPts
+                    info.flags = if ((aExt.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                        MediaCodec.BUFFER_FLAG_KEY_FRAME
+                    } else {
+                        0
+                    }
+                    buf.limit(size)
+                    buf.position(0)
+                    muxer.writeSampleData(muxATrack, buf, info)
+                    aExt.advance()
+                    while (true) {
+                        val rawNextA = aExt.sampleTime
+                        if (rawNextA < 0L) {
+                            hasA = false
+                            break
+                        }
+                        val candidate = (rawNextA - aFirstUs) + audioOffsetUs
+                        if (candidate >= 0L) {
+                            nextAPts = candidate
+                            break
+                        }
+                        aExt.advance()
+                    }
+                }
+            }
+            if (lastVPtsUs < 0L || lastAPtsUs < 0L) return false
+
+            muxer.stop()
+            muxStarted = false
+            return muxDest.exists() && muxDest.length() > 0L
+        } catch (_: Exception) {
+            return false
+        } finally {
+            try {
+                if (muxStarted) muxer?.stop()
+            } catch (_: Exception) {}
+            try {
+                muxer?.release()
+            } catch (_: Exception) {}
+            try {
+                vExt.release()
+            } catch (_: Exception) {}
+            try {
+                aExt.release()
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun onRecordingFinalized(
+        ev: VideoRecordEvent.Finalize,
+        gen: Int,
+        recVideoFile: File,
+        recAudioFile: File?,
+    ) {
+        if (gen != sessionGen) {
+            recVideoFile.delete()
+            recAudioFile?.delete()
+            return
+        }
+        val wasCanceled = canceled
+        val outFile = videoFile ?: recVideoFile
+        videoFile = null
+        stopAndReleaseAudioRecorder(deleteFile = wasCanceled || ev.hasError())
+        val outAudio = audioFile
+        audioFile = null
+        val vStartNs = videoStartNs
+        val aStartNs = audioStartNs
         val stopRes = pendingStopResult
         pendingStopResult = null
-        val wasCanceled = canceled
         cleanupSession(deleteFile = wasCanceled || ev.hasError())
 
         if (wasCanceled || stopRes == null) {
-            outFile?.delete()
+            outFile.delete()
+            outAudio?.delete()
             stopRes?.error("canceled", "Запись отменена", null)
             return
         }
-        if (ev.hasError() || outFile == null || !outFile.exists() || outFile.length() == 0L) {
-            outFile?.delete()
+        if (ev.hasError() || !outFile.exists() || outFile.length() == 0L) {
+            outFile.delete()
+            outAudio?.delete()
             stopRes.error("record_failed", "Не удалось сохранить кружок", null)
             return
         }
         if (detached || ioExecutor.isShutdown) {
             outFile.delete()
+            outAudio?.delete()
             stopRes.error("canceled", "Запись отменена", null)
             return
         }
 
         val elapsedFallback = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(500L)
         ioExecutor.execute {
+            var finalFile = outFile
+            if (outAudio != null && outAudio.exists() && outAudio.length() > 0L) {
+                var rotHint = 0
+                val rotRet = MediaMetadataRetriever()
+                try {
+                    rotRet.setDataSource(outFile.absolutePath)
+                    rotHint = rotRet.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+                } catch (_: Exception) {
+                } finally {
+                    try {
+                        rotRet.release()
+                    } catch (_: Exception) {}
+                }
+                val offsetUs = if (vStartNs > 0L && aStartNs > 0L) {
+                    ((aStartNs - vStartNs) / 1000L).coerceIn(-500_000L, 500_000L)
+                } else {
+                    0L
+                }
+                val muxed = File(outFile.parentFile, "vn-mux-${System.currentTimeMillis()}.mp4")
+                if (muxVideoAndAudio(outFile, outAudio, muxed, offsetUs, rotHint)) {
+                    finalFile = muxed
+                    outFile.delete()
+                    outAudio.delete()
+                } else {
+                    muxed.delete()
+                    outAudio.delete()
+                }
+            } else {
+                outAudio?.delete()
+            }
+
             var durMs = elapsedFallback
             var width = 480
             var height = 480
             var thumbPath: String? = null
             val ret = MediaMetadataRetriever()
             try {
-                ret.setDataSource(outFile.absolutePath)
+                ret.setDataSource(finalFile.absolutePath)
                 val d = ret.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
                 if (d != null && d > 0) durMs = d
                 val w = ret.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 480
@@ -479,7 +813,7 @@ class VideoNoteRecorder(
                         cropped
                     }
                     try {
-                        val tf = File(outFile.parentFile, "vn-thumb-${System.currentTimeMillis()}.jpg")
+                        val tf = File(finalFile.parentFile, "vn-thumb-${System.currentTimeMillis()}.jpg")
                         FileOutputStream(tf).use { fos ->
                             outBmp.compress(Bitmap.CompressFormat.JPEG, 82, fos)
                         }
@@ -498,13 +832,13 @@ class VideoNoteRecorder(
 
             mainHandler.post {
                 if (detached) {
-                    outFile.delete()
+                    finalFile.delete()
                     thumbPath?.takeIf { it.isNotEmpty() }?.let { File(it).delete() }
                     return@post
                 }
                 stopRes.success(
                     mapOf(
-                        "videoPath" to outFile.absolutePath,
+                        "videoPath" to finalFile.absolutePath,
                         "thumbPath" to (thumbPath ?: ""),
                         "durationMs" to durMs,
                         "width" to width,
@@ -516,8 +850,14 @@ class VideoNoteRecorder(
     }
 
     private fun cleanupSession(deleteFile: Boolean) {
-        if (deleteFile) canceled = true
+        if (deleteFile) {
+            canceled = true
+            val staleStop = pendingStopResult
+            pendingStopResult = null
+            staleStop?.error("canceled", "Запись отменена", null)
+        }
         layoutGen++
+        stopAndReleaseAudioRecorder(deleteFile = deleteFile)
         try {
             preview?.setSurfaceProvider(null)
         } catch (_: Exception) {}

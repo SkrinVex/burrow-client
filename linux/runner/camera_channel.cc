@@ -83,16 +83,17 @@ std::string pick_video_encoder() {
   return "";
 }
 
-std::string pick_audio_source() {
-  const char* sources[] = {"pulsesrc", "autoaudiosrc"};
-  for (size_t i = 0; i < 2; ++i) {
+std::vector<std::string> available_audio_sources() {
+  std::vector<std::string> out;
+  const char* sources[] = {"pipewiresrc", "pulsesrc", "alsasrc", "autoaudiosrc"};
+  for (size_t i = 0; i < 4; ++i) {
     GstElementFactory* f = gst_element_factory_find(sources[i]);
     if (f != nullptr) {
       gst_object_unref(f);
-      return sources[i];
+      out.emplace_back(sources[i]);
     }
   }
-  return "";
+  return out;
 }
 
 }  // namespace
@@ -397,123 +398,131 @@ bool launch_pipeline(const std::shared_ptr<CameraHub>& h,
                      std::string* err_out) {
   stop_session(h.get(), false, true);
 
-  std::string pipe_desc;
-  if (!record) {
-    pipe_desc = "v4l2src device=" + device +
-                " ! videoconvert ! videoscale ! "
-                "video/x-raw,format=RGBA,pixel-aspect-ratio=1/1 ! "
-                "appsink name=sink emit-signals=true max-buffers=2 drop=true";
-  } else {
-    const std::string enc = pick_video_encoder();
+  std::vector<std::string> audio_candidates;
+  std::string enc;
+  std::string crop_seg;
+  std::string aac_parse_seg;
+
+  if (record) {
+    enc = pick_video_encoder();
     if (enc.empty()) {
-      *err_out = "Видеокодек H.264/MPEG4 не найден (установите gstreamer1.0-libav)";
+      *err_out =
+          "Видеокодек H.264/MPEG4 не найден (установите gstreamer1.0-libav)";
       return false;
     }
-    const std::string asrc = pick_audio_source();
-    GstElementFactory* aac_fac = gst_element_factory_find("avenc_aac");
-    const bool with_audio = !asrc.empty() && aac_fac != nullptr;
-    if (aac_fac != nullptr) gst_object_unref(aac_fac);
-
     GstElementFactory* crop_fac = gst_element_factory_find("aspectratiocrop");
-    const std::string crop_seg =
-        crop_fac != nullptr ? "aspectratiocrop aspect-ratio=1/1 ! " : "";
-    if (crop_fac != nullptr) gst_object_unref(crop_fac);
-
-    pipe_desc = "v4l2src device=" + device +
-                " ! videoconvert ! " + crop_seg +
-                "videoscale ! "
-                "video/x-raw,width=480,height=480,pixel-aspect-ratio=1/1 ! tee name=t "
-                "t. ! queue leaky=downstream ! videoconvert ! "
-                "video/x-raw,format=RGBA ! "
-                "appsink name=sink emit-signals=true max-buffers=2 drop=true "
-                "t. ! queue ! videoconvert ! video/x-raw,format=I420 ! " +
-                enc + " ! mp4mux name=mux ! filesink location=\"" + video_out + "\"";
-    if (with_audio) {
-      pipe_desc += " " + asrc +
-                   " ! audioconvert ! audioresample ! avenc_aac ! queue ! mux.";
+    if (crop_fac != nullptr) {
+      crop_seg = "aspectratiocrop aspect-ratio=1/1 ! ";
+      gst_object_unref(crop_fac);
+    }
+    GstElementFactory* aac_fac = gst_element_factory_find("avenc_aac");
+    if (aac_fac != nullptr) {
+      gst_object_unref(aac_fac);
+      GstElementFactory* aac_parse_fac = gst_element_factory_find("aacparse");
+      if (aac_parse_fac != nullptr) {
+        aac_parse_seg = "aacparse ! ";
+        gst_object_unref(aac_parse_fac);
+      }
+      audio_candidates = available_audio_sources();
     }
   }
+  audio_candidates.emplace_back("");
 
-  GError* gerr = nullptr;
-  GstElement* pipe = gst_parse_launch(pipe_desc.c_str(), &gerr);
-  if (pipe == nullptr || gerr != nullptr) {
-    if (record && pipe_desc.find("avenc_aac") != std::string::npos) {
-      // Отступаем на запись без микрофона, если аудиоисточник недоступен.
-      if (gerr != nullptr) g_error_free(gerr);
-      if (pipe != nullptr) gst_object_unref(pipe);
-      gerr = nullptr;
-      const std::string enc = pick_video_encoder();
-      GstElementFactory* crop_fac = gst_element_factory_find("aspectratiocrop");
-      const std::string crop_seg =
-          crop_fac != nullptr ? "aspectratiocrop aspect-ratio=1/1 ! " : "";
-      if (crop_fac != nullptr) gst_object_unref(crop_fac);
+  std::string last_err = "Не удалось запустить камеру";
+  for (size_t attempt = 0; attempt < audio_candidates.size(); ++attempt) {
+    const std::string& asrc = audio_candidates[attempt];
+    std::string pipe_desc;
+    if (!record) {
       pipe_desc = "v4l2src device=" + device +
-                  " ! videoconvert ! " + crop_seg +
-                  "videoscale ! "
-                  "video/x-raw,width=480,height=480,pixel-aspect-ratio=1/1 ! tee name=t "
-                  "t. ! queue leaky=downstream ! videoconvert ! "
-                  "video/x-raw,format=RGBA ! "
-                  "appsink name=sink emit-signals=true max-buffers=2 drop=true "
-                  "t. ! queue ! videoconvert ! video/x-raw,format=I420 ! " +
-                  enc + " ! mp4mux ! filesink location=\"" + video_out + "\"";
-      pipe = gst_parse_launch(pipe_desc.c_str(), &gerr);
+                  " ! videoconvert ! videoscale ! "
+                  "video/x-raw,format=RGBA,pixel-aspect-ratio=1/1 ! "
+                  "appsink name=sink emit-signals=true max-buffers=2 drop=true";
+    } else {
+      pipe_desc =
+          "v4l2src device=" + device + " ! videoconvert ! " + crop_seg +
+          "videoscale ! "
+          "video/x-raw,width=480,height=480,pixel-aspect-ratio=1/1 ! tee name=t "
+          "t. ! queue leaky=downstream ! videoconvert ! "
+          "video/x-raw,format=RGBA ! "
+          "appsink name=sink emit-signals=true max-buffers=2 drop=true "
+          "t. ! queue max-size-buffers=0 max-size-bytes=0 "
+          "max-size-time=2000000000 ! "
+          "videoconvert ! video/x-raw,format=I420 ! " +
+          enc + " ! mp4mux name=mux ! filesink location=\"" + video_out + "\"";
+      if (!asrc.empty()) {
+        pipe_desc += " " + asrc +
+                     " ! queue max-size-buffers=0 max-size-bytes=0 "
+                     "max-size-time=2000000000 ! "
+                     "audioconvert ! audioresample ! "
+                     "audio/x-raw,rate=48000,channels=1 ! "
+                     "avenc_aac bitrate=128000 ! " +
+                     aac_parse_seg + "queue ! mux.";
+      }
     }
+
+    GError* gerr = nullptr;
+    GstElement* pipe = gst_parse_launch(pipe_desc.c_str(), &gerr);
     if (pipe == nullptr || gerr != nullptr) {
-      *err_out = gerr != nullptr && gerr->message != nullptr
-                     ? gerr->message
-                     : "Не удалось запустить камеру";
+      if (gerr != nullptr && gerr->message != nullptr) {
+        last_err = gerr->message;
+      }
       if (gerr != nullptr) g_error_free(gerr);
       if (pipe != nullptr) gst_object_unref(pipe);
-      return false;
+      continue;
     }
+
+    GstElement* sink = gst_bin_get_by_name(GST_BIN(pipe), "sink");
+    if (sink == nullptr) {
+      gst_object_unref(pipe);
+      last_err = "appsink missing";
+      continue;
+    }
+
+    BurrowCameraTexture* tex = BURROW_CAMERA_TEXTURE(
+        g_object_new(burrow_camera_texture_get_type(), nullptr));
+    if (!fl_texture_registrar_register_texture(h->registrar,
+                                               FL_TEXTURE(tex))) {
+      g_object_unref(tex);
+      gst_object_unref(sink);
+      gst_object_unref(pipe);
+      last_err = "texture registration failed";
+      continue;
+    }
+
+    h->pipeline = pipe;
+    h->appsink = sink;
+    h->texture = tex;
+    {
+      std::lock_guard<std::mutex> lock(h->store_mu);
+      h->store = *tex->store_holder;
+    }
+    h->texture_id = fl_texture_get_id(FL_TEXTURE(tex));
+    h->current_device = device;
+    h->recording = record;
+    h->video_path = record ? video_out : "";
+    h->started_at = std::chrono::steady_clock::now();
+    h->notified_w = 0;
+    h->notified_h = 0;
+
+    h->sample_sig = g_signal_connect_data(
+        sink, "new-sample", G_CALLBACK(on_cam_sample), new CamWeak{h},
+        [](gpointer data, GClosure* closure) {
+          (void)closure;
+          delete_cam_weak(data);
+        },
+        static_cast<GConnectFlags>(0));
+
+    if (gst_element_set_state(pipe, GST_STATE_PLAYING) ==
+        GST_STATE_CHANGE_FAILURE) {
+      stop_session(h.get(), false, true);
+      last_err = "Камера занята или не отвечает";
+      continue;
+    }
+    return true;
   }
 
-  GstElement* sink = gst_bin_get_by_name(GST_BIN(pipe), "sink");
-  if (sink == nullptr) {
-    gst_object_unref(pipe);
-    *err_out = "appsink missing";
-    return false;
-  }
-
-  BurrowCameraTexture* tex = BURROW_CAMERA_TEXTURE(
-      g_object_new(burrow_camera_texture_get_type(), nullptr));
-  if (!fl_texture_registrar_register_texture(h->registrar, FL_TEXTURE(tex))) {
-    g_object_unref(tex);
-    gst_object_unref(sink);
-    gst_object_unref(pipe);
-    *err_out = "texture registration failed";
-    return false;
-  }
-
-  h->pipeline = pipe;
-  h->appsink = sink;
-  h->texture = tex;
-  {
-    std::lock_guard<std::mutex> lock(h->store_mu);
-    h->store = *tex->store_holder;
-  }
-  h->texture_id = fl_texture_get_id(FL_TEXTURE(tex));
-  h->current_device = device;
-  h->recording = record;
-  h->video_path = record ? video_out : "";
-  h->started_at = std::chrono::steady_clock::now();
-  h->notified_w = 0;
-  h->notified_h = 0;
-
-  h->sample_sig = g_signal_connect_data(
-      sink, "new-sample", G_CALLBACK(on_cam_sample), new CamWeak{h},
-      [](gpointer data, GClosure* closure) {
-        (void)closure;
-        delete_cam_weak(data);
-      },
-      static_cast<GConnectFlags>(0));
-
-  if (gst_element_set_state(pipe, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
-    stop_session(h.get(), false, true);
-    *err_out = "Камера занята или не отвечает";
-    return false;
-  }
-  return true;
+  *err_out = last_err;
+  return false;
 }
 
 void destroy_cam_hub(gpointer data) {

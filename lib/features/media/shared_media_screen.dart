@@ -439,7 +439,7 @@ class _SharedTabState extends ConsumerState<_SharedTab> with AutomaticKeepAliveC
       case 'chat':
         widget.onShowInChat(item.message);
       case 'save':
-        await saveAs(context, a!, _cache);
+        await saveAttachment(context, a!, _cache);
       case 'copy':
         await Clipboard.setData(ClipboardData(text: link!.url));
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Ссылка скопирована')));

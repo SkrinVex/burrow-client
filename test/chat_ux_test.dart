@@ -171,6 +171,81 @@ void main() {
       expect(actions, 3);
     });
 
+    testWidgets('зажатие пустой зоны сбоку включает выбор сообщения, а в selecting тап по строке выбирает её', (
+      t,
+    ) async {
+      var actions = 0;
+      var selectToggles = 0;
+      final reacts = <(String, bool)>[];
+      await t.pumpWidget(
+        wrap(
+          Column(
+            children: [
+              MessageBubble(
+                message: _msg(senderId: 'bob', reactions: '{"👍":1}', reactedBy: '{"👍":["me"]}'),
+                mine: false,
+                readByPeer: false,
+                myUserId: 'me',
+                faces: false,
+                onActions: () => actions++,
+                onSelectToggle: () => selectToggles++,
+                onReact: (e, on) => reacts.add((e, on)),
+              ),
+              MessageBubble(
+                message: _msg(clientMsgId: 'c2', senderId: 'me'),
+                mine: true,
+                readByPeer: false,
+                onActions: () => actions++,
+                onSelectToggle: () => selectToggles++,
+              ),
+            ],
+          ),
+        ),
+      );
+
+      final incomingBox = t.getRect(find.byType(MessageBubble).first);
+      final outgoingBox = t.getRect(find.byType(MessageBubble).last);
+
+      // Зажатие справа от чужого пузыря и слева от своего переводит в выбор, не открывая меню.
+      await t.longPressAt(Offset(incomingBox.right - 12, incomingBox.center.dy));
+      expect(selectToggles, 1);
+      expect(actions, 0);
+
+      await t.longPressAt(Offset(outgoingBox.left + 12, outgoingBox.center.dy));
+      expect(selectToggles, 2);
+      expect(actions, 0);
+
+      // Короткий тап по пустой зоне всё так же открывает меню действий.
+      await t.tapAt(Offset(incomingBox.right - 12, incomingBox.center.dy));
+      expect(actions, 1);
+      expect(selectToggles, 2);
+
+      // В режиме выбора нажатие на текст или реакцию выбирает строку, не вызывая реакции или меню.
+      await t.pumpWidget(
+        wrap(
+          MessageBubble(
+            message: _msg(senderId: 'bob', reactions: '{"👍":1}', reactedBy: '{"👍":["me"]}'),
+            mine: false,
+            readByPeer: false,
+            myUserId: 'me',
+            faces: false,
+            selecting: true,
+            selected: true,
+            onActions: () => actions++,
+            onSelectToggle: () => selectToggles++,
+            onReact: (e, on) => reacts.add((e, on)),
+          ),
+        ),
+      );
+
+      await t.tap(find.text('Привет'), warnIfMissed: false);
+      expect(selectToggles, 3);
+      await t.tap(find.text('👍 1'), warnIfMissed: false);
+      expect(selectToggles, 4);
+      expect(reacts, isEmpty);
+      expect(actions, 1);
+    });
+
     testWidgets('точка непрослушанного на своём голосовом исчезает после прослушивания получателем', (t) async {
       final voiceMsg = _msg(
         senderId: 'me',

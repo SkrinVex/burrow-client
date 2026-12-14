@@ -716,6 +716,7 @@ CameraController::CameraController(flutter::PluginRegistrarWindows* registrar,
                               static_cast<size_t>(vh)) {
                     {
                       std::lock_guard<std::mutex> lock(sess->frame_store->mu);
+                      const bool mirror_frame = sess->recording;
                       sess->frame_store->staging.resize(
                           row_bytes * static_cast<size_t>(out_h));
                       for (UINT32 y = 0; y < out_h; ++y) {
@@ -731,9 +732,11 @@ CameraController::CameraController(flutter::PluginRegistrarWindows* registrar,
                             sess->frame_store->staging.data() +
                             static_cast<size_t>(y) * row_bytes;
                         for (UINT32 x = 0; x < out_w; ++x) {
-                          dst_row[x * 4u + 0u] = src_row[x * 4u + 2u];
-                          dst_row[x * 4u + 1u] = src_row[x * 4u + 1u];
-                          dst_row[x * 4u + 2u] = src_row[x * 4u + 0u];
+                          const UINT32 sx =
+                              mirror_frame ? (out_w - 1u - x) : x;
+                          dst_row[x * 4u + 0u] = src_row[sx * 4u + 2u];
+                          dst_row[x * 4u + 1u] = src_row[sx * 4u + 1u];
+                          dst_row[x * 4u + 2u] = src_row[sx * 4u + 0u];
                           dst_row[x * 4u + 3u] = 255u;
                         }
                       }
@@ -757,13 +760,20 @@ CameraController::CameraController(flutter::PluginRegistrarWindows* registrar,
                             const UINT32 ry = y + y_off;
                             const UINT32 src_y =
                                 def_stride < 0 ? (vh - 1u - ry) : ry;
-                            std::memcpy(
-                                dst + static_cast<size_t>(y) * row_bytes,
+                            const BYTE* src_row =
                                 raw +
-                                    static_cast<size_t>(src_y) *
-                                        static_cast<size_t>(abs_stride) +
-                                    static_cast<size_t>(x_off) * 4u,
-                                row_bytes);
+                                static_cast<size_t>(src_y) *
+                                    static_cast<size_t>(abs_stride) +
+                                static_cast<size_t>(x_off) * 4u;
+                            BYTE* dst_row =
+                                dst + static_cast<size_t>(y) * row_bytes;
+                            for (UINT32 x = 0; x < out_w; ++x) {
+                              const UINT32 sx = out_w - 1u - x;
+                              dst_row[x * 4u + 0u] = src_row[sx * 4u + 0u];
+                              dst_row[x * 4u + 1u] = src_row[sx * 4u + 1u];
+                              dst_row[x * 4u + 2u] = src_row[sx * 4u + 2u];
+                              dst_row[x * 4u + 3u] = src_row[sx * 4u + 3u];
+                            }
                           }
                           out_b->Unlock();
                           out_b->SetCurrentLength(sz);
@@ -846,6 +856,10 @@ CameraController::CameraController(flutter::PluginRegistrarWindows* registrar,
               flutter::EncodableValue(static_cast<int32_t>(out_h));
           map[flutter::EncodableValue("camera")] =
               flutter::EncodableValue(chosen_id);
+          if (record) {
+            map[flutter::EncodableValue("mirrored")] =
+                flutter::EncodableValue(false);
+          }
           result->Success(flutter::EncodableValue(map));
           return;
         }

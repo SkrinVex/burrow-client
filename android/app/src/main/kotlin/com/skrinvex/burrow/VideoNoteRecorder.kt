@@ -21,6 +21,7 @@ import android.view.Surface
 import androidx.annotation.OptIn
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.MirrorMode
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.ExperimentalPersistentRecording
@@ -361,6 +362,7 @@ class VideoNoteRecorder(
                     .build()
                 val capture = VideoCapture.Builder(recorder)
                     .setTargetRotation(dispRot)
+                    .setMirrorMode(MirrorMode.MIRROR_MODE_ON_FRONT_ONLY)
                     .build()
                 preview = prev
                 videoCapture = capture

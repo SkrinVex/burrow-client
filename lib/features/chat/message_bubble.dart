@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
@@ -305,7 +306,7 @@ class MessageBubble extends StatelessWidget {
                   color: selected ? c.link : Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
               ),
-              Expanded(child: row),
+              Expanded(child: AbsorbPointer(child: row)),
             ],
           ),
         ),
@@ -314,13 +315,18 @@ class MessageBubble extends StatelessWidget {
 
     return Stack(
       children: [
-        if (sideTarget)
+        if (sideTarget || onSelectToggle != null)
           Positioned.fill(
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: onActions,
-              onLongPress: onActions,
-              onSecondaryTap: onActions,
+              onTap: sideTarget ? onActions : null,
+              onLongPress: onSelectToggle != null
+                  ? () {
+                      unawaited(HapticFeedback.mediumImpact());
+                      onSelectToggle!();
+                    }
+                  : (sideTarget ? onActions : null),
+              onSecondaryTap: sideTarget ? onActions : null,
             ),
           ),
         row,

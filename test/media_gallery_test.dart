@@ -345,4 +345,222 @@ void main() {
       expect(find.text('Открыть'), findsOneWidget);
     },
   );
+
+  testWidgets('MediaGallery поддерживает щипок двумя пальцами, эластичное отдаление и возврат к 100%', (t) async {
+    const row = MessageRow(
+      accountId: 'acc',
+      clientMsgId: 'c1',
+      id: 'm1',
+      chatId: 'ch',
+      chatSeq: 1,
+      senderId: 'bob',
+      sender: '@bob:test.local',
+      createdAt: 1700000000000,
+      revision: 0,
+      deleted: false,
+      content: '{"type":"media","text":""}',
+      reactions: '{}',
+      status: MsgStatus.sent,
+      reactedBy: '{}',
+      attachments: '[]',
+      voiceListened: false,
+      hideForwardSender: false,
+      anonymousForward: false,
+    );
+    final items = [
+      SharedItem(
+        message: row,
+        attachment: atts.first,
+        content: Content(type: 'media', text: ''),
+      ),
+    ];
+    await t.pumpWidget(
+      MaterialApp(
+        home: MediaGallery(items: items, index: 0, cache: cache),
+      ),
+    );
+    await _waitForImages(t, 1);
+    await t.pumpAndSettle();
+
+    final scaleFinder = find.descendant(of: find.byTooltip('Сбросить масштаб'), matching: find.byType(Text));
+    int currentPercent() => int.parse(t.widget<Text>(scaleFinder).data!.replaceAll('%', ''));
+
+    expect(currentPercent(), 100);
+    final center = t.getCenter(find.byType(PageView));
+
+    // Щипок на приближение двумя пальцами.
+    final p1 = await t.startGesture(center - const Offset(30, 0), pointer: 11);
+    final p2 = await t.startGesture(center + const Offset(30, 0), pointer: 12);
+    for (var step = 1; step <= 6; step++) {
+      await p1.moveBy(const Offset(-12, 0));
+      await p2.moveBy(const Offset(12, 0));
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    await p1.up();
+    await p2.up();
+    await t.pumpAndSettle();
+    expect(currentPercent(), greaterThan(150));
+
+    // Сброс двойным тапом перед тестом эластичного отдаления.
+    await t.tapAt(center);
+    await t.pump(const Duration(milliseconds: 50));
+    await t.tapAt(center);
+    await t.pumpAndSettle();
+    expect(currentPercent(), 100);
+
+    // Эластичное отдаление ниже 100% при удержании и плавный возврат к 100% после отпускания.
+    final q1 = await t.startGesture(center - const Offset(140, 0), pointer: 21);
+    final q2 = await t.startGesture(center + const Offset(140, 0), pointer: 22);
+    for (var step = 1; step <= 6; step++) {
+      await q1.moveBy(const Offset(16, 0));
+      await q2.moveBy(const Offset(-16, 0));
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    expect(currentPercent(), lessThan(100));
+    expect(currentPercent(), greaterThanOrEqualTo(45));
+
+    await q1.up();
+    await q2.up();
+    await t.pumpAndSettle();
+    expect(currentPercent(), 100);
+  });
+
+  testWidgets('MediaGallery учитывает безопасные отступы строки состояния и панели навигации', (t) async {
+    t.view.physicalSize = const Size(412, 915);
+    t.view.devicePixelRatio = 1.0;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+
+    const row = MessageRow(
+      accountId: 'acc',
+      clientMsgId: 'c1',
+      id: 'm1',
+      chatId: 'ch',
+      chatSeq: 1,
+      senderId: 'bob',
+      sender: '@bob:test.local',
+      createdAt: 1700000000000,
+      revision: 0,
+      deleted: false,
+      content: '{"type":"media","text":"Подпись с отступом"}',
+      reactions: '{}',
+      status: MsgStatus.sent,
+      reactedBy: '{}',
+      attachments: '[]',
+      voiceListened: false,
+      hideForwardSender: false,
+      anonymousForward: false,
+    );
+    final items = [
+      SharedItem(
+        message: row,
+        attachment: atts.first,
+        content: Content(type: 'media', text: 'Подпись с отступом'),
+      ),
+    ];
+
+    await t.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(
+            size: Size(412, 915),
+            padding: EdgeInsets.only(top: 44, bottom: 28),
+            viewPadding: EdgeInsets.only(top: 44, bottom: 28),
+            viewInsets: EdgeInsets.only(bottom: 260),
+          ),
+          child: MediaGallery(items: items, index: 0, cache: cache),
+        ),
+      ),
+    );
+    await _waitForImages(t, 1);
+    await t.pumpAndSettle();
+
+    final backRect = t.getRect(find.byTooltip('Назад'));
+    final captionRect = t.getRect(find.text('Подпись с отступом'));
+    final imageRect = t.getRect(find.byType(Image).first);
+
+    expect(backRect.top, greaterThanOrEqualTo(44.0));
+    expect(captionRect.bottom, lessThanOrEqualTo(915.0 - 28.0));
+    expect(imageRect.top, greaterThanOrEqualTo(44.0));
+    expect(imageRect.bottom, lessThanOrEqualTo(915.0 - 28.0));
+  });
+
+  testWidgets('MediaGallery показывает в нижней ленте миниатюры только текущего сообщения-альбома', (t) async {
+    final img4 = Attachment(id: 'img4', mime: 'image/png', size: _png1x1.length, name: 'p4.png');
+    await t.runAsync(() async {
+      final dir = await MediaCache.dirFor('acc', root: () async => tmp);
+      await File('${dir.path}/${img4.id}').writeAsBytes(_png1x1);
+    });
+
+    const msgA = MessageRow(
+      accountId: 'acc',
+      clientMsgId: 'c1',
+      id: 'm1',
+      chatId: 'ch',
+      chatSeq: 1,
+      senderId: 'bob',
+      sender: '@bob:test.local',
+      createdAt: 1700000000000,
+      revision: 0,
+      deleted: false,
+      content: '{"type":"media","text":"Одиночное фото"}',
+      reactions: '{}',
+      status: MsgStatus.sent,
+      reactedBy: '{}',
+      attachments: '[]',
+      voiceListened: false,
+      hideForwardSender: false,
+      anonymousForward: false,
+    );
+    const msgB = MessageRow(
+      accountId: 'acc',
+      clientMsgId: 'c2',
+      id: 'm2',
+      chatId: 'ch',
+      chatSeq: 2,
+      senderId: 'bob',
+      sender: '@bob:test.local',
+      createdAt: 1700000060000,
+      revision: 0,
+      deleted: false,
+      content: '{"type":"media","text":"Пачка из трёх"}',
+      reactions: '{}',
+      status: MsgStatus.sent,
+      reactedBy: '{}',
+      attachments: '[]',
+      voiceListened: false,
+      hideForwardSender: false,
+      anonymousForward: false,
+    );
+    final items = [
+      SharedItem(
+        message: msgA,
+        attachment: img4,
+        content: Content(type: 'media', text: 'Одиночное фото'),
+      ),
+      for (final a in atts)
+        SharedItem(
+          message: msgB,
+          attachment: a,
+          content: Content(type: 'media', text: 'Пачка из трёх'),
+        ),
+    ];
+
+    await t.pumpWidget(
+      MaterialApp(
+        home: MediaGallery(items: items, index: 1, cache: cache),
+      ),
+    );
+    await _waitForImages(t, 1);
+    await t.pumpAndSettle();
+
+    expect(find.text('2 из 4'), findsOneWidget);
+    expect(find.descendant(of: find.byType(ListView), matching: find.byType(GestureDetector)), findsNWidgets(3));
+
+    await t.drag(find.byType(PageView), const Offset(450, 0));
+    await t.pumpAndSettle();
+    await _waitForImages(t, 1);
+    expect(find.text('1 из 4'), findsOneWidget);
+    expect(find.byType(ListView), findsNothing);
+  });
 }

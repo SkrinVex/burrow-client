@@ -168,8 +168,8 @@ void main() {
     test('сколько сообщений ленты новее нужного — для перехода к нему', () async {
       await fill();
       final m = await db.messageByKey('acc', 'm0002');
-      // В c1 после m0002 ещё 6 сообщений (удалённые в ленте тоже есть — как плашки).
-      expect(await db.newerCount(m!), 6);
+      // В c1 после m0002 ещё 4 видимых сообщения (удалённые в ленте больше не показываются).
+      expect(await db.newerCount(m!), 4);
       expect(await db.messageByKey('other', 'm0002'), isNull);
     });
   });

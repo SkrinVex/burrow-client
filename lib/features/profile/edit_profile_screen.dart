@@ -46,9 +46,11 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
       _busy = true;
       _error = null;
     });
+    var savingLinks = false;
     try {
       // Соцсети: ошибки ввода подсвечены в своих строках, сохранять рано.
       final editor = _links.currentState;
+      editor?.setError(null);
       if (editor != null && editor.changed && editor.hasNotFound) {
         editor.setError('Исправьте или уберите несуществующие ссылки перед сохранением');
         return;
@@ -56,17 +58,33 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
       final links = editor != null && editor.changed ? editor.collect() : null;
       if (editor != null && editor.changed && links == null) return;
       // Сначала соцсети: их сервер проверяет строже, и при отказе остальное не сохранится наполовину.
-      if (links != null) await api.setProfileLinks(links);
+      if (links != null) {
+        savingLinks = true;
+        await api.setProfileLinks(links);
+        savingLinks = false;
+      }
       await api.updateMe(displayName: _name.text.trim(), bio: _bio.text.trim());
       ref.invalidate(meProvider);
       if (mounted) Navigator.of(context).pop();
     } on ApiException catch (e) {
-      if (e.code == 'invalid_links' || e.code == 'link_not_found' || e.code == 'unsupported') {
-        _links.currentState?.setError(e.message.isNotEmpty ? e.message : 'Сервер не принял ссылки');
+      if (!mounted) return;
+      if (e.code == 'invalid_links' ||
+          e.code == 'link_not_found' ||
+          e.code == 'unsupported' ||
+          (savingLinks && e.code == 'rate_limited')) {
+        final msg = e.code == 'rate_limited' && e.message.isEmpty
+            ? 'Слишком много попыток — подождите немного'
+            : (e.message.isNotEmpty ? e.message : 'Сервер не принял ссылки');
+        _links.currentState?.setError(msg);
       } else {
-        setState(() => _error = e.message);
+        setState(
+          () => _error = e.code == 'rate_limited' && e.message.isEmpty
+              ? 'Слишком много попыток — подождите немного'
+              : e.message,
+        );
       }
     } catch (_) {
+      if (!mounted) return;
       setState(() => _error = 'Нет связи с сервером');
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -102,9 +120,9 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
       await api.updateMe(privacy: p);
       ref.invalidate(meProvider);
     } on ApiException catch (e) {
-      _snack(e.message);
+      if (mounted) _snack(e.message);
     } catch (_) {
-      _snack('Нет связи с сервером');
+      if (mounted) _snack('Нет связи с сервером');
     }
   }
 

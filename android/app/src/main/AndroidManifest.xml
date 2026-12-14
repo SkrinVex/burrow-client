@@ -104,6 +104,9 @@
         <receiver
             android:name=".NotificationActionReceiver"
             android:exported="false" />
+        <receiver
+            android:name="com.dexterous.flutterlocalnotifications.ActionBroadcastReceiver"
+            android:exported="false" />
         <!-- Пуши FCM (сборки с google-services.json). -->
         <service
             android:name=".BurrowMessagingService"

@@ -14,19 +14,21 @@ import '../chat/attachments.dart' show formatSize, maxInlineSvgBytes, openExtern
 
 /// Элемент галереи: вложение и необязательный контекст сообщения.
 class GalleryItem {
-  const GalleryItem({required this.attachment, this.message, this.caption = '', this.createdAt});
+  const GalleryItem({required this.attachment, this.message, this.caption = '', this.createdAt, this.thumbMediaId});
 
   factory GalleryItem.fromShared(SharedItem item) => GalleryItem(
     attachment: item.attachment!,
     message: item.message,
     caption: item.content?.text ?? '',
     createdAt: item.message.createdAt,
+    thumbMediaId: item.content?.thumbnail ?? item.content?.mediaMeta[item.attachment!.id]?.thumb,
   );
 
   final Attachment attachment;
   final MessageRow? message;
   final String caption;
   final int? createdAt;
+  final String? thumbMediaId;
 }
 
 /// Полноэкранный просмотр всех фото и видео чата: листание вбок, масштаб жестами.
@@ -215,6 +217,7 @@ class _GalleryViewState extends State<_GalleryView> {
                 itemBuilder: (_, i) => _Page(
                   key: ValueKey('${_items[i].message?.clientMsgId ?? i}/${_items[i].attachment.id}'),
                   a: _items[i].attachment,
+                  thumbMediaId: _items[i].thumbMediaId,
                   cache: widget.cache,
                   onZoom: (z) {
                     if (i == _index && z != _zoomed) setState(() => _zoomed = z);
@@ -277,9 +280,10 @@ class _GalleryViewState extends State<_GalleryView> {
 }
 
 class _Page extends StatefulWidget {
-  const _Page({super.key, required this.a, required this.cache, required this.onZoom});
+  const _Page({super.key, required this.a, this.thumbMediaId, required this.cache, required this.onZoom});
 
   final Attachment a;
+  final String? thumbMediaId;
   final MediaCache? cache;
   final ValueChanged<bool> onZoom;
 
@@ -293,43 +297,68 @@ class _PageState extends State<_Page> {
   File? _file;
   File? _videoThumb;
   bool _svgOk = false;
+  bool _svgTooLarge = false;
   double? _progress; // null — не качается
   bool _failed = false;
+  int _loadGen = 0;
 
-  Future<void> _setLoadedFile(File f) async {
+  Future<void> _setLoadedFile(File f, int gen) async {
     var svgOk = false;
+    var svgTooLarge = false;
     if (widget.a.isSvg) {
       try {
         final len = await f.length();
         svgOk = len > 0 && len <= maxInlineSvgBytes;
+        svgTooLarge = len > maxInlineSvgBytes;
       } catch (_) {}
     }
-    if (!mounted) return;
+    if (!mounted || gen != _loadGen) return;
     setState(() {
       _file = f;
       _svgOk = svgOk;
+      _svgTooLarge = svgTooLarge;
     });
   }
 
-  @override
-  void initState() {
-    super.initState();
-    _zoom.addListener(() => widget.onZoom(_zoom.value.getMaxScaleOnAxis() > 1.01));
+  void _startInitialLoad() {
+    final gen = ++_loadGen;
     // Фото и SVG качаем сразу, видео — только миниатюру (сам файл по нажатию).
     widget.cache?.cached(widget.a.id).then((f) {
-      if (!mounted) return;
+      if (!mounted || gen != _loadGen) return;
       if (f != null) {
-        unawaited(_setLoadedFile(f));
+        unawaited(_setLoadedFile(f, gen));
       } else if (widget.a.isImage || (widget.a.isSvg && widget.a.size <= maxInlineSvgBytes)) {
         unawaited(_load());
       }
     });
     if (widget.a.isVideo && widget.cache != null) {
       unawaited(
-        widget.cache!.getThumb(widget.a.id).then((t) {
-          if (mounted && t != null) setState(() => _videoThumb = t);
+        widget.cache!.getThumb(widget.a.id, thumbMediaId: widget.thumbMediaId).then((t) {
+          if (mounted && gen == _loadGen && t != null) setState(() => _videoThumb = t);
         }),
       );
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _zoom.addListener(() => widget.onZoom(_zoom.value.getMaxScaleOnAxis() > 1.01));
+    _startInitialLoad();
+  }
+
+  @override
+  void didUpdateWidget(_Page old) {
+    super.didUpdateWidget(old);
+    if (old.a.id != widget.a.id || old.thumbMediaId != widget.thumbMediaId || old.cache != widget.cache) {
+      _file = null;
+      _videoThumb = null;
+      _svgOk = false;
+      _svgTooLarge = false;
+      _progress = null;
+      _failed = false;
+      _zoom.value = Matrix4.identity();
+      _startInitialLoad();
     }
   }
 
@@ -354,6 +383,7 @@ class _PageState extends State<_Page> {
   Future<File?> _load() async {
     final c = widget.cache;
     if (c == null || _progress != null) return null;
+    final gen = ++_loadGen;
     setState(() {
       _progress = 0;
       _failed = false;
@@ -362,16 +392,17 @@ class _PageState extends State<_Page> {
       final f = await c.get(
         widget.a.id,
         onProgress: (got, total) {
-          if (mounted && total > 0) setState(() => _progress = got / total);
+          if (mounted && gen == _loadGen && total > 0) setState(() => _progress = got / total);
         },
       );
-      await _setLoadedFile(f);
+      if (!mounted || gen != _loadGen) return null;
+      await _setLoadedFile(f, gen);
       return f;
     } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      if (mounted && gen == _loadGen) setState(() => _failed = true);
       return null;
     } finally {
-      if (mounted) setState(() => _progress = null);
+      if (mounted && gen == _loadGen) setState(() => _progress = null);
     }
   }
 
@@ -423,6 +454,7 @@ class _PageState extends State<_Page> {
       );
     }
     const white = TextStyle(color: Colors.white70);
+    final tooLargeSvg = widget.a.isSvg && f != null && _svgTooLarge;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -442,14 +474,18 @@ class _PageState extends State<_Page> {
                   shape: const CircleBorder(),
                   child: InkWell(
                     customBorder: const CircleBorder(),
-                    onTap: widget.a.isVideo ? _play : _load,
+                    onTap: tooLargeSvg
+                        ? () => unawaited(openExternally(context, widget.a, f))
+                        : (widget.a.isVideo ? _play : _load),
                     child: p != null
                         ? Padding(
                             padding: const EdgeInsets.all(18),
                             child: CircularProgressIndicator(value: p > 0 ? p : null, color: Colors.white),
                           )
                         : Icon(
-                            widget.a.isVideo
+                            tooLargeSvg
+                                ? Icons.open_in_new_rounded
+                                : widget.a.isVideo
                                 ? Icons.play_arrow_rounded
                                 : (_failed ? Icons.refresh_rounded : Icons.download_rounded),
                             color: Colors.white,
@@ -460,7 +496,15 @@ class _PageState extends State<_Page> {
               ),
               const SizedBox(height: 12),
               if (widget.a.name.isNotEmpty) Text(widget.a.name, style: white, textAlign: TextAlign.center),
-              Text(_failed ? 'Не загрузилось' : formatSize(widget.a.size), style: white),
+              Text(
+                _failed
+                    ? 'Не загрузилось'
+                    : tooLargeSvg
+                    ? 'Векторное изображение слишком большое для предпросмотра · ${formatSize(widget.a.size)}'
+                    : formatSize(widget.a.size),
+                style: white,
+                textAlign: TextAlign.center,
+              ),
             ],
           ),
         ),

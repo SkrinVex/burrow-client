@@ -238,7 +238,7 @@ class _ChatTile extends ConsumerWidget {
     final title = chatTitle(chat);
     final time = chat.lastAt == 0 ? '' : _time(DateTime.fromMillisecondsSinceEpoch(chat.lastAt));
     final unread = chat.unread > 0;
-    final muted = chat.mutedUntil > DateTime.now().millisecondsSinceEpoch;
+    final muted = isChatMuted(chat.mutedUntil, DateTime.now().millisecondsSinceEpoch);
     final draft = ref.watch(draftsProvider.select((d) => d.value?[chat.id]))?.replaceAll('\n', ' ').trim();
     final mineLast = chat.lastSenderId != null && chat.lastSenderId == myId && chat.type != 'saved';
     final online = chat.type == 'direct' && chat.peerId != null
@@ -383,7 +383,7 @@ class _ChatTile extends ConsumerWidget {
   Future<void> _menu(BuildContext context, WidgetRef ref) async {
     final api = ref.read(apiProvider);
     if (api == null) return;
-    final muted = chat.mutedUntil > DateTime.now().millisecondsSinceEpoch;
+    final muted = isChatMuted(chat.mutedUntil, DateTime.now().millisecondsSinceEpoch);
     final action = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,

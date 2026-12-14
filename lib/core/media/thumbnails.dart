@@ -131,7 +131,7 @@ Future<bool> _runFfmpegThumb(String inputPath, String outPath, {required String 
       '-frames:v',
       '1',
       '-vf',
-      "scale='min(640,iw)':-2",
+      "scale='trunc(iw*sar/2)*2':'trunc(ih/2)*2',setsar=1,scale='min(640,iw)':-2",
       '-q:v',
       '4',
       '-y',

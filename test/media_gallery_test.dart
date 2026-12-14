@@ -131,6 +131,7 @@ void main() {
       attachments: '[]',
       voiceListened: false,
       hideForwardSender: false,
+      anonymousForward: false,
     );
     final items = [
       for (final a in atts)

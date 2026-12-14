@@ -22,12 +22,50 @@ class CameraDeviceInfo {
 
 /// Запущенная сессия предпросмотра или записи видеосообщения-кружка.
 class VideoNoteSession {
-  const VideoNoteSession({required this.textureId, required this.width, required this.height, required this.camera});
+  const VideoNoteSession({
+    required this.textureId,
+    required this.width,
+    required this.height,
+    required this.camera,
+    this.rotation = 0,
+    this.mirrored = false,
+  });
 
   final int textureId;
   final int width;
   final int height;
   final String camera;
+  final int rotation;
+  final bool mirrored;
+}
+
+/// Отображает текстуру предпросмотра камеры с учётом поворота, отражения фронталки и Cover-обрезки.
+Widget buildCameraPreviewTexture({
+  required int textureId,
+  required int width,
+  required int height,
+  int rotation = 0,
+  bool mirrored = false,
+}) {
+  final w = width > 0 ? width.toDouble() : 480.0;
+  final h = height > 0 ? height.toDouble() : 480.0;
+  final turns = ((rotation % 360) + 360) % 360 ~/ 90;
+  return FittedBox(
+    fit: BoxFit.cover,
+    clipBehavior: Clip.hardEdge,
+    child: Transform(
+      alignment: Alignment.center,
+      transform: mirrored ? Matrix4.diagonal3Values(-1, 1, 1) : Matrix4.identity(),
+      child: RotatedBox(
+        quarterTurns: turns,
+        child: SizedBox(
+          width: w,
+          height: h,
+          child: Texture(textureId: textureId),
+        ),
+      ),
+    ),
+  );
 }
 
 /// Результат завершённой записи видеосообщения-кружка.
@@ -52,6 +90,47 @@ class CameraBridge {
   CameraBridge._();
 
   static const _ch = MethodChannel('burrow/camera');
+  static bool _handlerReady = false;
+
+  static final Map<int, VideoNoteSession> _pendingLayouts = <int, VideoNoteSession>{};
+
+  /// Уведомление об изменении размеров/ориентации буфера предпросмотра.
+  static void Function(VideoNoteSession layout)? onPreviewLayout;
+
+  static void _ensureHandler() {
+    if (_handlerReady) return;
+    _handlerReady = true;
+    _ch.setMethodCallHandler((call) async {
+      if (call.method != 'onPreviewLayout') return;
+      final args = call.arguments;
+      if (args is! Map) return;
+      final tex = (args['textureId'] as num?)?.toInt();
+      if (tex == null) return;
+      final session = VideoNoteSession(
+        textureId: tex,
+        width: (args['width'] as num?)?.toInt() ?? 480,
+        height: (args['height'] as num?)?.toInt() ?? 480,
+        camera: args['camera'] as String? ?? '',
+        rotation: (args['rotation'] as num?)?.toInt() ?? 0,
+        mirrored: args['mirrored'] == true,
+      );
+      _pendingLayouts[tex] = session;
+      onPreviewLayout?.call(session);
+    });
+  }
+
+  static VideoNoteSession _mergePendingLayout(VideoNoteSession base) {
+    final pending = _pendingLayouts.remove(base.textureId);
+    if (pending == null) return base;
+    return VideoNoteSession(
+      textureId: base.textureId,
+      width: pending.width > 0 ? pending.width : base.width,
+      height: pending.height > 0 ? pending.height : base.height,
+      camera: pending.camera.isNotEmpty ? pending.camera : base.camera,
+      rotation: pending.rotation,
+      mirrored: pending.mirrored,
+    );
+  }
 
   static Future<List<CameraDeviceInfo>> listCameras() async {
     try {
@@ -78,6 +157,8 @@ class CameraBridge {
   }
 
   static Future<VideoNoteSession> startVideoNote({String camera = 'front', int maxDurationMs = 60000}) async {
+    _ensureHandler();
+    _pendingLayouts.clear();
     final raw = await _ch.invokeMapMethod<String, dynamic>('startVideoNote', {
       'camera': camera,
       'maxDurationMs': maxDurationMs,
@@ -86,32 +167,54 @@ class CameraBridge {
     if (tex == null) {
       throw PlatformException(code: 'camera_error', message: 'Не удалось запустить камеру');
     }
-    return VideoNoteSession(
-      textureId: tex,
-      width: (raw?['width'] as num?)?.toInt() ?? 480,
-      height: (raw?['height'] as num?)?.toInt() ?? 480,
-      camera: raw?['camera'] as String? ?? camera,
+    final cam = raw?['camera'] as String? ?? camera;
+    return _mergePendingLayout(
+      VideoNoteSession(
+        textureId: tex,
+        width: (raw?['width'] as num?)?.toInt() ?? 480,
+        height: (raw?['height'] as num?)?.toInt() ?? 480,
+        camera: cam,
+        rotation: (raw?['rotation'] as num?)?.toInt() ?? 0,
+        mirrored: raw?['mirrored'] as bool? ?? (cam == 'front'),
+      ),
     );
   }
 
   static Future<VideoNoteSession?> flipCamera({VideoNoteSession? current}) async {
+    _ensureHandler();
     final raw = await _ch.invokeMapMethod<String, dynamic>('flipCamera');
     if (raw == null) return current;
     final tex = (raw['textureId'] as num?)?.toInt();
     final cam = raw['camera'] as String? ?? current?.camera ?? '';
+    final rot = (raw['rotation'] as num?)?.toInt() ?? current?.rotation ?? 0;
+    final mir = raw['mirrored'] as bool? ?? (cam.isNotEmpty ? cam == 'front' : (current?.mirrored ?? false));
     if (tex != null) {
-      return VideoNoteSession(
-        textureId: tex,
-        width: (raw['width'] as num?)?.toInt() ?? current?.width ?? 480,
-        height: (raw['height'] as num?)?.toInt() ?? current?.height ?? 480,
-        camera: cam,
+      return _mergePendingLayout(
+        VideoNoteSession(
+          textureId: tex,
+          width: (raw['width'] as num?)?.toInt() ?? current?.width ?? 480,
+          height: (raw['height'] as num?)?.toInt() ?? current?.height ?? 480,
+          camera: cam,
+          rotation: rot,
+          mirrored: mir,
+        ),
       );
     }
     if (current == null) return null;
-    return VideoNoteSession(textureId: current.textureId, width: current.width, height: current.height, camera: cam);
+    return _mergePendingLayout(
+      VideoNoteSession(
+        textureId: current.textureId,
+        width: (raw['width'] as num?)?.toInt() ?? current.width,
+        height: (raw['height'] as num?)?.toInt() ?? current.height,
+        camera: cam,
+        rotation: rot,
+        mirrored: mir,
+      ),
+    );
   }
 
   static Future<VideoNoteResult?> stopVideoNote() async {
+    _pendingLayouts.clear();
     final raw = await _ch.invokeMapMethod<String, dynamic>('stopVideoNote');
     final path = raw?['videoPath'] as String?;
     if (path == null || path.isEmpty) return null;
@@ -126,12 +229,15 @@ class CameraBridge {
   }
 
   static Future<void> cancelVideoNote() async {
+    _pendingLayouts.clear();
     try {
       await _ch.invokeMethod<void>('cancelVideoNote');
     } catch (_) {}
   }
 
   static Future<VideoNoteSession> _startPreview({String? camera}) async {
+    _ensureHandler();
+    _pendingLayouts.clear();
     final raw = await _ch.invokeMapMethod<String, dynamic>('startPreview', {
       if (camera != null && camera.isNotEmpty) 'camera': camera,
     });
@@ -139,15 +245,20 @@ class CameraBridge {
     if (tex == null) {
       throw PlatformException(code: 'no_camera', message: 'Камера не найдена');
     }
-    return VideoNoteSession(
-      textureId: tex,
-      width: (raw?['width'] as num?)?.toInt() ?? 480,
-      height: (raw?['height'] as num?)?.toInt() ?? 480,
-      camera: raw?['camera'] as String? ?? '',
+    return _mergePendingLayout(
+      VideoNoteSession(
+        textureId: tex,
+        width: (raw?['width'] as num?)?.toInt() ?? 480,
+        height: (raw?['height'] as num?)?.toInt() ?? 480,
+        camera: raw?['camera'] as String? ?? '',
+        rotation: (raw?['rotation'] as num?)?.toInt() ?? 0,
+        mirrored: raw?['mirrored'] == true,
+      ),
     );
   }
 
   static Future<void> _stopPreview() async {
+    _pendingLayouts.clear();
     try {
       await _ch.invokeMethod<void>('stopPreview');
     } catch (_) {}
@@ -174,6 +285,8 @@ class _DesktopCameraDialogState extends State<_DesktopCameraDialog> {
   int? _textureId;
   int _previewW = 480;
   int _previewH = 480;
+  int _previewRotation = 0;
+  bool _previewMirrored = false;
   int _openSeq = 0;
   bool _loading = true;
   bool _capturing = false;
@@ -182,7 +295,18 @@ class _DesktopCameraDialogState extends State<_DesktopCameraDialog> {
   @override
   void initState() {
     super.initState();
+    CameraBridge.onPreviewLayout = _onLayout;
     unawaited(_init());
+  }
+
+  void _onLayout(VideoNoteSession layout) {
+    if (!mounted || layout.textureId != _textureId) return;
+    setState(() {
+      if (layout.width > 0) _previewW = layout.width;
+      if (layout.height > 0) _previewH = layout.height;
+      _previewRotation = layout.rotation;
+      _previewMirrored = layout.mirrored;
+    });
   }
 
   Future<void> _init() async {
@@ -216,6 +340,8 @@ class _DesktopCameraDialogState extends State<_DesktopCameraDialog> {
         _textureId = sess.textureId;
         _previewW = sess.width > 0 ? sess.width : 480;
         _previewH = sess.height > 0 ? sess.height : 480;
+        _previewRotation = sess.rotation;
+        _previewMirrored = sess.mirrored;
         _selected = sess.camera.isNotEmpty ? sess.camera : id;
         _loading = false;
       });
@@ -262,6 +388,9 @@ class _DesktopCameraDialogState extends State<_DesktopCameraDialog> {
 
   @override
   void dispose() {
+    if (identical(CameraBridge.onPreviewLayout, _onLayout)) {
+      CameraBridge.onPreviewLayout = null;
+    }
     unawaited(CameraBridge._stopPreview());
     super.dispose();
   }
@@ -308,14 +437,12 @@ class _DesktopCameraDialogState extends State<_DesktopCameraDialog> {
                         )
                       : _textureId == null
                       ? const SizedBox.shrink()
-                      : FittedBox(
-                          fit: BoxFit.cover,
-                          clipBehavior: Clip.hardEdge,
-                          child: SizedBox(
-                            width: _previewW.toDouble(),
-                            height: _previewH.toDouble(),
-                            child: Texture(textureId: _textureId!),
-                          ),
+                      : buildCameraPreviewTexture(
+                          textureId: _textureId!,
+                          width: _previewW,
+                          height: _previewH,
+                          rotation: _previewRotation,
+                          mirrored: _previewMirrored,
                         ),
                 ),
               ),

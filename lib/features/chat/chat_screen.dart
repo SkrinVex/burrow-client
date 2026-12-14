@@ -16,6 +16,7 @@ import '../../core/api/models.dart';
 import '../../core/api/server_features.dart';
 import '../../core/db/database.dart';
 import '../../core/db/shared_media.dart';
+import '../../core/desktop/tray.dart';
 import '../../core/links/burrow_links.dart';
 import '../../core/links/link_previewer.dart';
 import '../../core/media/camera_bridge.dart' show VideoNoteResult;
@@ -63,6 +64,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   bool? _historyFailed; // первая загрузка не удалась (например, чата больше нет)
   bool _historyDone = false; // первый запрос истории закончился (успешно или нет)
   bool _hadChat = false; // чат был в базе, пока экран открыт
+  String? _lastChatType;
   final _typing = <String, Timer>{};
 
   /// Что делает: null — печатает, voice — записывает голосовое, upload — отправляет файл.
@@ -119,6 +121,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     FocusManager.instance.addListener(_keepFocus);
+    DesktopTray.hiddenNotifier.addListener(_onTrayHiddenChanged);
     final engine = ref.read(engineProvider);
     _account = ref.read(sessionProvider).value;
     _cancelNotifications();
@@ -156,6 +159,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     });
   }
 
+  void _onTrayHiddenChanged() {
+    _syncActiveChat();
+    if (!DesktopTray.isHidden && mounted) {
+      _cancelNotifications();
+      setState(() {});
+    }
+  }
+
   @override
   void didUpdateWidget(ChatScreen old) {
     super.didUpdateWidget(old);
@@ -165,6 +176,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       _editing = null;
       _editText = null;
       _limit = 100;
+      _hadChat = false;
+      _lastChatType = null;
     }
     // Тот же чат открыли снова, но уже с переходом к сообщению.
     if (widget.focusMessage != old.focusMessage) _focusOn(widget.focusMessage);
@@ -306,6 +319,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     _activeChatEngine = null;
     WidgetsBinding.instance.removeObserver(this);
     FocusManager.instance.removeListener(_keepFocus);
+    DesktopTray.hiddenNotifier.removeListener(_onTrayHiddenChanged);
     _keyFocus.dispose();
     _typingSub?.cancel();
     _incomingSub?.cancel();
@@ -682,14 +696,26 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final engine = ref.read(engineProvider);
     if (ordered.isEmpty || acc == null || api == null || engine == null) return;
     final db = ref.read(databaseProvider);
-    final choice = await showForwardPickerSheet(context, accountId: acc.id, db: db, messages: ordered);
-    if (choice == null || choice.targets.isEmpty || !mounted) return;
     final cache = ref.read(mediaCacheProvider);
+    final supportsForward = await api.supports(ServerFeatures.messageForward);
+    final supportsAnon = supportsForward && await api.supports(ServerFeatures.messageForwardAnonymous);
+    if (!mounted) return;
+    final choice = await showForwardPickerSheet(
+      context,
+      accountId: acc.id,
+      db: db,
+      messages: ordered,
+      cache: cache,
+      supportsForward: supportsForward,
+      supportsAnonymous: supportsAnon,
+      myUserId: acc.userId,
+    );
+    if (choice == null || choice.targets.isEmpty || !mounted) return;
     String? singleOtherId;
     var ok = false;
     await _run(() async {
       for (final target in choice.targets) {
-        final targetId = await resolveTargetChatId(target, api, myUsername: acc.username);
+        final targetId = await resolveTargetChatId(target, api, engine: engine, myUsername: acc.username);
         if (choice.targets.length == 1 && targetId != widget.chatId) {
           singleOtherId = targetId;
         }
@@ -697,6 +723,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
           toChatId: targetId,
           sources: ordered,
           hideSender: choice.hideSender,
+          anonymousForward: choice.anonymousForward,
           hideCaption: choice.hideCaption,
           comment: choice.comment.isEmpty ? null : choice.comment,
           mediaCache: cache,
@@ -728,7 +755,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final acc = ref.read(sessionProvider).value;
     if (info.chatId.isNotEmpty && acc != null) {
       unawaited(() async {
-        final c = await ref.read(databaseProvider).watchChat(acc.id, info.chatId).first;
+        final c = await ref.read(databaseProvider).chatById(acc.id, info.chatId);
         if (!mounted) return;
         if (c != null) {
           if (c.id != widget.chatId) context.go('/chat/${c.id}');
@@ -934,7 +961,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     }
 
     // Чата нет в базе, а история не грузится — нас исключили или чат удалён.
-    if (chat != null) _hadChat = true;
+    if (chat != null) {
+      _hadChat = true;
+      _lastChatType = chat.type;
+    }
     // Пропал, пока экран открыт (исключили, вышли с другого устройства) — тоже «недоступен».
     final gone = chat == null && !chatRes.isLoading && (_historyFailed == true || _hadChat);
     final title = chat == null ? '' : chatTitle(chat);
@@ -979,6 +1009,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final muted = isChatMuted(chat?.mutedUntil ?? 0, DateTime.now().millisecondsSinceEpoch);
     final canPost = !gone && chat != null && (chat.type != 'channel' || chat.role == 'owner' || chat.role == 'admin');
     final byId = {for (final m in msgs) ?m.id: m};
+    final deletedIds = ref.watch(deletedMessageIdsProvider(widget.chatId)).value ?? const <String>{};
     final myId = session?.userId ?? '';
     final domain = session?.domain ?? '';
     final replyTo = _replyTo;
@@ -1112,7 +1143,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                   actions: [
                     if (chat != null && chat.type != 'saved')
                       IconButton(
-                        tooltip: 'Меню чата',
+                        tooltip: switch (chat.type) {
+                          'channel' => 'Меню канала',
+                          'group' => 'Меню группы',
+                          _ => 'Меню чата',
+                        },
                         icon: const Icon(Icons.more_vert_rounded),
                         onPressed: () => _menu(chat),
                       ),
@@ -1126,7 +1161,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                     child: Padding(
                       padding: const EdgeInsets.all(32),
                       child: Text(
-                        'Чат недоступен: его удалили или вас исключили.',
+                        (chat?.type ?? _lastChatType) == 'channel'
+                            ? 'Канал недоступен: его удалили или вас исключили.'
+                            : 'Чат недоступен: его удалили или вас исключили.',
                         textAlign: TextAlign.center,
                         style: TextStyle(color: t.colorScheme.onSurfaceVariant),
                       ),
@@ -1142,7 +1179,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                         child: IgnorePointer(
                           child: AnimatedSwitcher(
                             duration: const Duration(milliseconds: 280),
-                            child: warming ? ChatSkeleton(channel: chat?.type == 'channel') : const SizedBox.shrink(),
+                            child: warming
+                                ? ChatSkeleton(channel: (chat?.type ?? _lastChatType) == 'channel')
+                                : const SizedBox.shrink(),
                           ),
                         ),
                       ),
@@ -1169,6 +1208,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                           final newer = i > 0 ? msgs[msgs.length - i] : null;
                           final mine = m.senderId == session?.userId;
                           final original = m.replyTo == null ? null : byId[m.replyTo];
+                          final replyDeleted =
+                              original?.deleted == true || (original == null && deletedIds.contains(m.replyTo));
                           final newDay = older == null || !_sameDay(older.createdAt, m.createdAt);
                           final unreadHere = msgs.length - 1 - i == firstUnread;
                           final nextNewDay = newer == null || !_sameDay(m.createdAt, newer.createdAt);
@@ -1224,7 +1265,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                               onSenderTap: isGroupIncoming && !m.deleted ? () => _showProfile(senderAddr) : null,
                               hasTail: !sameAsNewer,
                               forward: forward,
-                              onForwardTap: forward == null ? null : () => _onForwardTap(forward!),
+                              onForwardTap:
+                                  forward != null &&
+                                      (forward.chatId.isNotEmpty ||
+                                          forward.chatPublicName.isNotEmpty ||
+                                          forward.senderAddress.isNotEmpty)
+                                  ? () => _onForwardTap(forward!)
+                                  : null,
                               selecting: _selecting,
                               selected: _selected.contains(m.clientMsgId),
                               onSelectToggle: m.deleted
@@ -1239,12 +1286,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                               reply: m.replyTo == null
                                   ? null
                                   : ReplyPreview(
-                                      author: original == null
+                                      author: replyDeleted || original == null
                                           ? 'Сообщение'
                                           : _author(original, names, chat, myId, domain),
-                                      text: ReplyPreview.snippet(original),
+                                      text: replyDeleted ? 'Сообщение удалено' : ReplyPreview.snippet(original),
                                     ),
-                              onReplyTap: () => _jumpTo(msgs, m.replyTo!),
+                              onReplyTap: replyDeleted ? null : () => _jumpTo(msgs, m.replyTo!),
                               onActions: m.deleted ? null : () => _actions(m, chat),
                               onOpenImage: (a) => _openPhotoGallery(msgs, m, a),
                               myUserId: myId,

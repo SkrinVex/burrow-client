@@ -137,7 +137,7 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
     if (engine == null) return;
     var seq = chatSeq;
     if (seq <= 0) {
-      final chat = await ref.read(databaseProvider).watchChat(targetId, chatId).first;
+      final chat = await ref.read(databaseProvider).chatById(targetId, chatId);
       seq = chat?.lastChatSeq ?? 0;
     }
     if (seq > 0) await engine.markRead(chatId, seq);
@@ -319,7 +319,7 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
 
       try {
         for (final t in choice.targets) {
-          final targetId = await resolveTargetChatId(t, api, myUsername: acc.username);
+          final targetId = await resolveTargetChatId(t, api, engine: engine, myUsername: acc.username);
           firstTargetId ??= targetId;
           if (uploaded.isNotEmpty) {
             await engine.sendMedia(targetId, uploaded, caption: combinedText);

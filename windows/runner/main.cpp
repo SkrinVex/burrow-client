@@ -10,13 +10,13 @@
 #include <vector>
 
 #include "app_links/app_links_plugin_c_api.h"
+#include "app_messages.h"
 #include "flutter_window.h"
 #include "utils.h"
 
 namespace {
 
 constexpr DWORD kShareCopyDataMagic = 0x42525753;
-constexpr UINT kTrayRestoreMsg = WM_APP + 102;
 
 bool HasBurrowLink(const std::vector<std::string>& args) {
   static constexpr char kScheme[] = "burrow://";

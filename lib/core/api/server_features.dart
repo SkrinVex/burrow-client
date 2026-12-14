@@ -67,6 +67,9 @@ class ServerFeatures {
   /// Пересылка сообщений с атрибуцией (`forwarded_from`, `hide_forward_sender`, `forward_info`).
   static const messageForward = 'message_forward';
 
+  /// Пересылка с плашкой «Переслано» без имени исходного автора (`anonymous_forward`).
+  static const messageForwardAnonymous = 'message_forward_anonymous';
+
   /// Видеосообщения-кружки (`content.type == "video_note"`, `thumbnail`, `POST /messages/{id}/listened`).
   static const videoNotes = 'video_notes';
 

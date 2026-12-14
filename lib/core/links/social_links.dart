@@ -29,13 +29,13 @@ const socialTitles = {
 };
 
 /// Хосты самих сервисов: https-ссылка в строке «Telegram» ведёт только на Telegram.
-/// Можно и с «www.» в начале.
+/// Можно и с «www.» или «m.» в начале (как на сервере).
 const socialHosts = {
   'telegram': ['t.me', 'telegram.me'],
   'discord': ['discord.gg', 'discord.com'],
-  'youtube': ['youtube.com', 'youtu.be', 'm.youtube.com'],
+  'youtube': ['youtube.com', 'youtu.be'],
   'github': ['github.com'],
-  'vk': ['vk.com', 'm.vk.com'],
+  'vk': ['vk.com', 'vk.ru'],
   'instagram': ['instagram.com'],
   'x': ['x.com', 'twitter.com'],
   'tiktok': ['tiktok.com'],
@@ -61,17 +61,24 @@ bool _printableAscii(String v) => v.codeUnits.every((c) => c > 0x20 && c < 0x7F)
 bool _validHost(String host) {
   if (host.isEmpty || host.length > 253) return false;
   final labels = host.split('.');
-  // Домен верхнего уровня начинается с буквы: так IP-адреса (1.2.3.4) не проходят.
-  return labels.length >= 2 && labels.every(_label.hasMatch) && RegExp(r'^[a-z]').hasMatch(labels.last);
+  // Домен верхнего уровня начинается с буквы и не короче 2 символов (как на сервере).
+  return labels.length >= 2 &&
+      labels.every(_label.hasMatch) &&
+      labels.last.length >= 2 &&
+      RegExp(r'^[a-z]').hasMatch(labels.last);
 }
 
-/// Хост https-ссылки годится для [kind]: для соцсети — её домен (можно с www.), для сайта — любой домен.
+/// Хост https-ссылки годится для [kind]: для соцсети — её домен (можно с www. и m.), для сайта — любой домен.
 bool socialHostAllowed(String kind, String host) {
   final h = host.toLowerCase();
   if (!_validHost(h)) return false;
   if (kind == 'site') return true;
   final hosts = socialHosts[kind];
-  return hosts != null && hosts.any((s) => h == s || h == 'www.$s');
+  if (hosts == null) return false;
+  var stripped = h;
+  if (stripped.startsWith('www.')) stripped = stripped.substring(4);
+  if (stripped.startsWith('m.')) stripped = stripped.substring(2);
+  return hosts.contains(stripped);
 }
 
 /// В пути или запросе ссылки спрятана другая ссылка или переход (vk.com/away.php?to=…,
@@ -89,9 +96,19 @@ bool hasNestedLink(String url) {
 
 /// Разобранная https-ссылка или null, если её нельзя показать в профиле.
 Uri? _httpsUrl(String kind, String v) {
-  if (v.length > maxSocialUrl || !_printableAscii(v) || RegExp(r'''[<>"'`\\]''').hasMatch(v)) return null;
+  if (v.length > maxSocialUrl || !_printableAscii(v) || RegExp(r'''[<>"'`\\{}|^]''').hasMatch(v)) return null;
+  if (v.contains('/..') || v.endsWith('/.')) return null;
+  final afterScheme = v.length > 8 ? v.substring(8) : '';
+  final qIdx = afterScheme.indexOf('?');
+  final hIdx = afterScheme.indexOf('#');
+  final endIdx = [qIdx, hIdx].where((i) => i >= 0).fold<int>(afterScheme.length, (a, b) => a < b ? a : b);
+  final authAndPath = afterScheme.substring(0, endIdx);
+  final slashIdx = authAndPath.indexOf('/');
+  final rawPath = slashIdx >= 0 ? authAndPath.substring(slashIdx) : '';
+  if (rawPath.contains('/..') || rawPath.endsWith('/.')) return null;
   final u = Uri.tryParse(v);
   if (u == null || u.scheme != 'https' || u.userInfo.isNotEmpty || u.hasPort) return null;
+  if (u.path.contains('/..') || u.path.endsWith('/.')) return null;
   if (hasNestedLink(v)) return null;
   return socialHostAllowed(kind, u.host) ? u : null;
 }
@@ -117,7 +134,7 @@ String? validateSocial(String kind, String raw) {
   if (lower.contains('://') || lower.contains('/')) return 'Имя или ссылка, начинающаяся с https://';
   final name = v.startsWith('@') ? v.substring(1) : v;
   if (name.length > maxSocialName) return 'Имя длиннее $maxSocialName символов';
-  if (!_name.hasMatch(name) || RegExp(r'^\.+$').hasMatch(name)) return 'Имя: латиница, цифры, _ . -';
+  if (!_name.hasMatch(name) || name == '.' || name.contains('..')) return 'Имя: латиница, цифры, _ . -';
   return null;
 }
 

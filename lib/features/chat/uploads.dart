@@ -250,7 +250,7 @@ class Uploads extends ChangeNotifier {
     final effectiveMime = mimeGuess == 'application/octet-stream' && mimeHint != null && mimeHint.isNotEmpty
         ? mimeHint
         : mimeGuess;
-    final previewFile = !asFile && effectiveMime.startsWith('image/') ? file : null;
+    final previewFile = !asFile && _isRasterImageMime(effectiveMime) ? file : null;
     if (_disposed || items.length >= maxItems) {
       if (temporary) _deleteSilently(file);
       return;
@@ -447,6 +447,23 @@ class UploadStrip extends StatelessWidget {
         separatorBuilder: (_, _) => const SizedBox(width: 8),
         itemBuilder: (context, i) {
           final u = uploads.items[i];
+          Widget placeholder() => Padding(
+            padding: const EdgeInsets.all(6),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(iconFor(u.mime), color: t.colorScheme.primary),
+                const SizedBox(height: 4),
+                Text(
+                  u.name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: t.textTheme.labelSmall,
+                ),
+              ],
+            ),
+          );
           final tile = ClipRRect(
             borderRadius: BorderRadius.circular(14),
             child: Container(
@@ -456,30 +473,9 @@ class UploadStrip extends StatelessWidget {
                 fit: StackFit.expand,
                 children: [
                   if (u.preview != null)
-                    Image.file(
-                      u.preview!,
-                      fit: BoxFit.cover,
-                      cacheWidth: 200,
-                      errorBuilder: (_, _, _) => const SizedBox(),
-                    )
+                    Image.file(u.preview!, fit: BoxFit.cover, cacheWidth: 200, errorBuilder: (_, _, _) => placeholder())
                   else
-                    Padding(
-                      padding: const EdgeInsets.all(6),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(iconFor(u.mime), color: t.colorScheme.primary),
-                          const SizedBox(height: 4),
-                          Text(
-                            u.name,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.center,
-                            style: t.textTheme.labelSmall,
-                          ),
-                        ],
-                      ),
-                    ),
+                    placeholder(),
                   if (u.error != null)
                     Container(
                       color: t.colorScheme.errorContainer.withValues(alpha: 0.92),
@@ -533,3 +529,16 @@ class UploadStrip extends StatelessWidget {
     );
   }
 }
+
+bool _isRasterImageMime(String mime) => switch (mime.toLowerCase()) {
+  'image/jpeg' ||
+  'image/jpg' ||
+  'image/png' ||
+  'image/gif' ||
+  'image/webp' ||
+  'image/bmp' ||
+  'image/x-ms-bmp' ||
+  'image/x-icon' ||
+  'image/vnd.microsoft.icon' => true,
+  _ => false,
+};

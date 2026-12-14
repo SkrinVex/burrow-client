@@ -181,7 +181,7 @@ std::vector<std::string> normalize_share_args(const gchar* const* args) {
   }
   for (int i = 0; args[i] != nullptr; ++i) {
     const char* raw = args[i];
-    if (raw[0] == '\0' || std::strncmp(raw, "burrow://", 9) == 0) {
+    if (raw[0] == '\0' || raw[0] == '-' || std::strncmp(raw, "burrow://", 9) == 0) {
       continue;
     }
     if (std::strncmp(raw, "file://", 7) == 0) {

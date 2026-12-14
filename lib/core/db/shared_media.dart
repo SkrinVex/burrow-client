@@ -104,9 +104,10 @@ extension SharedMediaQueries on AppDatabase {
   }
 
   /// Сообщение по client_msg_id — для «Показать в чате».
-  Future<MessageRow?> messageByKey(String accountId, String clientMsgId) => (select(
-    messages,
-  )..where((m) => m.accountId.equals(accountId) & m.clientMsgId.equals(clientMsgId))).getSingleOrNull();
+  Future<MessageRow?> messageByKey(String accountId, String clientMsgId) =>
+      (select(messages)
+            ..where((m) => m.accountId.equals(accountId) & m.clientMsgId.equals(clientMsgId) & m.deleted.equals(false)))
+          .getSingleOrNull();
 
   /// Сколько сообщений в ленте чата ниже (новее) [m]: столько ленте нужно прочитать из базы,
   /// чтобы дотянуться до него. Порядок — как в watchMessages.
@@ -114,7 +115,7 @@ extension SharedMediaQueries on AppDatabase {
     final seq = m.chatSeq;
     final where = seq == null ? 'chat_seq IS NULL AND created_at > ?' : '(chat_seq IS NULL OR chat_seq > ?)';
     return customSelect(
-      'SELECT count(*) AS n FROM messages WHERE account_id = ? AND chat_id = ? AND $where',
+      'SELECT count(*) AS n FROM messages WHERE account_id = ? AND chat_id = ? AND deleted = 0 AND $where',
       variables: [
         Variable.withString(m.accountId),
         Variable.withString(m.chatId),

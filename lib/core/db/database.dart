@@ -96,6 +96,8 @@ class Messages extends Table {
   TextColumn get forwardedFrom => text().nullable()();
   TextColumn get forwardMetaJson => text().nullable()();
   BoolColumn get hideForwardSender => boolean().withDefault(const Constant(false))();
+  // v10: анонимная пересылка (плашка «Переслано» без имени автора).
+  BoolColumn get anonymousForward => boolean().withDefault(const Constant(false))();
 
   @override
   Set<Column> get primaryKey => {accountId, clientMsgId};
@@ -114,6 +116,8 @@ class Outbox extends Table {
   // v9: пересылка в очереди отправки.
   TextColumn get forwardedFrom => text().nullable()();
   BoolColumn get hideForwardSender => boolean().withDefault(const Constant(false))();
+  // v10: анонимная пересылка в очереди.
+  BoolColumn get anonymousForward => boolean().withDefault(const Constant(false))();
 
   @override
   Set<Column> get primaryKey => {accountId, clientMsgId};
@@ -176,7 +180,7 @@ class AppDatabase extends _$AppDatabase {
       );
 
   @override
-  int get schemaVersion => 9;
+  int get schemaVersion => 10;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -229,6 +233,13 @@ class AppDatabase extends _$AppDatabase {
           await m.addColumn(chatMembers, c);
         }
       }
+      if (from < 10) {
+        await m.addColumn(messages, messages.anonymousForward);
+        await m.addColumn(outbox, outbox.anonymousForward);
+        await customStatement(
+          "UPDATE chats SET last_text = '', last_sender_id = NULL WHERE last_text = 'Сообщение удалено'",
+        );
+      }
     },
   );
 
@@ -254,11 +265,28 @@ class AppDatabase extends _$AppDatabase {
   Stream<ChatRow?> watchChat(String accountId, String chatId) =>
       (select(chats)..where((c) => c.accountId.equals(accountId) & c.id.equals(chatId))).watchSingleOrNull();
 
+  /// Разовое чтение чата из локальной базы без подписки на поток Drift.
+  Future<ChatRow?> chatById(String accountId, String chatId) =>
+      (select(chats)..where((c) => c.accountId.equals(accountId) & c.id.equals(chatId))).getSingleOrNull();
+
+  /// Идентификаторы удалённых сообщений чата — для отображения «Сообщение удалено» в цитатах ответа.
+  Stream<Set<String>> watchDeletedMessageIds(String accountId, String chatId) =>
+      (selectOnly(messages)
+            ..addColumns([messages.id])
+            ..where(
+              messages.accountId.equals(accountId) &
+                  messages.chatId.equals(chatId) &
+                  messages.deleted.equals(true) &
+                  messages.id.isNotNull(),
+            ))
+          .watch()
+          .map((rows) => {for (final r in rows) ?r.read(messages.id)});
+
   /// Последние [limit] сообщений чата по chat_seq; неотправленные (без chat_seq) —
   /// в конце по локальному времени. Список растёт, когда пользователь листает вверх.
   Stream<List<MessageRow>> watchMessages(String accountId, String chatId, {int limit = 100}) =>
       (select(messages)
-            ..where((m) => m.accountId.equals(accountId) & m.chatId.equals(chatId))
+            ..where((m) => m.accountId.equals(accountId) & m.chatId.equals(chatId) & m.deleted.equals(false))
             ..orderBy([
               (m) => OrderingTerm(expression: m.chatSeq.isNull(), mode: OrderingMode.desc),
               (m) => OrderingTerm.desc(m.chatSeq),

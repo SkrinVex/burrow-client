@@ -19,6 +19,7 @@ class VoiceTrack {
     required this.durationMs,
     this.messageId,
     this.mine = false,
+    this.autoAdvance = true,
     this.title = '',
     this.subtitle = '',
   });
@@ -30,6 +31,7 @@ class VoiceTrack {
   final String messageKey;
   final String? messageId;
   final bool mine;
+  final bool autoAdvance;
   final String mediaId;
   final int createdAt;
   final int durationMs;
@@ -544,9 +546,10 @@ class VoicePlayer extends ChangeNotifier {
   Future<void> play(VoiceTrack t, {Duration from = Duration.zero}) async {
     final g = ++_gen;
     onBeforePlay?.call();
-    // Прошлое голосовое молчит, пока качается новое.
-    if (playing) unawaited(_backend?.pause().catchError((_) {}));
+    // Прошлый трек полностью сбрасывается до запуска следующего, чтобы stop() не оборвал новый трек.
+    final stopping = (playing || loading || (_backend?.ready ?? false)) ? _backend?.stop().catchError((_) {}) : null;
     current = t;
+    playing = false;
     position = from;
     duration = Duration(milliseconds: t.durationMs);
     loading = true;
@@ -559,7 +562,8 @@ class VoicePlayer extends ChangeNotifier {
     } catch (e) {
       debugPrint('voice file: $e');
     }
-    // Пока качали, могли включить другое или закрыть плашку.
+    if (stopping != null) await stopping;
+    // Пока качали или останавливали, могли включить другое или закрыть плашку.
     if (g != _gen) return;
     if (file == null) {
       loading = false;
@@ -611,7 +615,7 @@ class VoicePlayer extends ChangeNotifier {
 
   Future<void> seek(double fraction) async {
     final t = current;
-    if (t == null) return;
+    if (t == null || loading) return;
     final total = duration.inMilliseconds > 0 ? duration.inMilliseconds : t.durationMs;
     final to = Duration(milliseconds: (total * fraction.clamp(0.0, 1.0)).round());
     position = to;
@@ -664,12 +668,14 @@ class VoicePlayer extends ChangeNotifier {
       onHeard?.call(done);
     }
     VoiceTrack? next;
-    try {
-      next = await nextTrack?.call(done);
-    } catch (e) {
-      debugPrint('voice next: $e');
+    if (done.autoAdvance) {
+      try {
+        next = await nextTrack?.call(done);
+      } catch (e) {
+        debugPrint('voice next: $e');
+      }
+      if (g != _gen || !done.same(current) || loading) return;
     }
-    if (g != _gen || !done.same(current) || loading) return;
     if (next != null) {
       await play(next);
     } else {

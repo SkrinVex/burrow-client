@@ -7,10 +7,13 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Size
 import android.view.Surface
 import androidx.annotation.OptIn
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -36,7 +39,7 @@ import java.io.FileOutputStream
 import java.util.concurrent.Executors
 
 /**
- * Запись видеосообщений-кружков через CameraX + SurfaceTextureEntry (`burrow/camera`).
+ * Запись видеосообщений-кружков через CameraX + SurfaceProducer (`burrow/camera`).
  */
 class VideoNoteRecorder(
     private val appContext: Context,
@@ -48,8 +51,12 @@ class VideoNoteRecorder(
 
     private var activity: Activity? = null
     private var provider: ProcessCameraProvider? = null
-    private var textureEntry: TextureRegistry.SurfaceTextureEntry? = null
-    private var previewSurface: Surface? = null
+    private var textureProducer: TextureRegistry.SurfaceProducer? = null
+    private var boundCamera: Camera? = null
+    private var lastPreviewSize: Size? = null
+    private var previewWidth = 480
+    private var previewHeight = 480
+    private var previewRotation = 0
     private var preview: Preview? = null
     private var videoCapture: VideoCapture<Recorder>? = null
     private var recording: Recording? = null
@@ -57,10 +64,57 @@ class VideoNoteRecorder(
 
     private var currentCamera = "front"
     private var videoFile: File? = null
+
+    private fun displayRotation(): Int {
+        val act = activity ?: return Surface.ROTATION_0
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            act.display?.rotation ?: Surface.ROTATION_0
+        } else {
+            @Suppress("DEPRECATION")
+            act.windowManager?.defaultDisplay?.rotation ?: Surface.ROTATION_0
+        }
+    }
+
+    private fun updatePreviewLayout(dim: Size? = lastPreviewSize, emit: Boolean = true) {
+        val producer = textureProducer ?: return
+        val d = dim ?: return
+        lastPreviewSize = d
+        val dispRot = displayRotation()
+        val relRot = boundCamera?.cameraInfo?.getSensorRotationDegrees(dispRot) ?: 0
+        val (w, h, rot) = if (producer.handlesCropAndRotation()) {
+            val swap = (relRot % 180) != 0
+            Triple(if (swap) d.height else d.width, if (swap) d.width else d.height, 0)
+        } else {
+            Triple(d.width, d.height, relRot)
+        }
+        previewWidth = w
+        previewHeight = h
+        previewRotation = rot
+        if (emit) {
+            val texId = producer.id()
+            val mirrored = currentCamera == "front"
+            val gen = layoutGen
+            mainHandler.post {
+                if (!detached && gen == layoutGen && textureProducer === producer) {
+                    channel.invokeMethod(
+                        "onPreviewLayout",
+                        mapOf(
+                            "textureId" to texId,
+                            "width" to w,
+                            "height" to h,
+                            "rotation" to rot,
+                            "mirrored" to mirrored,
+                        ),
+                    )
+                }
+            }
+        }
+    }
     private var startedAtMs = 0L
     private var canceled = false
     private var detached = false
     private var sessionGen = 0
+    private var layoutGen = 0
 
     private var pendingPermArgs: Map<*, *>? = null
     private var pendingPermResult: MethodChannel.Result? = null
@@ -167,12 +221,39 @@ class VideoNoteRecorder(
         startVideoNoteInternal(args, result)
     }
 
+    private fun attachSurfaceProvider(
+        prev: Preview,
+        producer: TextureRegistry.SurfaceProducer,
+        gen: Int,
+    ) {
+        prev.setSurfaceProvider { req ->
+            if (detached || canceled || gen != sessionGen || textureProducer !== producer) {
+                req.willNotProvideSurface()
+                return@setSurfaceProvider
+            }
+            try {
+                val dim = req.resolution
+                producer.setSize(dim.width, dim.height)
+                updatePreviewLayout(dim, emit = true)
+                val surf = producer.surface
+                req.provideSurface(surf, ContextCompat.getMainExecutor(appContext)) {
+                    // SurfaceProducer сам управляет Surface; освобождение выполняется в cleanupSession.
+                }
+            } catch (_: Exception) {
+                try {
+                    req.willNotProvideSurface()
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
     @SuppressLint("MissingPermission")
     @OptIn(markerClass = [ExperimentalPersistentRecording::class])
     private fun startVideoNoteInternal(args: Map<*, *>?, result: MethodChannel.Result) {
         cleanupSession(deleteFile = true)
         canceled = false
         val gen = ++sessionGen
+        layoutGen++
         currentCamera = when (args?.get("camera") as? String) {
             "back" -> "back"
             else -> "front"
@@ -200,30 +281,21 @@ class VideoNoteRecorder(
                 if (currentCamera == "front" && !hasFront) currentCamera = "back"
                 if (currentCamera == "back" && !hasBack) currentCamera = "front"
 
-                val entry = engine.renderer.createSurfaceTexture()
-                textureEntry = entry
-                entry.surfaceTexture().setDefaultBufferSize(480, 480)
+                val producer = engine.renderer.createSurfaceProducer()
+                textureProducer = producer
+                producer.setSize(480, 480)
 
-                val prev = Preview.Builder().build()
-                prev.setSurfaceProvider { req ->
-                    val dim = req.resolution
-                    entry.surfaceTexture().setDefaultBufferSize(dim.width, dim.height)
-                    previewSurface?.release()
-                    val surf = Surface(entry.surfaceTexture())
-                    previewSurface = surf
-                    req.provideSurface(surf, ContextCompat.getMainExecutor(appContext)) {
-                        surf.release()
-                        if (previewSurface === surf) previewSurface = null
-                    }
-                }
-                preview = prev
-
+                val dispRot = displayRotation()
+                val prev = Preview.Builder().setTargetRotation(dispRot).build()
                 val recorder = Recorder.Builder()
                     .setQualitySelector(
                         QualitySelector.from(Quality.SD, FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)),
                     )
                     .build()
-                val capture = VideoCapture.withOutput(recorder)
+                val capture = VideoCapture.Builder(recorder)
+                    .setTargetRotation(dispRot)
+                    .build()
+                preview = prev
                 videoCapture = capture
 
                 val life = RecorderLifecycle()
@@ -233,7 +305,9 @@ class VideoNoteRecorder(
                 life.registry.currentState = Lifecycle.State.RESUMED
 
                 p.unbindAll()
-                p.bindToLifecycle(life, selectorFor(currentCamera), prev, capture)
+                boundCamera = p.bindToLifecycle(life, selectorFor(currentCamera), prev, capture)
+                attachSurfaceProvider(prev, producer, gen)
+                updatePreviewLayout(emit = false)
 
                 val dir = File(appContext.cacheDir, "videonotes").apply { mkdirs() }
                 val outFile = File(dir, "vn-${System.currentTimeMillis()}.mp4")
@@ -254,9 +328,11 @@ class VideoNoteRecorder(
 
                 result.success(
                     mapOf(
-                        "textureId" to entry.id(),
-                        "width" to 480,
-                        "height" to 480,
+                        "textureId" to producer.id(),
+                        "width" to previewWidth,
+                        "height" to previewHeight,
+                        "rotation" to previewRotation,
+                        "mirrored" to (currentCamera == "front"),
                         "camera" to currentCamera,
                     ),
                 )
@@ -272,22 +348,55 @@ class VideoNoteRecorder(
         val prev = preview
         val capture = videoCapture
         val life = sessionLifecycle
-        if (p == null || prev == null || capture == null || life == null) {
+        val prod = textureProducer
+        if (p == null || prev == null || capture == null || life == null || prod == null) {
             result.error("not_recording", "Запись не активна", null)
             return
         }
-        val next = if (currentCamera == "front") "back" else "front"
+        val prevCam = currentCamera
+        val next = if (prevCam == "front") "back" else "front"
         val sel = selectorFor(next)
         try {
             if (!p.hasCamera(sel)) {
-                result.success(mapOf("camera" to currentCamera))
+                result.success(
+                    mapOf(
+                        "camera" to currentCamera,
+                        "width" to previewWidth,
+                        "height" to previewHeight,
+                        "rotation" to previewRotation,
+                        "mirrored" to (currentCamera == "front"),
+                    ),
+                )
                 return
             }
+            val dispRot = displayRotation()
+            prev.targetRotation = dispRot
+            capture.targetRotation = dispRot
+            prev.setSurfaceProvider(null)
             p.unbindAll()
-            p.bindToLifecycle(life, sel, prev, capture)
+            boundCamera = p.bindToLifecycle(life, sel, prev, capture)
             currentCamera = next
-            result.success(mapOf("camera" to currentCamera))
+            layoutGen++
+            attachSurfaceProvider(prev, prod, sessionGen)
+            updatePreviewLayout(emit = false)
+            result.success(
+                mapOf(
+                    "camera" to currentCamera,
+                    "width" to previewWidth,
+                    "height" to previewHeight,
+                    "rotation" to previewRotation,
+                    "mirrored" to (currentCamera == "front"),
+                ),
+            )
         } catch (e: Exception) {
+            try {
+                p.unbindAll()
+                boundCamera = p.bindToLifecycle(life, selectorFor(prevCam), prev, capture)
+                currentCamera = prevCam
+                layoutGen++
+                attachSurfaceProvider(prev, prod, sessionGen)
+                updatePreviewLayout(emit = false)
+            } catch (_: Exception) {}
             result.error("camera_error", e.message ?: "Не удалось переключить камеру", null)
         }
     }
@@ -352,16 +461,22 @@ class VideoNoteRecorder(
                 }
                 val bmp = ret.getFrameAtTime(0)
                 if (bmp != null) {
-                    val maxSide = maxOf(bmp.width, bmp.height)
-                    val outBmp = if (maxSide > 640) {
-                        val scale = 640.0 / maxSide.toDouble()
-                        val sw = (bmp.width * scale).toInt().coerceAtLeast(1)
-                        val sh = (bmp.height * scale).toInt().coerceAtLeast(1)
-                        Bitmap.createScaledBitmap(bmp, sw, sh, true).also {
+                    val side = minOf(bmp.width, bmp.height).coerceAtLeast(1)
+                    val cx = ((bmp.width - side) / 2).coerceAtLeast(0)
+                    val cy = ((bmp.height - side) / 2).coerceAtLeast(0)
+                    val cropped = if (bmp.width == side && bmp.height == side) {
+                        bmp
+                    } else {
+                        Bitmap.createBitmap(bmp, cx, cy, side, side).also {
                             if (it !== bmp) bmp.recycle()
                         }
+                    }
+                    val outBmp = if (side != 480) {
+                        Bitmap.createScaledBitmap(cropped, 480, 480, true).also {
+                            if (it !== cropped) cropped.recycle()
+                        }
                     } else {
-                        bmp
+                        cropped
                     }
                     try {
                         val tf = File(outFile.parentFile, "vn-thumb-${System.currentTimeMillis()}.jpg")
@@ -382,6 +497,11 @@ class VideoNoteRecorder(
             }
 
             mainHandler.post {
+                if (detached) {
+                    outFile.delete()
+                    thumbPath?.takeIf { it.isNotEmpty() }?.let { File(it).delete() }
+                    return@post
+                }
                 stopRes.success(
                     mapOf(
                         "videoPath" to outFile.absolutePath,
@@ -397,6 +517,10 @@ class VideoNoteRecorder(
 
     private fun cleanupSession(deleteFile: Boolean) {
         if (deleteFile) canceled = true
+        layoutGen++
+        try {
+            preview?.setSurfaceProvider(null)
+        } catch (_: Exception) {}
         try {
             recording?.close()
         } catch (_: Exception) {}
@@ -404,6 +528,11 @@ class VideoNoteRecorder(
         try {
             provider?.unbindAll()
         } catch (_: Exception) {}
+        boundCamera = null
+        lastPreviewSize = null
+        previewWidth = 480
+        previewHeight = 480
+        previewRotation = 0
         preview = null
         videoCapture = null
         sessionLifecycle?.let {
@@ -412,10 +541,10 @@ class VideoNoteRecorder(
             }
         }
         sessionLifecycle = null
-        previewSurface?.release()
-        previewSurface = null
-        textureEntry?.release()
-        textureEntry = null
+        try {
+            textureProducer?.release()
+        } catch (_: Exception) {}
+        textureProducer = null
         if (deleteFile) {
             videoFile?.delete()
             videoFile = null

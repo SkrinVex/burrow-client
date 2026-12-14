@@ -518,13 +518,19 @@ class _SharedTabState extends ConsumerState<_SharedTab> with AutomaticKeepAliveC
           crossAxisSpacing: 4,
         ),
         itemCount: items.length,
-        itemBuilder: (_, i) => MediaThumb(
-          key: ValueKey('${items[i].message.clientMsgId}/${items[i].attachment!.id}'),
-          a: items[i].attachment!,
-          cache: _cache,
-          onTap: () => _openGallery(items[i]),
-          onMenu: () => _itemMenu(items[i]),
-        ),
+        itemBuilder: (_, i) {
+          final item = items[i];
+          final att = item.attachment!;
+          final thumbId = item.content?.thumbnail ?? item.content?.mediaMeta[att.id]?.thumb;
+          return MediaThumb(
+            key: ValueKey('${item.message.clientMsgId}/${att.id}'),
+            a: att,
+            thumbMediaId: thumbId,
+            cache: _cache,
+            onTap: () => _openGallery(item),
+            onMenu: () => _itemMenu(item),
+          );
+        },
       );
     },
   );
@@ -563,9 +569,17 @@ String _date(int at) => DateFormat('d MMM y', 'ru').format(DateTime.fromMillisec
 /// Плитка сетки: фото — из кеша аккаунта (небольшие качаются сами, как в чате),
 /// видео целиком ради превью не качается — значок и размер.
 class MediaThumb extends StatefulWidget {
-  const MediaThumb({super.key, required this.a, required this.cache, required this.onTap, required this.onMenu});
+  const MediaThumb({
+    super.key,
+    required this.a,
+    this.thumbMediaId,
+    required this.cache,
+    required this.onTap,
+    required this.onMenu,
+  });
 
   final Attachment a;
+  final String? thumbMediaId;
   final MediaCache? cache;
   final VoidCallback onTap;
   final VoidCallback onMenu;
@@ -577,6 +591,7 @@ class MediaThumb extends StatefulWidget {
 class _MediaThumbState extends State<MediaThumb> {
   File? _file;
   bool _svgOk = false;
+  int _loadGen = 0;
 
   @override
   void initState() {
@@ -584,12 +599,24 @@ class _MediaThumbState extends State<MediaThumb> {
     unawaited(_init());
   }
 
+  @override
+  void didUpdateWidget(MediaThumb old) {
+    super.didUpdateWidget(old);
+    if (old.a.id != widget.a.id || old.thumbMediaId != widget.thumbMediaId || old.cache != widget.cache) {
+      _loadGen++;
+      _file = null;
+      _svgOk = false;
+      unawaited(_init());
+    }
+  }
+
   Future<void> _init() async {
+    final gen = ++_loadGen;
     final c = widget.cache;
     if (c == null) return;
     if (widget.a.isVideo) {
-      final th = await c.getThumb(widget.a.id);
-      if (mounted && th != null) setState(() => _file = th);
+      final th = await c.getThumb(widget.a.id, thumbMediaId: widget.thumbMediaId);
+      if (mounted && gen == _loadGen && th != null) setState(() => _file = th);
       return;
     }
     if (!widget.a.isPreviewableImage) return;
@@ -611,7 +638,7 @@ class _MediaThumbState extends State<MediaThumb> {
       } catch (_) {}
       if (!svgOk) return;
     }
-    if (mounted) {
+    if (mounted && gen == _loadGen) {
       setState(() {
         _file = f;
         _svgOk = svgOk;

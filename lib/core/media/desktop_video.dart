@@ -53,17 +53,31 @@ class DesktopVideoController extends ChangeNotifier {
   Future<void> initialize() async {
     if (_disposed) return;
     _ensureHandler();
-    final res = await _ch.invokeMapMethod<String, dynamic>('create', {
+    var timedOut = false;
+    final createFuture = _ch.invokeMapMethod<String, dynamic>('create', {
       'path': file.path,
       'looping': looping,
       'muted': _volume <= 0.001,
       'speed': _speed,
     });
-    if (_disposed) {
-      final createdId = (res?['id'] as num?)?.toInt();
-      if (createdId != null) unawaited(_ch.invokeMethod<void>('dispose', {'id': createdId}).catchError((_) {}));
-      return;
+    unawaited(
+      createFuture.then((res) {
+        if (timedOut || _disposed) {
+          final createdId = (res?['id'] as num?)?.toInt();
+          if (createdId != null) {
+            unawaited(_ch.invokeMethod<void>('dispose', {'id': createdId}).catchError((_) {}));
+          }
+        }
+      }, onError: (_) {}),
+    );
+    final Map<String, dynamic>? res;
+    try {
+      res = await createFuture.timeout(const Duration(seconds: 8));
+    } on TimeoutException {
+      timedOut = true;
+      rethrow;
     }
+    if (_disposed) return;
     final id = (res?['id'] as num?)?.toInt();
     final tex = (res?['textureId'] as num?)?.toInt();
     if (id == null || tex == null) {

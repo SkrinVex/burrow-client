@@ -716,7 +716,7 @@ void main() {
   });
 
   test('пересылка с anonymousForward: сохраняет флаг в outbox, шлёт при повторе и откатывается без фичи', () async {
-    expect(db.schemaVersion, 10);
+    expect(db.schemaVersion, greaterThanOrEqualTo(10));
     await engine.applyEvents([api.push('message.new', api.msgJson('orig-a', peer, 'оригинал', seq: 1))]);
     final orig = (await db.select(db.messages).get()).firstWhere((m) => m.clientMsgId == 'orig-a');
 

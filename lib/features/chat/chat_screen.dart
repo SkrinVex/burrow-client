@@ -57,10 +57,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   StreamSubscription<dynamic>? _incomingSub;
   SyncEngine? _activeChatEngine;
 
+  static const _initialLimit = 50;
+  static const _pageStep = 50;
+  static const _collapseThreshold = 150;
+
   // Лента: сколько последних сообщений читаем из базы; растёт при прокрутке вверх.
-  int _limit = 100;
+  int _limit = _initialLimit;
   bool _loadingOlder = false;
   bool _noOlder = false; // на сервере старше ничего нет
+  bool _olderFailed = false; // ошибка догрузки старых сообщений: пауза автодозапросов до прокрутки
+  int? _lastOlderBefore;
+  bool _recheckOlderAfterExpand = false;
   bool? _historyFailed; // первая загрузка не удалась (например, чата больше нет)
   bool _historyDone = false; // первый запрос истории закончился (успешно или нет)
   bool _hadChat = false; // чат был в базе, пока экран открыт
@@ -79,6 +86,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   Timer? _highlightTimer;
   final _scroll = ScrollController();
   final _keys = <String, GlobalKey>{}; // clientMsgId → ключ пузыря, для перехода к нему
+  List<MessageRow> _cachedMsgs = const [];
+  String _cachedChatId = '';
+  String _cachedAccountId = '';
+  final Map<String, MessageRow?> _extraReplies = {};
+  final Set<String> _fetchingReplies = {};
 
   // Непрочитанные на момент входа в чат: над первым из них — плашка, и чат
   // открывается на ней (как в Telegram). null — ещё не знаем, -1 — непрочитанных не было.
@@ -116,6 +128,29 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     _activeChatEngine?.setActiveChat(active ? widget.chatId : null);
   }
 
+  void _loadInitialHistory(SyncEngine? engine) {
+    final chatId = widget.chatId;
+    if (engine == null) {
+      _historyDone = true;
+      return;
+    }
+    unawaited(
+      engine
+          .loadHistory(chatId, limit: _initialLimit)
+          .then<void>((_) {
+            if (mounted && widget.chatId == chatId) _historyFailed = false;
+          })
+          .catchError((Object e) {
+            if (e is ApiException && e.isPermanent && mounted && widget.chatId == chatId) {
+              setState(() => _historyFailed = true);
+            }
+          })
+          .whenComplete(() {
+            if (mounted && widget.chatId == chatId) setState(() => _historyDone = true);
+          }),
+    );
+  }
+
   @override
   void initState() {
     super.initState();
@@ -125,18 +160,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final engine = ref.read(engineProvider);
     _account = ref.read(sessionProvider).value;
     _cancelNotifications();
-    unawaited(
-      engine
-          ?.loadHistory(widget.chatId)
-          .then<void>((_) => _historyFailed = false)
-          .catchError((Object e) {
-            if (e is ApiException && e.isPermanent && mounted) setState(() => _historyFailed = true);
-          })
-          .whenComplete(() {
-            if (mounted) setState(() => _historyDone = true);
-          }),
-    );
-    if (engine == null) _historyDone = true;
+    _loadInitialHistory(engine);
     _scroll.addListener(_onScroll);
     _focusOn(widget.focusMessage);
     _typingSub = engine?.ephemeral.listen((e) {
@@ -171,13 +195,41 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   void didUpdateWidget(ChatScreen old) {
     super.didUpdateWidget(old);
     if (widget.chatId != old.chatId) {
+      for (final t in _typing.values) {
+        t.cancel();
+      }
+      _typing.clear();
+      _typingKind.clear();
       _selected.clear();
       _replyTo = null;
       _editing = null;
       _editText = null;
-      _limit = 100;
+      _limit = _initialLimit;
+      _loadingOlder = false;
+      _noOlder = false;
+      _olderFailed = false;
+      _lastOlderBefore = null;
+      _recheckOlderAfterExpand = false;
+      _historyFailed = null;
+      _historyDone = false;
       _hadChat = false;
       _lastChatType = null;
+      _unreadAfter = null;
+      _jumpedToUnread = false;
+      _markedUpTo = 0;
+      _farFromBottom = false;
+      _focus = null;
+      _highlight = null;
+      _highlightTimer?.cancel();
+      _cachedMsgs = const [];
+      _cachedChatId = '';
+      _cachedAccountId = '';
+      _extraReplies.clear();
+      _fetchingReplies.clear();
+      _keys.clear();
+      if (_scroll.hasClients) _scroll.jumpTo(0);
+      _cancelNotifications();
+      _loadInitialHistory(ref.read(engineProvider));
     }
     // Тот же чат открыли снова, но уже с переходом к сообщению.
     if (widget.focusMessage != old.focusMessage) _focusOn(widget.focusMessage);
@@ -185,21 +237,26 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
 
   /// Перейти к сообщению: расширить ленту, чтобы оно в неё попало; прокрутит build.
   void _focusOn(String? key) {
-    final acc = _account;
+    final acc = _account ?? ref.read(sessionProvider).value;
     if (key == null || acc == null) return;
     _focus = key;
     _jumpedToUnread = true; // к непрочитанным в этот раз не прыгаем
+    final chatId = widget.chatId;
     unawaited(() async {
       final db = ref.read(databaseProvider);
       final m = await db.messageByKey(acc.id, key);
-      if (!mounted || _focus != key) return;
-      if (m == null || m.chatId != widget.chatId) {
+      if (!mounted || widget.chatId != chatId || _focus != key) return;
+      if (m == null || m.chatId != chatId) {
         _focus = null;
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Сообщение не найдено')));
         return;
       }
-      final need = await db.newerCount(m) + 30;
-      if (mounted && need > _limit) setState(() => _limit = need);
+      final need = await db.newerCount(m) + _pageStep ~/ 2 + 5;
+      if (mounted && widget.chatId == chatId) {
+        setState(() {
+          if (need > _limit) _limit = need;
+        });
+      }
     }());
   }
 
@@ -279,17 +336,27 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   /// Долистали почти до верха — показать больше из базы, а если там кончилось, догрузить с сервера.
   void _onScroll() {
     if (!_scroll.hasClients) return;
+    _olderFailed = false;
     final far = _scroll.offset > 600;
     if (far != _farFromBottom) {
       setState(() => _farFromBottom = far);
       _syncActiveChat();
     }
-    if (_loadingOlder) return;
+    _maybeLoadOlder(requireNearTop: true);
+  }
+
+  void _maybeLoadOlder({bool requireNearTop = true}) {
+    if (_loadingOlder || !_scroll.hasClients) return;
+    if (!requireNearTop && _olderFailed) return;
     final p = _scroll.position;
-    if (p.pixels < p.maxScrollExtent - 600) return;
-    final msgs = ref.read(messagesProvider((widget.chatId, _limit))).value ?? const [];
+    if (requireNearTop && p.pixels < p.maxScrollExtent - 600) return;
+    final msgsRes = ref.read(messagesProvider((widget.chatId, _limit)));
+    if (!msgsRes.hasValue) return;
+    final msgs = msgsRes.value!;
+    if (msgs.isEmpty) return;
     if (msgs.length >= _limit) {
-      setState(() => _limit += 100);
+      _recheckOlderAfterExpand = true;
+      setState(() => _limit += _pageStep);
       return;
     }
     if (_noOlder) return;
@@ -298,19 +365,65 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       _noOlder = true;
       return;
     }
+    if (oldest == _lastOlderBefore) return;
     final engine = ref.read(engineProvider);
     if (engine == null) return;
+    final chatId = widget.chatId;
     setState(() => _loadingOlder = true);
     engine
-        .loadHistory(widget.chatId, before: oldest)
+        .loadHistory(chatId, before: oldest, limit: _pageStep)
         .then((n) {
-          if (n == 0) _noOlder = true;
-          if (mounted) setState(() => _limit += 100);
+          if (!mounted || widget.chatId != chatId) return;
+          _olderFailed = false;
+          _lastOlderBefore = oldest;
+          if (n == 0) {
+            _noOlder = true;
+            return;
+          }
+          _extraReplies.removeWhere((_, row) => row == null);
+          setState(() => _limit = math.max(_limit, msgs.length + n + _pageStep));
         })
-        .catchError((Object _) {})
+        .catchError((Object _) {
+          if (mounted && widget.chatId == chatId) _olderFailed = true;
+        })
         .whenComplete(() {
-          if (mounted) setState(() => _loadingOlder = false);
+          if (mounted && widget.chatId == chatId) setState(() => _loadingOlder = false);
         });
+  }
+
+  void _ensureRepliesLoaded(List<MessageRow> msgs, Set<String> deletedIds, Map<String, MessageRow> byId) {
+    final acc = _account ?? ref.read(sessionProvider).value;
+    if (acc == null) return;
+    final missing = <String>[];
+    for (final m in msgs) {
+      final rid = m.replyTo;
+      if (rid == null ||
+          rid.isEmpty ||
+          byId.containsKey(rid) ||
+          deletedIds.contains(rid) ||
+          _extraReplies.containsKey(rid) ||
+          _fetchingReplies.contains(rid)) {
+        continue;
+      }
+      _fetchingReplies.add(rid);
+      missing.add(rid);
+    }
+    if (missing.isEmpty) return;
+    final chatId = widget.chatId;
+    final db = ref.read(databaseProvider);
+    unawaited(() async {
+      try {
+        final found = await db.messagesByIds(acc.id, chatId, missing);
+        if (!mounted || widget.chatId != chatId) return;
+        setState(() {
+          for (final id in missing) {
+            _extraReplies[id] = found[id];
+          }
+        });
+      } finally {
+        if (widget.chatId == chatId) _fetchingReplies.removeAll(missing);
+      }
+    }());
   }
 
   @override
@@ -389,11 +502,50 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   /// сначала прокручиваем примерно к нему, потом точно.
   Future<void> _jumpTo(List<MessageRow> msgs, String messageId) async {
     final idx = msgs.indexWhere((m) => m.id == messageId);
-    if (idx < 0) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Исходное сообщение не загружено')));
+    if (idx >= 0) {
+      await _revealAndHighlight(msgs, idx);
       return;
     }
-    await _revealAndHighlight(msgs, idx);
+    final acc = _account ?? ref.read(sessionProvider).value;
+    if (acc == null) return;
+    final db = ref.read(databaseProvider);
+    final chatId = widget.chatId;
+    var found = await db.messageById(acc.id, messageId);
+    if (!mounted || widget.chatId != chatId) return;
+    if (found == null && !_noOlder) {
+      final engine = ref.read(engineProvider);
+      if (engine != null) {
+        try {
+          var before = await db.oldestChatSeq(acc.id, chatId);
+          for (var page = 0; page < 6 && found == null && before != null && before > 1; page++) {
+            final n = await engine.loadHistory(chatId, before: before, limit: _pageStep);
+            if (!mounted || widget.chatId != chatId) return;
+            if (n == 0) {
+              _noOlder = true;
+              break;
+            }
+            _extraReplies.removeWhere((_, row) => row == null);
+            found = await db.messageById(acc.id, messageId);
+            if (!mounted || widget.chatId != chatId) return;
+            final nextOldest = await db.oldestChatSeq(acc.id, chatId);
+            if (nextOldest == null || nextOldest >= before) break;
+            before = nextOldest;
+          }
+        } catch (_) {
+          if (mounted && widget.chatId == chatId) {
+            ScaffoldMessenger.of(context)
+                .showSnackBar(const SnackBar(content: Text('Не удалось загрузить исходное сообщение')));
+          }
+          return;
+        }
+      }
+    }
+    if (!mounted || widget.chatId != chatId) return;
+    if (found == null || found.chatId != chatId) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Исходное сообщение не найдено')));
+      return;
+    }
+    _focusOn(found.clientMsgId);
   }
 
   /// Прокрутить к сообщению msgs[idx] и коротко подсветить его.
@@ -887,7 +1039,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   /// Отправил — лента едет вниз, даже если листал историю.
   void _toBottom() {
     if (_scroll.hasClients && _scroll.offset > 0) {
-      _scroll.animateTo(0, duration: const Duration(milliseconds: 250), curve: Curves.easeOutCubic);
+      final chatId = widget.chatId;
+      unawaited(
+        _scroll.animateTo(0, duration: const Duration(milliseconds: 250), curve: Curves.easeOutCubic).whenComplete(() {
+          if (!mounted || widget.chatId != chatId || !_scroll.hasClients) return;
+          if (_scroll.offset <= 2.0 && _limit > _collapseThreshold && !_selecting && !_loadingOlder && _focus == null) {
+            setState(() {
+              _limit = _initialLimit;
+              _recheckOlderAfterExpand = false;
+            });
+          }
+        }),
+      );
     }
   }
 
@@ -954,11 +1117,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   @override
   Widget build(BuildContext context) {
     final session = ref.watch(sessionProvider).value;
+    if (session != null) {
+      _account = session;
+    } else {
+      _cachedMsgs = const [];
+      _cachedChatId = '';
+      _cachedAccountId = '';
+    }
     final db = ref.read(databaseProvider);
     final chatRes = ref.watch(chatProvider(widget.chatId));
     final chat = chatRes.value;
     final msgsRes = ref.watch(messagesProvider((widget.chatId, _limit)));
-    final msgs = msgsRes.value ?? const <MessageRow>[];
+    if (msgsRes.hasValue && session != null) {
+      _cachedMsgs = msgsRes.value!;
+      _cachedChatId = widget.chatId;
+      _cachedAccountId = session.id;
+    }
+    final canUseCache = session != null && _cachedAccountId == session.id && _cachedChatId == widget.chatId;
+    final msgs = msgsRes.value ?? (canUseCache ? _cachedMsgs : const <MessageRow>[]);
     // Пусто, потому что ещё не прочитали базу или ждём историю с сервера — показываем заготовку.
     final warming = msgs.isEmpty && (!msgsRes.hasValue || !_historyDone);
     final engine = ref.watch(engineProvider);
@@ -968,11 +1144,35 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     if (chat != null) {
       // Запоминаем до отметки «прочитано», иначе плашке не над чем стоять.
       _unreadAfter ??= chat.unread > 0 ? chat.readUpTo : -1;
-      _openAtUnread(msgs, session?.userId ?? '', chat);
+      if (msgsRes.hasValue) _openAtUnread(msgs, session?.userId ?? '', chat);
+    }
+    if (msgsRes.hasValue && _recheckOlderAfterExpand) {
+      final got = msgsRes.value!.length;
+      if (got < _limit) {
+        _recheckOlderAfterExpand = false;
+        if (!_olderFailed) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _maybeLoadOlder(requireNearTop: false);
+          });
+        }
+      } else if (_limit > _initialLimit) {
+        _recheckOlderAfterExpand = false;
+      }
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _syncActiveChat(engine);
       if (chat != null && msgs.isNotEmpty) _markRead(msgs, chat);
+      if (_historyDone &&
+          !_loadingOlder &&
+          !_noOlder &&
+          !_olderFailed &&
+          msgsRes.hasValue &&
+          msgs.isNotEmpty &&
+          _scroll.hasClients) {
+        if (_scroll.position.maxScrollExtent <= 120 && msgs.length < _limit) {
+          _maybeLoadOlder(requireNearTop: false);
+        }
+      }
     });
     if (_focus != null) {
       final idx = msgs.indexWhere((m) => m.clientMsgId == _focus);
@@ -1032,6 +1232,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final canPost = !gone && chat != null && (chat.type != 'channel' || chat.role == 'owner' || chat.role == 'admin');
     final byId = {for (final m in msgs) ?m.id: m};
     final deletedIds = ref.watch(deletedMessageIdsProvider(widget.chatId)).value ?? const <String>{};
+    _ensureRepliesLoaded(msgs, deletedIds, byId);
+    final liveKeys = <String, int>{};
+    for (var idx = 0; idx < msgs.length; idx++) {
+      liveKeys['item:${msgs[idx].clientMsgId}'] = msgs.length - 1 - idx;
+    }
+    if (_keys.length > msgs.length + 64) {
+      _keys.removeWhere((k, _) => !liveKeys.containsKey('item:$k'));
+    }
     final myId = session?.userId ?? '';
     final domain = session?.domain ?? '';
     final replyTo = _replyTo;
@@ -1220,12 +1428,25 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                         reverse: true,
                         padding: const EdgeInsets.fromLTRB(10, 8, 10, 12),
                         itemCount: msgs.length + (_loadingOlder ? 1 : 0),
+                        findChildIndexCallback: (key) {
+                          if (key is ValueKey<String>) {
+                            if (key.value == 'loading_older') return _loadingOlder ? msgs.length : null;
+                            return liveKeys[key.value];
+                          }
+                          return null;
+                        },
                         itemBuilder: (_, i) {
                           if (i == msgs.length) {
-                            return const Padding(
-                              padding: EdgeInsets.all(12),
-                              child: Center(
-                                child: SizedBox.square(dimension: 22, child: CircularProgressIndicator(strokeWidth: 2)),
+                            return const KeyedSubtree(
+                              key: ValueKey<String>('loading_older'),
+                              child: Padding(
+                                padding: EdgeInsets.all(12),
+                                child: Center(
+                                  child: SizedBox.square(
+                                    dimension: 22,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  ),
+                                ),
                               ),
                             );
                           }
@@ -1233,9 +1454,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                           final older = i + 1 < msgs.length ? msgs[msgs.length - 2 - i] : null;
                           final newer = i > 0 ? msgs[msgs.length - i] : null;
                           final mine = m.senderId == session?.userId;
-                          final original = m.replyTo == null ? null : byId[m.replyTo];
-                          final replyDeleted =
-                              original?.deleted == true || (original == null && deletedIds.contains(m.replyTo));
+                          final original = m.replyTo == null ? null : (byId[m.replyTo] ?? _extraReplies[m.replyTo]);
+                          final replyDeleted = original?.deleted == true || deletedIds.contains(m.replyTo);
                           final newDay = older == null || !_sameDay(older.createdAt, m.createdAt);
                           final unreadHere = msgs.length - 1 - i == firstUnread;
                           final nextNewDay = newer == null || !_sameDay(m.createdAt, newer.createdAt);
@@ -1337,14 +1557,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                               onRetry: () => engine?.retry(m.clientMsgId),
                             ),
                           );
-                          if (!newDay && !unreadHere) return bubble;
-                          return Column(
-                            children: [
-                              if (newDay) _DayPill(m.createdAt),
-                              if (unreadHere) _UnreadDivider(key: _unreadKey),
-                              bubble,
-                            ],
-                          );
+                          final itemWidget = !newDay && !unreadHere
+                              ? bubble
+                              : Column(
+                                  children: [
+                                    if (newDay) _DayPill(m.createdAt),
+                                    if (unreadHere) _UnreadDivider(key: _unreadKey),
+                                    bubble,
+                                  ],
+                                );
+                          return KeyedSubtree(key: ValueKey<String>('item:${m.clientMsgId}'), child: itemWidget);
                         },
                       ),
                       if (_farFromBottom)

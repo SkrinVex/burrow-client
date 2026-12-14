@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
@@ -119,6 +120,7 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble> {
   bool _disposed = false;
   String? _error;
   int _thumbGen = 0;
+  int _openGen = 0;
   ModalRoute<void>? _expandedRoute;
   NavigatorState? _expandedNav;
   ValueNotifier<bool>? _viewerAlive;
@@ -166,6 +168,7 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble> {
   void didUpdateWidget(VideoNoteBubble old) {
     super.didUpdateWidget(old);
     if (old.videoMediaId != widget.videoMediaId) {
+      _openGen++;
       VideoNotePlayback.instance.clearIfActive(old.messageKey, notify: false);
       _closeExpandedRoute();
       _disposePlayers();
@@ -218,15 +221,18 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble> {
         if (_mobile != null) await _mobile!.play();
         _markHeard();
       }
-      if (mounted) setState(() {});
-      if (!_expanded && mounted && !_disposed) {
+      if (_expandedRoute == null && mounted && !_disposed) {
+        setState(() => _expanded = true);
         unawaited(_openExpandedViewer());
+      } else if (mounted) {
+        setState(() {});
       }
       return;
     }
 
     final cache = widget.cache;
     if (cache == null) return;
+    final gen = ++_openGen;
     setState(() {
       _loading = true;
       _error = null;
@@ -235,12 +241,12 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble> {
     VideoPlayerController? localMobile;
     try {
       final file = await cache.get(widget.videoMediaId);
-      if (!mounted || _disposed) return;
+      if (!mounted || _disposed || gen != _openGen) return;
       final sp = VideoNotePlayback.instance.speed;
       if (_useDesktop) {
         localDesktop = DesktopVideoController(file, initialSpeed: sp)..addListener(_onVideoChanged);
         await localDesktop.initialize();
-        if (!mounted || _disposed) {
+        if (!mounted || _disposed || gen != _openGen) {
           localDesktop.removeListener(_onVideoChanged);
           localDesktop.dispose();
           localDesktop = null;
@@ -252,11 +258,12 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble> {
         _active = true;
         _loading = false;
         await _desktop!.play();
+        if (!mounted || _disposed || gen != _openGen) return;
         _markHeard();
       } else {
         localMobile = VideoPlayerController.file(file)..addListener(_onVideoChanged);
         await localMobile.initialize();
-        if (!mounted || _disposed) {
+        if (!mounted || _disposed || gen != _openGen) {
           localMobile.removeListener(_onVideoChanged);
           localMobile.dispose();
           localMobile = null;
@@ -265,21 +272,26 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble> {
         _mobile = localMobile;
         localMobile = null;
         await _mobile!.setPlaybackSpeed(sp);
+        if (!mounted || _disposed || gen != _openGen) return;
         VideoNotePlayback.instance.requestPlay(widget.messageKey, _pauseFromOutside);
         _active = true;
         _loading = false;
         await _mobile!.play();
+        if (!mounted || _disposed || gen != _openGen) return;
         _markHeard();
       }
-      if (mounted) setState(() {});
-      if (mounted && !_disposed && _active && !_expanded) {
+      if (mounted && !_disposed && gen == _openGen && _active && _expandedRoute == null) {
+        setState(() => _expanded = true);
         unawaited(_openExpandedViewer());
+      } else if (mounted && !_disposed && gen == _openGen) {
+        setState(() {});
       }
     } catch (_) {
       localDesktop?.removeListener(_onVideoChanged);
       localDesktop?.dispose();
       localMobile?.removeListener(_onVideoChanged);
       localMobile?.dispose();
+      if (_disposed || gen != _openGen) return;
       _closeExpandedRoute();
       _disposePlayers();
       VideoNotePlayback.instance.clearIfActive(widget.messageKey);
@@ -318,7 +330,7 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble> {
   }
 
   Future<void> _openExpandedViewer() async {
-    if (_expanded || !mounted || _disposed) return;
+    if (_expandedRoute != null || !mounted || _disposed) return;
     _expanded = true;
     final alive = ValueNotifier<bool>(true);
     _viewerAlive = alive;
@@ -369,7 +381,7 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble> {
       }
       _expanded = false;
       if (!_disposed) {
-        if (_playing) {
+        if (_desktop != null || _playing) {
           _pauseFromOutside();
           VideoNotePlayback.instance.clearIfActive(widget.messageKey);
         }
@@ -385,6 +397,12 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble> {
   }
 
   void _pauseFromOutside() {
+    if (_desktop != null && !_expanded) {
+      _disposePlayers();
+      _active = false;
+      if (mounted && !_disposed) setState(() {});
+      return;
+    }
     if (_desktop != null && _desktop!.playing) unawaited(_desktop!.pause());
     if (_mobile != null && _mobile!.value.isPlaying) unawaited(_mobile!.pause());
     if (mounted && !_disposed) setState(() {});
@@ -418,6 +436,7 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble> {
   }
 
   void _disposePlayers() {
+    _openGen++;
     final d = _desktop;
     _desktop = null;
     d?.removeListener(_onVideoChanged);
@@ -450,7 +469,12 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble> {
     final showDot = !widget.listened && (!widget.mine || widget.showOutgoingDot);
     final sp = VideoNotePlayback.instance.speed;
 
-    final visual = _buildVideoNoteVisual(desktop: _desktop, mobile: _mobile, active: _active, thumb: _thumb);
+    final visual = _buildVideoNoteVisual(
+      desktop: _desktop,
+      mobile: _mobile,
+      active: _active && !_expanded,
+      thumb: _thumb,
+    );
 
     return SizedBox(
       width: VideoNoteBubble.size,
@@ -726,9 +750,13 @@ class _ExpandedVideoNoteDialogState extends State<_ExpandedVideoNoteDialog> {
   void _onAliveChanged() {
     if (!widget.alive.value) {
       _detachControllers();
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _tick.value++;
-      });
+      if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _tick.value++;
+        });
+      } else if (mounted) {
+        _tick.value++;
+      }
     }
   }
 

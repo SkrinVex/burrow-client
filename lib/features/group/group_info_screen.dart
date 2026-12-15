@@ -17,6 +17,7 @@ import '../../widgets/panel.dart';
 import '../links/share_links.dart';
 import '../media/shared_media_screen.dart';
 import '../profile/avatar_picker.dart';
+import '../reports/report_sheet.dart';
 import 'chat_access_screen.dart' show chatAccessLabel;
 import 'people_picker.dart';
 import 'delete_chat.dart';
@@ -158,6 +159,7 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
     final admin = owner || chat.role == 'admin';
     final channel = chat.type == 'channel';
     final linkPrivs = ref.read(activeSupportsProvider(ServerFeatures.linkPrivileges));
+    final canReport = !self && !m.user.deleted && ref.read(activeSupportsProvider(ServerFeatures.reports));
     if (api == null || (self && !(admin && linkPrivs))) return;
     final bans = ref.read(activeSupportsProvider(ServerFeatures.chatBans));
     final canEditTag = linkPrivs && (self || owner || (admin && !m.isAdmin));
@@ -189,6 +191,12 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
                 title: Text(!channel && owner && m.role != 'owner' ? 'Изменить тег и права' : 'Изменить тег'),
                 onTap: () => Navigator.pop(context, 'tag'),
               ),
+            if (canReport)
+              ListTile(
+                leading: Icon(Icons.flag_outlined, color: Theme.of(context).colorScheme.error),
+                title: Text('Пожаловаться на участника', style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                onTap: () => Navigator.pop(context, 'report'),
+              ),
             if (canKick)
               ListTile(
                 leading: Icon(Icons.person_remove_outlined, color: Theme.of(context).colorScheme.error),
@@ -214,6 +222,16 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
         unawaited(context.push('/profile'));
       case 'profile':
         unawaited(context.push('/user/${Uri.encodeComponent(m.user.address)}'));
+      case 'report':
+        await showReportSheet(
+          context,
+          api: api,
+          targetType: 'user',
+          targetId: m.user.id,
+          targetTitle: m.user.title,
+          targetSubtitle: '@${m.user.username}',
+          avatarMedia: m.user.avatarMedia,
+        );
       case 'role':
         await _run(() => api.setRole(widget.chatId, m.user.id, m.role == 'admin' ? 'member' : 'admin'));
       case 'remove':
@@ -616,6 +634,35 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
                   ),
                   subtitle: chat.role == 'owner' ? null : const Text('Как администратор сервера'),
                   onTap: () => _delete(chat, moderator: chat.role != 'owner'),
+                ),
+              ),
+            ),
+          if (chat.role != 'owner' && ref.watch(activeSupportsProvider(ServerFeatures.reports)))
+            Padding(
+              padding: EdgeInsets.only(top: canDelete ? 0 : 12, bottom: 8),
+              child: Panel(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: ListTile(
+                  leading: Icon(Icons.flag_outlined, color: t.colorScheme.error),
+                  title: Text(
+                    channel ? 'Пожаловаться на канал' : 'Пожаловаться на группу',
+                    style: TextStyle(color: t.colorScheme.error),
+                  ),
+                  onTap: () {
+                    final api = ref.read(apiProvider);
+                    if (api == null) return;
+                    unawaited(
+                      showReportSheet(
+                        context,
+                        api: api,
+                        targetType: 'chat',
+                        targetId: chat.id,
+                        targetTitle: chat.title.isEmpty ? 'Без названия' : chat.title,
+                        targetSubtitle: membersLabel(chat.memberCount, channel: channel),
+                        avatarMedia: chat.avatarMedia,
+                      ),
+                    );
+                  },
                 ),
               ),
             ),

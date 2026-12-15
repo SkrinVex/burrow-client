@@ -934,6 +934,76 @@ class ApiClient implements BurrowApi {
 
   Future<void> unbanMember(String chatId, String userId) =>
       _call(() => _dio.delete<void>('/chats/${_seg(chatId)}/bans/${_seg(userId)}'));
+
+  /// Список прочитавших сообщение (только для автора в direct/group; признак message_reads).
+  Future<MessageReads> messageReads(String messageId, {int limit = 100}) => _call(() async {
+    final r = await _dio.get<Map<String, dynamic>>(
+      '/messages/${_seg(messageId)}/reads',
+      queryParameters: {'limit': limit},
+    );
+    return MessageReads.fromJson(r.data!);
+  });
+
+  /// Отправить жалобу на сообщение, группу/канал или пользователя (признак reports).
+  Future<ReportCreateResult> createReport({
+    required String targetType,
+    required String targetId,
+    required String reason,
+    String details = '',
+    String? linkCode,
+  }) => _call(() async {
+    final r = await _dio.post<Map<String, dynamic>>(
+      '/reports',
+      data: {
+        'target_type': targetType,
+        'target_id': targetId,
+        'reason': reason,
+        'details': details,
+        if (linkCode != null && linkCode.isNotEmpty) 'link_code': linkCode,
+      },
+    );
+    return ReportCreateResult.fromJson(r.data!);
+  });
+
+  /// Список жалоб для панели администратора сервера.
+  Future<ReportsPage> adminReports({
+    String status = 'open',
+    String targetType = 'all',
+    int before = 0,
+    int limit = 50,
+  }) => _call(() async {
+    final r = await _dio.get<Map<String, dynamic>>(
+      '$_admin/reports',
+      queryParameters: {'status': status, 'target_type': targetType, if (before > 0) 'before': before, 'limit': limit},
+    );
+    return ReportsPage.fromJson(r.data!);
+  });
+
+  Future<ReportDetail> adminReport(String id) => _call(
+    () async => ReportDetail.fromJson((await _dio.get<Map<String, dynamic>>('$_admin/reports/${_seg(id)}')).data!),
+  );
+
+  Future<ReportSummary> adminResolveReport(
+    String id, {
+    required String action,
+    String note = '',
+    String? messageId,
+    bool closeRelated = true,
+  }) => _call(() async {
+    final r = await _dio.post<Map<String, dynamic>>(
+      '$_admin/reports/${_seg(id)}/resolve',
+      data: {
+        'action': action,
+        'note': note,
+        if (messageId != null && messageId.isNotEmpty) 'message_id': messageId,
+        'close_related': closeRelated,
+      },
+    );
+    return ReportSummary.fromJson(r.data!);
+  });
+
+  Future<void> adminDeleteReportMessage(String reportId, String messageId) =>
+      _call(() => _dio.delete<void>('$_admin/reports/${_seg(reportId)}/messages/${_seg(messageId)}'));
 }
 
 extension on ServerInfo {

@@ -6,7 +6,9 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../../app/server_features.dart';
 import '../../core/api/models.dart';
+import '../../core/api/server_features.dart';
 import '../../core/links/social_links.dart' show isShownSocial;
 import '../../core/text/last_seen.dart';
 import '../../core/text/mentions.dart';
@@ -14,6 +16,7 @@ import '../../widgets/avatar.dart';
 import '../../widgets/panel.dart';
 import '../links/share_links.dart';
 import '../media/shared_media_screen.dart';
+import '../reports/report_sheet.dart';
 import 'social_links.dart';
 
 /// Профиль пользователя: как в Telegram — аватарка, имя, «был в сети», адрес, о себе.
@@ -161,6 +164,26 @@ class UserScreen extends ConsumerWidget {
                         leading: const Icon(Icons.info_outline_rounded),
                         title: SelectableText(u.bio),
                         subtitle: const Text('О себе'),
+                      ),
+                    if (!me && !u.deleted && ref.watch(activeSupportsProvider(ServerFeatures.reports)))
+                      ListTile(
+                        leading: Icon(Icons.flag_outlined, color: t.colorScheme.error),
+                        title: Text('Пожаловаться', style: TextStyle(color: t.colorScheme.error)),
+                        onTap: () {
+                          final api = ref.read(apiProvider);
+                          if (api == null) return;
+                          unawaited(
+                            showReportSheet(
+                              context,
+                              api: api,
+                              targetType: 'user',
+                              targetId: u.id,
+                              targetTitle: u.title,
+                              targetSubtitle: '@${u.username}',
+                              avatarMedia: u.avatarMedia,
+                            ),
+                          );
+                        },
                       ),
                   ],
                 ),

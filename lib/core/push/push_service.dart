@@ -224,6 +224,17 @@ class PushService {
       );
       return;
     }
+    if (p.report) {
+      final showPreview = await PushPrefs.preview();
+      await Notifications.showReport(
+        reportId: p.reportId,
+        account: acc.id,
+        key: Notifications.reportKey(p.reportId, acc.domain, acc.userId),
+        title: showPreview && p.chatTitle.isNotEmpty ? p.chatTitle : 'Новая жалоба',
+        body: showPreview && p.text.isNotEmpty ? p.text : 'Откройте раздел жалоб для проверки',
+      );
+      return;
+    }
     if (p.joinRequest) {
       // Без превью сервер не присылает ни названия, ни имени.
       await Notifications.showJoin(

@@ -32,9 +32,11 @@ import '../../widgets/skeleton.dart';
 import '../chats/chats_screen.dart';
 import '../forward/chat_picker_sheet.dart';
 import '../media/media_gallery.dart' show openGallery;
+import '../reports/report_sheet.dart';
 import 'attachments.dart' show AttachmentSaveMenuSection, saveAllAttachments, saveAttachment;
 import 'chat_menu.dart';
 import 'composer.dart';
+import 'message_info_sheet.dart';
 import '../voice/recorder.dart' show VoiceRecording;
 import 'message_bubble.dart';
 import 'reactions.dart';
@@ -718,6 +720,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         (chat?.type == 'group' || chat?.type == 'channel') &&
         (ref.read(meProvider).value?.isAdmin ?? false) &&
         ref.read(activeSupportsProvider(ServerFeatures.chatDelete));
+    final api = ref.read(apiProvider);
+    final canReadReceipts =
+        sent &&
+        mine &&
+        api != null &&
+        (chat?.type == 'direct' || chat?.type == 'group') &&
+        ref.read(activeSupportsProvider(ServerFeatures.messageReads));
+    final canReport =
+        sent &&
+        !mine &&
+        api != null &&
+        chat?.type != 'saved' &&
+        ref.read(activeSupportsProvider(ServerFeatures.reports));
+    MessageReads? loadedReads;
     final mineReactions = parseReactedBy(jsonDecode(m.reactedBy)).entries
         .where((e) => e.value.contains(myId))
         .map((e) => e.key)
@@ -742,6 +758,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                       expanded: expandedReactions,
                       onToggleExpand: () => setSheetState(() => expandedReactions = !expandedReactions),
                       onPick: (e) => Navigator.pop(context, 'react:$e'),
+                    ),
+                  if (canReadReceipts)
+                    ReadReceiptsMenuTile(
+                      api: api,
+                      messageId: m.id!,
+                      direct: chat?.type == 'direct',
+                      voice: content.type == 'voice',
+                      videoNote: content.type == 'video_note',
+                      onLoaded: (r) => loadedReads = r,
+                      onTap: () => Navigator.pop(context, 'info'),
                     ),
                   if (sent && canPost)
                     ListTile(
@@ -788,6 +814,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                       title: const Text('Копировать текст'),
                       onTap: () => Navigator.pop(context, 'copy'),
                     ),
+                  if (canReport)
+                    ListTile(
+                      leading: Icon(Icons.flag_outlined, color: Theme.of(context).colorScheme.error),
+                      title: Text('Пожаловаться', style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                      onTap: () => Navigator.pop(context, 'report'),
+                    ),
                   if (unsent)
                     ListTile(
                       leading: Icon(Icons.close_rounded, color: Theme.of(context).colorScheme.error),
@@ -824,6 +856,34 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       return;
     }
     switch (action) {
+      case 'info':
+        if (api != null) {
+          await showMessageInfoSheet(
+            context,
+            api: api,
+            messageId: m.id!,
+            direct: chat?.type == 'direct',
+            voice: content.type == 'voice',
+            videoNote: content.type == 'video_note',
+            initial: loadedReads,
+          );
+        }
+      case 'report':
+        if (api != null) {
+          final senderTitle =
+              ref.read(memberNamesProvider(widget.chatId))[m.senderId] ??
+              (chat?.type == 'channel' ? chatTitle(chat!) : m.sender);
+          await showReportSheet(
+            context,
+            api: api,
+            targetType: 'message',
+            targetId: m.id!,
+            targetTitle: senderTitle,
+            targetSubtitle: chat != null ? chatTitle(chat) : '',
+            avatarMedia: chat?.type == 'channel' ? chat?.avatarMedia : null,
+            previewText: content.text.isNotEmpty ? content.text : SyncEngine.previewOf(content, atts),
+          );
+        }
       case 'reply':
         setState(() {
           _editing = null;
@@ -1065,6 +1125,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
 
   Future<void> _menu(ChatRow chat) async {
     final domain = ref.read(sessionProvider).value?.domain ?? '';
+    final canReport =
+        ref.read(activeSupportsProvider(ServerFeatures.reports)) &&
+        chat.type != 'saved' &&
+        (chat.type == 'direct' ? chat.peerId != null : chat.role != 'owner');
     final action = await showChatMenu(
       context,
       chat: chat,
@@ -1073,6 +1137,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
           ? displayAddress(chat.peerAddress ?? '', domain)
           : membersLabel(chat.memberCount, channel: chat.type == 'channel'),
       address: chat.type == 'direct' ? chat.peerAddress : null,
+      canReport: canReport,
     );
     final api = ref.read(apiProvider);
     if (action == null || api == null || !mounted) return;
@@ -1083,6 +1148,28 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         await _run(() => api.chatPrefs(widget.chatId, mutedUntil: until));
       case TogglePin():
         await _run(() => api.chatPrefs(widget.chatId, pinned: !chat.pinned));
+      case ReportChat():
+        if (chat.type == 'direct' && chat.peerId != null) {
+          await showReportSheet(
+            context,
+            api: api,
+            targetType: 'user',
+            targetId: chat.peerId!,
+            targetTitle: chatTitle(chat),
+            targetSubtitle: displayAddress(chat.peerAddress ?? '', domain),
+            avatarMedia: chat.peerAvatar,
+          );
+        } else if (chat.type == 'group' || chat.type == 'channel') {
+          await showReportSheet(
+            context,
+            api: api,
+            targetType: 'chat',
+            targetId: chat.id,
+            targetTitle: chatTitle(chat),
+            targetSubtitle: membersLabel(chat.memberCount, channel: chat.type == 'channel'),
+            avatarMedia: chat.avatarMedia,
+          );
+        }
       case Leave():
         final channel = chat.type == 'channel';
         final ok = await showDialog<bool>(

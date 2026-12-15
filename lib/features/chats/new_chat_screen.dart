@@ -94,6 +94,7 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
     if (api == null || acc == null) return;
     final moderator =
         (ref.read(meProvider).value?.isAdmin ?? false) && ref.read(activeSupportsProvider(ServerFeatures.chatDelete));
+    final canReport = ref.read(activeSupportsProvider(ServerFeatures.reports));
     final chatId = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
@@ -104,6 +105,7 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
         account: acc.id,
         origin: originOf(acc.apiBase),
         moderator: moderator,
+        canReport: canReport,
       ),
     );
     if (chatId != null && chatId.isNotEmpty && mounted) {

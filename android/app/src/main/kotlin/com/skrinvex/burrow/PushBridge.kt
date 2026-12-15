@@ -48,6 +48,7 @@ object PushBridge {
     const val EXTRA_SERVER = "burrow_server"
     const val EXTRA_TO = "burrow_to"
     private const val EXTRA_OPEN = "burrow_open"
+    private const val EXTRA_REPORT = "burrow_report"
     private const val PREFS = "burrow_push"
     private const val CRED_PREFS = "burrow_push_creds"
     private const val KEYSTORE_ALIAS = "burrow_push_cred_key"
@@ -226,14 +227,18 @@ object PushBridge {
         channel?.invokeMethod("openChat", target)
     }
 
-    /** Чат из нажатого уведомления: id, сервер и получатель (по ним выбирается аккаунт). */
+    /** Цель нажатого уведомления: id чата (или жалобы), сервер и получатель (по ним выбирается аккаунт). */
     fun target(intent: Intent): Map<String, String>? {
-        val chat = intent.getStringExtra(EXTRA_CHAT) ?: return null
+        val server = intent.getStringExtra(EXTRA_SERVER) ?: ""
+        val open = intent.getStringExtra(EXTRA_OPEN) ?: ""
+        val chat = intent.getStringExtra(EXTRA_CHAT) ?: ""
+        if (server.isEmpty() || (chat.isEmpty() && open != "reports")) return null
         return mapOf(
             "chat" to chat,
-            "server" to (intent.getStringExtra(EXTRA_SERVER) ?: ""),
+            "server" to server,
             "to" to (intent.getStringExtra(EXTRA_TO) ?: ""),
-            "open" to (intent.getStringExtra(EXTRA_OPEN) ?: ""),
+            "open" to open,
+            "report_id" to (intent.getStringExtra(EXTRA_REPORT) ?: ""),
         )
     }
 
@@ -251,11 +256,13 @@ object PushBridge {
         val avatar: String = "",
         val text: String = "",
         val type: String = "message",
+        val reportId: String = "",
     ) {
         // В канале пишет сам канал: имя автора перед текстом не нужно, заголовок — название канала.
         val group get() = chatType == "group"
         val joinRequest get() = type == "join_request"
         val security get() = type == "security"
+        val report get() = type == "report"
 
         /** Уведомление — своё у каждого аккаунта: один чат может быть у двух аккаунтов сервера. */
         val key get() = if (to.isEmpty()) chatId else "$server/$to/$chatId"
@@ -300,19 +307,23 @@ object PushBridge {
             }
         }
         if (json == null) return null // вышли из аккаунта или чужой пуш
+        fun rawStr(k: String) = (json.opt(k) as? String) ?: ""
+        fun str(k: String, max: Int) = rawStr(k).replace(Regex("[\\u0000-\\u001F\\u007F\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u2069\\uFEFF]"), " ").trim().take(max)
         val acc = accounts(ctx)
-        val to = json.optString("to")
+        val to = str("to", 64)
         val known = if (to.isNotEmpty()) "$server|$to" in acc || "$server|*" in acc
         else acc.any { it.startsWith("$server|") }
         if (!known) return null // аккаунт с этого устройства уже вышел
-        val type = json.optString("type").ifEmpty { "message" }
-        val chat = json.optString("chat_id")
-        // У тревоги о безопасности аккаунта чата нет.
-        if (chat.isEmpty() && type != "security") return null
-        fun str(k: String, max: Int) = json.optString(k).replace(Regex("[\\u0000-\\u001F\\u007F\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u2069\\uFEFF]"), " ").trim().take(max)
+        val type = rawStr("type").ifEmpty { "message" }
+        val chat = str("chat_id", 64)
+        // У тревоги и жалобы чата нет.
+        if (chat.isEmpty() && type != "security" && type != "report") return null
+        val reportId = str("report_id", 64).let {
+            if (Regex("^[0-9a-fA-F-]{8,64}$").matches(it)) it else ""
+        }
         return Payload(
             server = server,
-            to = str("to", 64),
+            to = to,
             chatId = chat,
             mention = json.optBoolean("mention"),
             chatSeq = json.optLong("chat_seq", 0L),
@@ -324,6 +335,7 @@ object PushBridge {
             avatar = str("avatar", 64),
             text = str("text", 200),
             type = type.take(32),
+            reportId = reportId,
         )
     }
 
@@ -452,6 +464,50 @@ object PushBridge {
         }
     }
 
+    /**
+     * Новая жалоба (администраторам сервера): отдельный канал, нажатие открывает карточку жалобы.
+     */
+    private fun showReport(ctx: Context, nm: NotificationManager, p: Payload) {
+        val channelId = "reports"
+        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(channelId) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(channelId, "Жалобы и модерация", NotificationManager.IMPORTANCE_HIGH),
+            )
+        }
+        val id = notificationId("report/${p.server}/${p.to}/${p.reportId.ifEmpty { "all" }}")
+        val open = Intent(ctx, MainActivity::class.java)
+            .putExtra(EXTRA_SERVER, p.server)
+            .putExtra(EXTRA_TO, p.to)
+            .putExtra(EXTRA_OPEN, "reports")
+            .apply { if (p.reportId.isNotEmpty()) putExtra(EXTRA_REPORT, p.reportId) }
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val pi = PendingIntent.getActivity(
+            ctx, id, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val showText = preview(ctx)
+        val title = if (showText && p.chatTitle.isNotEmpty()) p.chatTitle else "Новая жалоба"
+        val text = if (showText && p.text.isNotEmpty()) p.text else "Откройте раздел жалоб для проверки"
+        @Suppress("DEPRECATION")
+        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(ctx, channelId) else Notification.Builder(ctx)
+        b.setSmallIcon(R.drawable.ic_stat_burrow)
+            .setColor(0xFFFF8A3D.toInt())
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setWhen(System.currentTimeMillis())
+            .setShowWhen(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+        @Suppress("DEPRECATION")
+        if (Build.VERSION.SDK_INT < 26) b.setPriority(Notification.PRIORITY_HIGH)
+        try {
+            nm.notify(id, b.build())
+        } catch (_: SecurityException) {
+            // Уведомления запрещены пользователем.
+        }
+    }
+
     fun show(ctx: Context, p: Payload) {
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (p.type == "read") {
@@ -460,6 +516,7 @@ object PushBridge {
             return
         }
         if (p.security) return showSecurity(ctx, nm, p)
+        if (p.report) return showReport(ctx, nm, p)
         if (p.joinRequest) return showJoinRequest(ctx, nm, p)
         if (p.type != "message") return
         val channelId = if (p.mention) "mentions" else "messages"

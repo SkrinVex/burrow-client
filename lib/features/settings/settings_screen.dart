@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../../core/api/server_features.dart';
 import '../../app/server_features.dart';
 import '../../core/app_version.dart';
 import '../../core/desktop/tray.dart';
@@ -128,6 +129,18 @@ class SettingsScreen extends ConsumerWidget {
                       trailing: const Icon(Icons.chevron_right_rounded),
                       onTap: () => context.push('/settings/invites'),
                     ),
+                    if (ref.watch(activeSupportsProvider(ServerFeatures.reports)))
+                      ListTile(
+                        leading: Badge(
+                          isLabelVisible: (ref.watch(openReportsCountProvider).value ?? 0) > 0,
+                          label: Text('${ref.watch(openReportsCountProvider).value ?? 0}'),
+                          child: const Icon(Icons.flag_outlined),
+                        ),
+                        title: const Text('Жалобы'),
+                        subtitle: const Text('Обращения на сообщения, чаты и аккаунты'),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () => context.push('/settings/reports'),
+                      ),
                   ],
                 ),
               ),

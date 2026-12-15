@@ -149,9 +149,59 @@ class SyncEngine {
   /// Кто-то ввёл пароль, но не прошёл проверку кодом; администратор выключил 2FA.
   Stream<SecurityEvent> get securityEvents => _securityEvents.stream;
 
-  /// Журнал читается с нуля (первый вход на устройстве): старые заявки и тревоги
+  // ── Жалобы (только для администраторов сервера) ──
+  final _reportEvents = StreamController<ReportEvent>.broadcast();
+  final _reportCounts = StreamController<int>.broadcast();
+  int? _openReportsCount;
+
+  /// Новые жалобы и смена статусов для счётчика и пуш-уведомлений.
+  Stream<ReportEvent> get reportEvents => _reportEvents.stream;
+
+  /// Прямые обновления счётчика открытых жалоб (например, из админ-списка).
+  Stream<int> get reportCountChanges => _reportCounts.stream;
+
+  /// Последнее известное число открытых жалоб; null — ещё не запрашивали.
+  int? get openReportsCount => _openReportsCount;
+
+  void setOpenReportsCount(int count) {
+    if (_openReportsCount == count) return;
+    _openReportsCount = count;
+    if (!_reportCounts.isClosed) {
+      _reportCounts.add(count);
+    }
+  }
+
+  /// Журнал читается с нуля (первый вход на устройстве): старые заявки, жалобы и тревоги
   /// уже неактуальны — не уведомляем о них.
   bool _replaying = false;
+
+  void _reportEvent(SyncEvent e) {
+    final id = e.data['id'];
+    if (id is! String) return;
+    final rawCount = e.data['open_count'];
+    final openCount = rawCount is num ? rawCount.toInt() : null;
+    if (openCount != null) _openReportsCount = openCount;
+    if (_reportEvents.isClosed) return;
+    String str(String k, int max) {
+      final v = e.data[k] is String ? cleanName(e.data[k] as String) : '';
+      return v.length > max ? '${v.substring(0, max)}…' : v;
+    }
+
+    _reportEvents.add(
+      ReportEvent(
+        kind: e.type == 'admin.report_new' ? ReportEventKind.added : ReportEventKind.updated,
+        reportId: id,
+        openCount: openCount ?? (_openReportsCount ?? 0),
+        live: !_replaying,
+        targetType: str('target_type', 16),
+        targetId: str('target_id', 64),
+        reason: str('reason', 32),
+        title: str('title', 128),
+        reporterName: str('reporter_name', 64),
+        status: str('status', 16),
+      ),
+    );
+  }
 
   void _securityEvent(SyncEvent e) {
     final reason = e.data['reason'];
@@ -671,6 +721,9 @@ class SyncEngine {
         _joinEvent(e);
       case 'account.security':
         _securityEvent(e);
+      case 'admin.report_new':
+      case 'admin.report_updated':
+        _reportEvent(e);
       default:
       // Неизвестное событие от более нового сервера — пропускаем, но seq двигаем.
     }
@@ -1521,6 +1574,8 @@ class SyncEngine {
     await _requestChanges.close();
     await _joinEvents.close();
     await _securityEvents.close();
+    await _reportEvents.close();
+    await _reportCounts.close();
   }
 }
 
@@ -1535,6 +1590,35 @@ class JoinEvent {
 
   /// Кто просится (только у новой заявки).
   final User? user;
+}
+
+enum ReportEventKind { added, updated }
+
+/// Событие о жалобе для администраторов сервера: новая жалоба или смена статуса.
+class ReportEvent {
+  const ReportEvent({
+    required this.kind,
+    required this.reportId,
+    required this.openCount,
+    this.live = true,
+    this.targetType = '',
+    this.targetId = '',
+    this.reason = '',
+    this.title = '',
+    this.reporterName = '',
+    this.status = 'open',
+  });
+
+  final ReportEventKind kind;
+  final String reportId;
+  final int openCount;
+  final bool live;
+  final String targetType;
+  final String targetId;
+  final String reason;
+  final String title;
+  final String reporterName;
+  final String status;
 }
 
 /// Событие `account.security`: о нём стоит сказать владельцу сразу.

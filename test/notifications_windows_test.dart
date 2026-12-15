@@ -84,6 +84,22 @@ void main() {
 
     final invalid = parseNotificationResponse(payload: jsonEncode({'chat_id': '../evil'}));
     expect(invalid, isNull);
+
+    const repId = '0192f0a1-7c3e-7d12-9b1a-3f5e2c4d6aaa';
+    final repAct = parseNotificationResponse(
+      payload: jsonEncode({'open': 'reports', 'report_id': repId, 'account': 'acc-admin'}),
+    );
+    expect(repAct, isA<OpenChatAction>());
+    final repTarget = (repAct! as OpenChatAction).target;
+    expect(repTarget.reports, isTrue);
+    expect(repTarget.reportId, repId);
+    expect(repTarget.account, 'acc-admin');
+
+    final repTrav = parseNotificationResponse(
+      payload: jsonEncode({'open': 'reports', 'report_id': '../evil', 'account': 'acc-admin'}),
+    );
+    expect(repTrav, isA<OpenChatAction>());
+    expect((repTrav! as OpenChatAction).target.reportId, isEmpty);
   });
 
   test('sanitizeNotifText очищает управляющие символы для Windows Toast XML', () {

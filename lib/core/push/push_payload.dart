@@ -18,6 +18,7 @@ class PushPayload {
     this.sender = '',
     this.text = '',
     this.type = 'message',
+    this.reportId = '',
   });
 
   final String server;
@@ -35,12 +36,16 @@ class PushPayload {
 
   /// message — новое сообщение; join_request — заявка на вступление (админам чата);
   /// security — тревога о безопасности аккаунта (текст в [text], чата нет);
+  /// report — новая жалоба (админам сервера, чата нет, [reportId] — карточка);
   /// read — чат прочитан на другом устройстве, убрать уведомление.
   final String type;
+  final String reportId;
 
   bool get joinRequest => type == 'join_request';
 
   bool get security => type == 'security';
+
+  bool get report => type == 'report';
 
   bool get read => type == 'read';
 
@@ -53,13 +58,16 @@ class PushPayload {
       final j = jsonDecode(utf8.decode(content));
       if (j is! Map<String, dynamic>) return null;
       final type = j['type'];
-      if (type != 'message' && type != 'join_request' && type != 'security' && type != 'read') return null;
+      if (type != 'message' && type != 'join_request' && type != 'security' && type != 'read' && type != 'report') {
+        return null;
+      }
       final server = j['server'];
-      // У заявки, прочтения и тревоги нет сообщения — message_id пустой; у тревоги нет и чата.
-      final chat = j['chat_id'] ?? (type == 'security' ? '' : null);
+      // У заявки, прочтения, тревоги и жалобы нет сообщения; у тревоги и жалобы нет и чата.
+      final noChat = type == 'security' || type == 'report';
+      final chat = j['chat_id'] ?? (noChat ? '' : null);
       final id = j['message_id'] ?? (type == 'message' ? null : '');
       if (chat is! String || server is! String || id is! String) return null;
-      if (chat.isEmpty && type != 'security') return null;
+      if (chat.isEmpty && !noChat) return null;
       String str(String k, int max) {
         final v = j[k];
         if (v is! String) return '';
@@ -67,18 +75,20 @@ class PushPayload {
         return c.length > max ? c.substring(0, max) : c;
       }
 
+      final rawSeq = j['chat_seq'];
       return PushPayload(
         server: server,
         chatId: chat,
         messageId: id,
         mention: j['mention'] == true,
-        chatSeq: (j['chat_seq'] as num?)?.toInt() ?? 0,
+        chatSeq: rawSeq is num ? rawSeq.toInt() : 0,
         to: str('to', 64),
         chatType: str('chat_type', 16),
         chatTitle: str('chat_title', 128),
         sender: str('sender', 64),
         text: str('text', 200),
         type: type as String,
+        reportId: str('report_id', 64),
       );
     } catch (_) {
       return null;

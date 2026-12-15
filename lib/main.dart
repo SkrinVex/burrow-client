@@ -76,6 +76,7 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
     final launch = Notifications.takeLaunchChat();
     if (launch != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _openChat(launch));
+      unawaited(Fcm.launchChat());
     } else {
       // Запустили нажатием на уведомление FCM (его показывает Android-часть).
       Fcm.launchChat().then((t) {
@@ -238,18 +239,34 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
     final sessions = await ref.read(sessionsProvider.future);
     final acc = t.server.isEmpty ? null : sessions.forPush(t.server, t.to);
     if (t.server.isNotEmpty && acc == null) return; // аккаунт уже вышел
-    await _openChat(OpenChat(t.chatId, account: acc?.id, requests: t.open == 'requests'));
+    await _openChat(
+      OpenChat(
+        t.chatId,
+        account: acc?.id,
+        requests: t.open == 'requests',
+        reports: t.open == 'reports',
+        reportId: t.reportId,
+      ),
+    );
   }
 
   Future<void> _openChat(OpenChat c) async {
-    if (!Notifications.isChatId(c.chatId) || !mounted) return;
+    if (!mounted) return;
+    if (!c.reports && !Notifications.isChatId(c.chatId)) return;
+    final reportId = c.reports && Notifications.isChatId(c.reportId) ? c.reportId : '';
     final sessions = await ref.read(sessionsProvider.future);
     if (c.account != null) {
       // Аккаунта уже нет на устройстве — не открываем чужой чат в другом аккаунте.
       if (sessions.byId(c.account!) == null) return;
       await ref.read(sessionsProvider.notifier).switchTo(c.account!);
     }
-    if (mounted) ref.read(routerProvider).go(c.requests ? '/chat/${c.chatId}/info/requests' : '/chat/${c.chatId}');
+    if (!mounted) return;
+    final router = ref.read(routerProvider);
+    if (c.reports) {
+      router.go(reportId.isEmpty ? '/settings/reports' : '/settings/reports/$reportId');
+      return;
+    }
+    router.go(c.requests ? '/chat/${c.chatId}/info/requests' : '/chat/${c.chatId}');
   }
 
   Future<void> _handleIncomingShare(IncomingSharePayload payload) async {

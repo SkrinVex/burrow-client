@@ -4,7 +4,9 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../../app/server_features.dart';
 import '../../core/api/models.dart';
+import '../../core/api/server_features.dart';
 import '../../core/app_version.dart';
 import '../../widgets/panel.dart';
 import '../../widgets/pill_switch.dart';
@@ -128,6 +130,8 @@ class _ServerScreenState extends ConsumerState<ServerAdminScreen> {
     final stats = ref.watch(_statsProvider).value;
     final reg = _find('registration');
     final preview = _find('push.preview');
+    final supportsReports = ref.watch(activeSupportsProvider(ServerFeatures.reports));
+    final openReports = ref.watch(openReportsCountProvider).value ?? 0;
     return Scaffold(
       appBar: AppBar(title: const Text('Сервер')),
       body: RefreshIndicator(
@@ -140,6 +144,23 @@ class _ServerScreenState extends ConsumerState<ServerAdminScreen> {
           children: [
             // Карточка есть всегда (с прочерками, пока грузится), чтобы список не сдвигался.
             _StatsCard(stats),
+            if (supportsReports) ...[
+              const SizedBox(height: 12),
+              Panel(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: ListTile(
+                  leading: Badge(
+                    isLabelVisible: openReports > 0,
+                    label: Text('$openReports'),
+                    child: const Icon(Icons.flag_outlined),
+                  ),
+                  title: const Text('Жалобы'),
+                  subtitle: Text(openReports > 0 ? 'Открытых жалоб: $openReports' : 'Очередь модерации и проверок'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => context.push('/settings/reports'),
+                ),
+              ),
+            ],
             if (_error != null)
               Padding(
                 padding: const EdgeInsets.all(24),

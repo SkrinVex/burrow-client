@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.Bundle
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 
 // AudioServiceActivity — та же FlutterActivity, но с общим движком для фонового
@@ -16,9 +17,14 @@ class MainActivity : AudioServiceActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val target = intent?.let(PushBridge::target)
-        // Движок общий и переживает Activity: если Dart уже запущен, он не спросит
-        // launchChat ещё раз — открываем чат сразу.
-        if (target != null && dartReady) PushBridge.openChat(target) else launchChat = target
+        val messenger = flutterEngine?.dartExecutor?.binaryMessenger
+        // Движок общий и переживает Activity: если текущий Dart уже готов,
+        // открываем экран сразу, иначе сохраняем для Fcm.launchChat().
+        if (target != null && messenger != null && readyMessenger === messenger) {
+            PushBridge.openChat(target)
+        } else {
+            launchChat = target
+        }
         ShareBridge.handleIntent(applicationContext, intent, deliverNow = false)
     }
 
@@ -32,7 +38,8 @@ class MainActivity : AudioServiceActivity() {
         cameraRecorder = VideoNoteRecorder(applicationContext, flutterEngine).apply {
             setActivity(this@MainActivity)
         }
-        val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PushBridge.CHANNEL)
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        val ch = MethodChannel(messenger, PushBridge.CHANNEL)
         PushBridge.channel = ch
         // Контекст приложения, а не Activity: обработчик живёт вместе с движком, дольше неё.
         val app = applicationContext
@@ -52,7 +59,7 @@ class MainActivity : AudioServiceActivity() {
                     result.success(null)
                 }
                 "launchChat" -> {
-                    dartReady = true
+                    readyMessenger = messenger
                     result.success(launchChat)
                     launchChat = null
                 }
@@ -89,6 +96,9 @@ class MainActivity : AudioServiceActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        if (readyMessenger === flutterEngine.dartExecutor.binaryMessenger) {
+            readyMessenger = null
+        }
         PushBridge.channel = null
         ShareBridge.detach()
         MediaMetaBridge.detach()
@@ -112,14 +122,21 @@ class MainActivity : AudioServiceActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        PushBridge.target(intent)?.let { PushBridge.openChat(it) }
+        PushBridge.target(intent)?.let { target ->
+            val messenger = flutterEngine?.dartExecutor?.binaryMessenger
+            if (messenger != null && readyMessenger === messenger) {
+                PushBridge.openChat(target)
+            } else {
+                launchChat = target
+            }
+        }
         ShareBridge.handleIntent(applicationContext, intent, deliverNow = true)
     }
 
     companion object {
-        /// Dart уже спросил launchChat — дальше чаты из уведомлений открываются через openChat.
+        /// Текущий движок с инициализированным Fcm — последующие нажатия идут через openChat.
         @Volatile
-        var dartReady = false
+        private var readyMessenger: BinaryMessenger? = null
     }
 
     override fun onResume() {

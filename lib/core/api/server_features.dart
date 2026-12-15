@@ -85,6 +85,12 @@ class ServerFeatures {
   /// Проверка существования соцсетей и сайтов профиля (`POST /me/links/verify`).
   static const profileLinksVerify = 'profile_links_verify';
 
+  /// Список прочитавших сообщение (`GET /messages/{id}/reads`).
+  static const messageReads = 'message_reads';
+
+  /// Система жалоб и модерация (`POST /reports`, `/admin/v1/reports`).
+  static const reports = 'reports';
+
   /// Ничего нового сервер не умеет (или мы этого пока не знаем).
   static const none = ServerFeatures();
 

@@ -1171,3 +1171,340 @@ class JoinOutcome {
 
   bool get joined => status == 'joined';
 }
+
+/// Участник, прочитавший сообщение (и при наличии — время прослушивания голосового/кружка).
+class MessageReader {
+  const MessageReader({required this.user, required this.readAt, this.listenedAt = 0});
+
+  factory MessageReader.fromJson(Map<String, dynamic> j) => MessageReader(
+    user: User.fromJson(j['user'] as Map<String, dynamic>),
+    readAt: (j['read_at'] as num?)?.toInt() ?? 0,
+    listenedAt: (j['listened_at'] as num?)?.toInt() ?? 0,
+  );
+
+  final User user;
+  final int readAt;
+  final int listenedAt;
+}
+
+/// Ответ GET /messages/{id}/reads для автора сообщения.
+class MessageReads {
+  const MessageReads({
+    required this.messageId,
+    required this.chatId,
+    required this.readCount,
+    required this.totalOthers,
+    required this.readers,
+  });
+
+  factory MessageReads.fromJson(Map<String, dynamic> j) => MessageReads(
+    messageId: j['message_id'] as String? ?? '',
+    chatId: j['chat_id'] as String? ?? '',
+    readCount: (j['read_count'] as num?)?.toInt() ?? 0,
+    totalOthers: (j['total_others'] as num?)?.toInt() ?? 0,
+    readers: [
+      for (final r in (j['readers'] as List? ?? const []))
+        if (r is Map<String, dynamic> && r['user'] is Map<String, dynamic>) MessageReader.fromJson(r),
+    ],
+  );
+
+  final String messageId;
+  final String chatId;
+  final int readCount;
+  final int totalOthers;
+  final List<MessageReader> readers;
+}
+
+/// Причины жалобы (совпадают со списком на сервере).
+enum ReportReason {
+  spam('spam', 'Спам и реклама', 'Навязчивые рассылки, боты или флуд'),
+  harassment('harassment', 'Оскорбления и травля', 'Унижения, доксинг или преследование'),
+  violence('violence', 'Насилие и угрозы', 'Угрозы расправы или жестокий контент'),
+  nsfw('nsfw', 'Материалы 18+', 'Нежелательный откровенный или шокирующий контент'),
+  illegal('illegal', 'Мошенничество или нарушение закона', 'Обман, кража данных или запрещённый контент'),
+  other('other', 'Другое', 'Опишите нарушение в комментарии ниже');
+
+  const ReportReason(this.code, this.title, this.subtitle);
+
+  final String code;
+  final String title;
+  final String subtitle;
+
+  static ReportReason byCode(String code) =>
+      ReportReason.values.firstWhere((r) => r.code == code, orElse: () => ReportReason.other);
+}
+
+class ReportChatInfo {
+  const ReportChatInfo({
+    required this.id,
+    required this.type,
+    required this.title,
+    this.about = '',
+    this.publicName,
+    this.avatarMedia,
+    this.memberCount = 0,
+    this.deleted = false,
+  });
+
+  factory ReportChatInfo.fromJson(Map<String, dynamic> j) => ReportChatInfo(
+    id: j['id'] as String? ?? '',
+    type: j['type'] as String? ?? 'group',
+    title: cleanName(j['title'] as String? ?? ''),
+    about: cleanName(j['about'] as String? ?? '', multiline: true),
+    publicName: j['public_name'] as String?,
+    avatarMedia: j['avatar_media'] as String?,
+    memberCount: (j['member_count'] as num?)?.toInt() ?? 0,
+    deleted: j['deleted'] == true,
+  );
+
+  final String id;
+  final String type;
+  final String title;
+  final String about;
+  final String? publicName;
+  final String? avatarMedia;
+  final int memberCount;
+  final bool deleted;
+
+  bool get isChannel => type == 'channel';
+  bool get isDirect => type == 'direct';
+}
+
+class ReportSnapshot {
+  const ReportSnapshot({
+    this.chatType = '',
+    this.chatTitle = '',
+    this.chatPublicName = '',
+    this.chatAbout = '',
+    this.chatAvatar,
+    this.targetTitle = '',
+    this.targetAddress = '',
+    this.targetAvatar,
+    this.targetBio = '',
+    this.reportedMessageId = '',
+    this.messages = const [],
+  });
+
+  factory ReportSnapshot.fromJson(Map<String, dynamic> j) => ReportSnapshot(
+    chatType: j['chat_type'] as String? ?? '',
+    chatTitle: cleanName(j['chat_title'] as String? ?? ''),
+    chatPublicName: j['chat_public_name'] as String? ?? '',
+    chatAbout: cleanName(j['chat_about'] as String? ?? '', multiline: true),
+    chatAvatar: j['chat_avatar'] as String?,
+    targetTitle: cleanName(j['target_title'] as String? ?? ''),
+    targetAddress: cleanName(j['target_address'] as String? ?? ''),
+    targetAvatar: j['target_avatar'] as String?,
+    targetBio: cleanName(j['target_bio'] as String? ?? '', multiline: true),
+    reportedMessageId: j['reported_message_id'] as String? ?? '',
+    messages: [
+      for (final m in (j['messages'] as List? ?? const []))
+        if (m is Map<String, dynamic>) Message.fromJson(m),
+    ],
+  );
+
+  final String chatType;
+  final String chatTitle;
+  final String chatPublicName;
+  final String chatAbout;
+  final String? chatAvatar;
+  final String targetTitle;
+  final String targetAddress;
+  final String? targetAvatar;
+  final String targetBio;
+  final String reportedMessageId;
+  final List<Message> messages;
+}
+
+class ReportSummary {
+  const ReportSummary({
+    required this.id,
+    required this.targetType,
+    required this.targetId,
+    this.chatId = '',
+    this.targetUserId = '',
+    required this.reason,
+    this.details = '',
+    required this.status,
+    required this.createdAt,
+    this.resolvedAt,
+    this.resolutionAction = '',
+    this.resolutionNote = '',
+    this.reporter,
+    this.targetUser,
+    this.targetChat,
+    this.resolvedBy,
+    this.preview = '',
+    this.sameTargetOpenCount = 0,
+  });
+
+  factory ReportSummary.fromJson(Map<String, dynamic> j) => ReportSummary(
+    id: j['id'] as String,
+    targetType: j['target_type'] as String? ?? 'message',
+    targetId: j['target_id'] as String? ?? '',
+    chatId: j['chat_id'] as String? ?? '',
+    targetUserId: j['target_user_id'] as String? ?? '',
+    reason: j['reason'] as String? ?? 'other',
+    details: cleanName(j['details'] as String? ?? '', multiline: true),
+    status: j['status'] as String? ?? 'open',
+    createdAt: (j['created_at'] as num?)?.toInt() ?? 0,
+    resolvedAt: (j['resolved_at'] as num?)?.toInt(),
+    resolutionAction: j['resolution_action'] as String? ?? '',
+    resolutionNote: cleanName(j['resolution_note'] as String? ?? '', multiline: true),
+    reporter: j['reporter'] is Map<String, dynamic> ? User.fromJson(j['reporter'] as Map<String, dynamic>) : null,
+    targetUser: j['target_user'] is Map<String, dynamic>
+        ? User.fromJson(j['target_user'] as Map<String, dynamic>)
+        : null,
+    targetChat: j['target_chat'] is Map<String, dynamic>
+        ? ReportChatInfo.fromJson(j['target_chat'] as Map<String, dynamic>)
+        : null,
+    resolvedBy: j['resolved_by'] is Map<String, dynamic>
+        ? User.fromJson(j['resolved_by'] as Map<String, dynamic>)
+        : null,
+    preview: cleanName(j['preview'] as String? ?? '', multiline: true),
+    sameTargetOpenCount: (j['same_target_open_count'] as num?)?.toInt() ?? 0,
+  );
+
+  final String id;
+  final String targetType; // message | chat | user
+  final String targetId;
+  final String chatId;
+  final String targetUserId;
+  final String reason;
+  final String details;
+  final String status; // open | resolved | dismissed
+  final int createdAt;
+  final int? resolvedAt;
+  final String resolutionAction;
+  final String resolutionNote;
+  final User? reporter;
+  final User? targetUser;
+  final ReportChatInfo? targetChat;
+  final User? resolvedBy;
+  final String preview;
+  final int sameTargetOpenCount;
+
+  bool get isOpen => status == 'open';
+  bool get isDismissed => status == 'dismissed';
+
+  ReportReason get reasonEnum => ReportReason.byCode(reason);
+
+  String get typeLabel => switch (targetType) {
+    'chat' => (targetChat?.isChannel ?? false) ? 'Канал' : 'Группа',
+    'user' => 'Пользователь',
+    _ => 'Сообщение',
+  };
+
+  String get displayTitle {
+    final chat = targetChat;
+    if (chat != null && !chat.isDirect && chat.title.isNotEmpty) return chat.title;
+    if (targetUser != null && targetUser!.title.isNotEmpty) return targetUser!.title;
+    return typeLabel;
+  }
+}
+
+class ReportDetail extends ReportSummary {
+  const ReportDetail({
+    required super.id,
+    required super.targetType,
+    required super.targetId,
+    super.chatId,
+    super.targetUserId,
+    required super.reason,
+    super.details,
+    required super.status,
+    required super.createdAt,
+    super.resolvedAt,
+    super.resolutionAction,
+    super.resolutionNote,
+    super.reporter,
+    super.targetUser,
+    super.targetChat,
+    super.resolvedBy,
+    super.preview,
+    super.sameTargetOpenCount,
+    this.snapshot,
+    this.messages = const [],
+    this.reportedMessageId = '',
+    this.otherReportsCount = 0,
+  });
+
+  factory ReportDetail.fromJson(Map<String, dynamic> j) {
+    final base = ReportSummary.fromJson(j);
+    return ReportDetail(
+      id: base.id,
+      targetType: base.targetType,
+      targetId: base.targetId,
+      chatId: base.chatId,
+      targetUserId: base.targetUserId,
+      reason: base.reason,
+      details: base.details,
+      status: base.status,
+      createdAt: base.createdAt,
+      resolvedAt: base.resolvedAt,
+      resolutionAction: base.resolutionAction,
+      resolutionNote: base.resolutionNote,
+      reporter: base.reporter,
+      targetUser: base.targetUser,
+      targetChat: base.targetChat,
+      resolvedBy: base.resolvedBy,
+      preview: base.preview,
+      sameTargetOpenCount: base.sameTargetOpenCount,
+      snapshot: j['snapshot'] is Map<String, dynamic>
+          ? ReportSnapshot.fromJson(j['snapshot'] as Map<String, dynamic>)
+          : null,
+      messages: [
+        for (final m in (j['messages'] as List? ?? const []))
+          if (m is Map<String, dynamic>) Message.fromJson(m),
+      ],
+      reportedMessageId: j['reported_message_id'] as String? ?? '',
+      otherReportsCount: (j['other_reports_count'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  final ReportSnapshot? snapshot;
+  final List<Message> messages;
+  final String reportedMessageId;
+  final int otherReportsCount;
+}
+
+class ReportCreateResult {
+  const ReportCreateResult({
+    required this.id,
+    required this.status,
+    required this.targetType,
+    required this.targetId,
+    required this.reason,
+    required this.createdAt,
+  });
+
+  factory ReportCreateResult.fromJson(Map<String, dynamic> j) => ReportCreateResult(
+    id: j['id'] as String,
+    status: j['status'] as String? ?? 'open',
+    targetType: j['target_type'] as String? ?? '',
+    targetId: j['target_id'] as String? ?? '',
+    reason: j['reason'] as String? ?? '',
+    createdAt: (j['created_at'] as num?)?.toInt() ?? 0,
+  );
+
+  final String id;
+  final String status;
+  final String targetType;
+  final String targetId;
+  final String reason;
+  final int createdAt;
+}
+
+class ReportsPage {
+  const ReportsPage({required this.openCount, required this.reports});
+
+  factory ReportsPage.fromJson(Map<String, dynamic> j) => ReportsPage(
+    openCount: (j['open_count'] as num?)?.toInt() ?? 0,
+    reports: [
+      for (final r in (j['reports'] as List? ?? const []))
+        if (r is Map<String, dynamic>) ReportSummary.fromJson(r),
+    ],
+  );
+
+  final int openCount;
+  final List<ReportSummary> reports;
+}

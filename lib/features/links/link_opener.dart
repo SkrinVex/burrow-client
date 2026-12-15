@@ -161,14 +161,21 @@ class LinkOpener {
         acc.id == ref.read(sessionProvider).value?.id &&
         (ref.read(meProvider).value?.isAdmin ?? false) &&
         await api.supports(ServerFeatures.chatDelete);
+    final canReport = await api.supports(ServerFeatures.reports);
     final c = await _context();
     if (c == null || !c.mounted) return;
     final chatId = await showModalBottomSheet<String>(
       context: c,
       showDragHandle: true,
       isScrollControlled: true,
-      builder: (_) =>
-          JoinChatSheet(api: api, link: link, account: acc.id, origin: originOf(acc.apiBase), moderator: moderator),
+      builder: (_) => JoinChatSheet(
+        api: api,
+        link: link,
+        account: acc.id,
+        origin: originOf(acc.apiBase),
+        moderator: moderator,
+        canReport: canReport,
+      ),
     );
     // Новый чат приходит событием chat.new; экран чата подхватит его из базы.
     if (chatId != null && chatId.isNotEmpty) unawaited(_router.push('/chat/${Uri.encodeComponent(chatId)}'));

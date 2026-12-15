@@ -27,6 +27,10 @@ class Leave extends ChatAction {
   const Leave();
 }
 
+class ReportChat extends ChatAction {
+  const ReportChat();
+}
+
 /// Меню чата снизу, как в Telegram: шапка с чатом, крупные быстрые действия и список.
 Future<ChatAction?> showChatMenu(
   BuildContext context, {
@@ -34,20 +38,28 @@ Future<ChatAction?> showChatMenu(
   required String title,
   required String subtitle,
   String? address,
+  bool canReport = false,
 }) => showModalBottomSheet<ChatAction>(
   context: context,
   showDragHandle: true,
   isScrollControlled: true,
-  builder: (_) => _ChatMenu(chat: chat, title: title, subtitle: subtitle, address: address),
+  builder: (_) => _ChatMenu(chat: chat, title: title, subtitle: subtitle, address: address, canReport: canReport),
 );
 
 class _ChatMenu extends StatefulWidget {
-  const _ChatMenu({required this.chat, required this.title, required this.subtitle, this.address});
+  const _ChatMenu({
+    required this.chat,
+    required this.title,
+    required this.subtitle,
+    this.address,
+    this.canReport = false,
+  });
 
   final ChatRow chat;
   final String title;
   final String subtitle;
   final String? address;
+  final bool canReport;
 
   @override
   State<_ChatMenu> createState() => _ChatMenuState();
@@ -170,6 +182,12 @@ class _ChatMenuState extends State<_ChatMenu> {
                         Navigator.pop(context);
                         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Адрес скопирован')));
                       },
+                    ),
+                  if (widget.canReport)
+                    ListTile(
+                      leading: Icon(Icons.flag_outlined, color: t.colorScheme.error),
+                      title: Text('Пожаловаться', style: TextStyle(color: t.colorScheme.error)),
+                      onTap: () => done(const ReportChat()),
                     ),
                   if (group)
                     ListTile(

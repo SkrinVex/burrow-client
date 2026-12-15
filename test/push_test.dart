@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:burrow/core/push/fcm.dart';
 import 'package:burrow/core/push/notifications.dart';
 import 'package:burrow/core/push/push_payload.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,6 +17,30 @@ void main() {
     expect(p.chatId, 'c1');
     expect(p.messageId, 'm1');
     expect(p.mention, isTrue);
+  });
+
+  test('пуш о жалобе принимается с пустым chat_id и report_id', () {
+    const repId = '0192f0a1-7c3e-7d12-9b1a-3f5e2c4d6aaa';
+    final p = PushPayload.parse(
+      _b({
+        'type': 'report',
+        'server': 'nyxora.top',
+        'chat_id': '',
+        'message_id': '',
+        'to': 'u1',
+        'chat_title': 'Новая жалоба: Спам',
+        'text': 'От Кэрол',
+        'report_id': repId,
+      }),
+    )!;
+    expect(p.report, isTrue);
+    expect(p.chatId, isEmpty);
+    expect(p.reportId, repId);
+
+    final target = PushTarget.from({'server': 'nyxora.top', 'to': 'u1', 'open': 'reports', 'report_id': repId})!;
+    expect(target.open, 'reports');
+    expect(target.reportId, repId);
+    expect(target.chatId, isEmpty);
   });
 
   test('чужой формат и мусор отбрасываются', () {

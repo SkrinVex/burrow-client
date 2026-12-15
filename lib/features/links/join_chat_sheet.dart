@@ -9,6 +9,7 @@ import '../../core/text/last_seen.dart';
 import '../../widgets/avatar.dart';
 import '../../widgets/member_tag.dart';
 import '../group/delete_chat.dart';
+import '../reports/report_sheet.dart';
 import 'share_links.dart';
 
 /// Понятный текст ошибки по ссылке на чат.
@@ -41,6 +42,7 @@ class JoinChatSheet extends StatefulWidget {
     required this.account,
     this.origin,
     this.moderator = false,
+    this.canReport = false,
   });
 
   final ApiClient api;
@@ -54,6 +56,9 @@ class JoinChatSheet extends StatefulWidget {
 
   /// Открыл администратор сервера: можно удалить чат, не вступая (модерация).
   final bool moderator;
+
+  /// Сервер поддерживает жалобы (`reports`): показать кнопку «Пожаловаться».
+  final bool canReport;
 
   @override
   State<JoinChatSheet> createState() => _JoinChatSheetState();
@@ -137,6 +142,22 @@ class _JoinChatSheetState extends State<JoinChatSheet> {
       Navigator.pop(context);
       messenger?.showSnackBar(SnackBar(content: Text(c.isChannel ? 'Канал удалён' : 'Группа удалена')));
     });
+  }
+
+  Future<void> _report() async {
+    final c = _chat;
+    if (c == null || _busy) return;
+    await showReportSheet(
+      context,
+      api: widget.api,
+      targetType: 'chat',
+      targetId: c.id,
+      targetTitle: c.title.isEmpty ? 'Без названия' : c.title,
+      targetSubtitle: _kindLabel(c),
+      avatarMedia: c.avatarMedia,
+      avatarAccount: widget.account,
+      linkCode: _public ? null : widget.link.value,
+    );
   }
 
   void _share(LinkChatPreview c) {
@@ -264,6 +285,15 @@ class _JoinChatSheetState extends State<JoinChatSheet> {
           ],
           const SizedBox(height: 20),
           ..._actions(c, t),
+          if (widget.canReport) ...[
+            const SizedBox(height: 6),
+            TextButton.icon(
+              style: TextButton.styleFrom(foregroundColor: t.colorScheme.error),
+              onPressed: _busy ? null : _report,
+              icon: const Icon(Icons.flag_outlined),
+              label: Text(c.isChannel ? 'Пожаловаться на канал' : 'Пожаловаться на группу'),
+            ),
+          ],
           if (widget.moderator) ...[
             const SizedBox(height: 4),
             TextButton.icon(

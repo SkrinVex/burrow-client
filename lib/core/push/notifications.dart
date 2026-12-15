@@ -60,9 +60,15 @@ NotifAction? parseNotificationResponse({
   final base = actJson ?? payJson;
   if (base == null) return null;
 
+  final account = base['account'] is String ? base['account'] as String : null;
+  if (base['open'] == 'reports') {
+    final rawReportId = base['report_id'];
+    final reportId = rawReportId is String && Notifications.isChatId(rawReportId) ? rawReportId : '';
+    return OpenChatAction(OpenChat('', account: account, reports: true, reportId: reportId));
+  }
+
   final chatId = base['chat_id'];
   if (chatId is! String || !Notifications.isChatId(chatId)) return null;
-  final account = base['account'] is String ? base['account'] as String : null;
   final chatSeq = (base['chat_seq'] as num?)?.toInt() ?? (payJson?['chat_seq'] as num?)?.toInt() ?? 0;
 
   final act = actJson?['act'] as String? ?? (actionId == 'mark_read' || actionId == 'reply' ? actionId : null);
@@ -290,6 +296,44 @@ class Notifications {
 
   static String securityKey(String server, String userId) => 'security/$server/$userId';
 
+  static String reportKey(String reportId, String server, String userId) =>
+      'report/$server/$userId/${reportId.isEmpty ? 'all' : reportId}';
+
+  /// Уведомление администратору о новой жалобе.
+  static Future<void> showReport({
+    required String reportId,
+    String? account,
+    required String key,
+    required String title,
+    required String body,
+  }) async {
+    if (!_ready) await init();
+    if (!_ready) return;
+    final cleanTitle = sanitizeNotifText(title);
+    final cleanBody = sanitizeNotifText(body);
+    try {
+      await _plugin.show(
+        id: idFor(key),
+        title: cleanTitle.isEmpty ? 'Новая жалоба' : cleanTitle,
+        body: cleanBody.isEmpty ? 'Откройте раздел жалоб для проверки' : cleanBody,
+        payload: jsonEncode({'open': 'reports', if (reportId.isNotEmpty) 'report_id': reportId, 'account': ?account}),
+        notificationDetails: const NotificationDetails(
+          android: AndroidNotificationDetails(
+            'reports',
+            'Жалобы и модерация',
+            importance: Importance.high,
+            priority: Priority.high,
+            visibility: NotificationVisibility.private,
+            color: Color(0xFFFF8A3D),
+          ),
+          linux: LinuxNotificationDetails(category: LinuxNotificationCategory.imReceived),
+        ),
+      );
+    } catch (e) {
+      debugPrint('notify report: $e');
+    }
+  }
+
   /// Тревога о безопасности аккаунта.
   static Future<void> showSecurity({required String key, required String body}) async {
     if (!_ready) await init();
@@ -420,13 +464,17 @@ class Notifications {
   }
 }
 
-/// Чат из нажатого уведомления и аккаунт, которому оно пришло.
+/// Цель перехода по нажатию на уведомление: чат, заявки или жалобы.
 class OpenChat {
-  const OpenChat(this.chatId, {this.account, this.requests = false});
+  const OpenChat(this.chatId, {this.account, this.requests = false, this.reports = false, this.reportId = ''});
 
   final String chatId;
   final String? account;
 
   /// Открыть не сам чат, а заявки на вступление в него.
   final bool requests;
+
+  /// Открыть раздел жалоб (и при наличии [reportId] — конкретную карточку).
+  final bool reports;
+  final String reportId;
 }

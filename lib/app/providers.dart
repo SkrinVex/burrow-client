@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../core/api/api_client.dart';
+import '../core/api/server_features.dart';
+import 'server_features.dart';
 import '../core/api/models.dart';
 import '../core/app_version.dart';
 import '../core/auth/session_store.dart';
@@ -285,6 +287,7 @@ final engineForProvider = Provider.family<SyncEngine?, String>((ref, id) {
   });
   final joins = engine.joinEvents.listen((e) => _notifyJoin(ref, s, e));
   final security = engine.securityEvents.listen((e) => _notifySecurity(ref, s, e));
+  final reports = engine.reportEvents.listen((e) => _notifyReport(ref, s, e));
   // Сеть вернулась — подключаемся сразу, не дожидаясь паузы.
   // На Linux без NetworkManager/DBus источника нет — тогда живём на паузах переподключения.
   final sub = Connectivity().onConnectivityChanged.listen((r) {
@@ -303,6 +306,7 @@ final engineForProvider = Provider.family<SyncEngine?, String>((ref, id) {
     readChats.cancel();
     joins.cancel();
     security.cancel();
+    reports.cancel();
     _cancelAccountNotifs(s.id);
     if (_engines[s.id] == engine) _engines.remove(s.id);
     engine.dispose();
@@ -477,6 +481,71 @@ class SecurityAlerts extends Notifier<Map<String, SecurityEvent>> {
 }
 
 final securityAlertsProvider = NotifierProvider<SecurityAlerts, Map<String, SecurityEvent>>(SecurityAlerts.new);
+
+Future<void> _notifyReport(Ref ref, AccountInfo s, ReportEvent e) async {
+  if (e.kind != ReportEventKind.added || !e.live) return;
+  final showPreview = await PushPrefs.preview();
+  final title = showPreview && e.title.isNotEmpty ? 'Жалоба: ${e.title}' : 'Новая жалоба';
+  final bodyParts = [
+    if (showPreview && e.reason.isNotEmpty) ReportReason.byCode(e.reason).title,
+    if (showPreview && e.reporterName.isNotEmpty) 'от ${e.reporterName}',
+  ];
+  await Notifications.showReport(
+    reportId: e.reportId,
+    account: s.id,
+    key: Notifications.reportKey(e.reportId, s.domain, s.userId),
+    title: title,
+    body: bodyParts.isEmpty ? 'Откройте раздел жалоб для проверки' : bodyParts.join(' · '),
+  );
+}
+
+/// Число открытых жалоб для администратора сервера открытого аккаунта.
+final openReportsCountProvider = StreamProvider<int>((ref) {
+  final isAdmin = ref.watch(meProvider.select((m) => m.value?.isAdmin ?? false));
+  final api = ref.watch(apiProvider);
+  final engine = ref.watch(engineProvider);
+  final supported = ref.watch(activeSupportsProvider(ServerFeatures.reports));
+  if (!isAdmin || api == null || engine == null || !supported) {
+    return Stream<int>.value(0);
+  }
+  final controller = StreamController<int>();
+  var last = engine.openReportsCount ?? 0;
+  var liveUpdated = false;
+  var disposed = false;
+
+  void emit(int count) {
+    if (disposed || controller.isClosed || count == last) return;
+    last = count;
+    controller.add(count);
+  }
+
+  controller.add(last);
+  final subEvents = engine.reportEvents.listen((ev) {
+    liveUpdated = true;
+    emit(ev.openCount);
+  });
+  final subCounts = engine.reportCountChanges.listen((count) {
+    liveUpdated = true;
+    emit(count);
+  });
+
+  unawaited(() async {
+    try {
+      final page = await api.adminReports(status: 'open', limit: 1);
+      if (disposed || liveUpdated) return;
+      engine.setOpenReportsCount(page.openCount);
+      emit(page.openCount);
+    } catch (_) {}
+  }());
+
+  ref.onDispose(() {
+    disposed = true;
+    unawaited(subEvents.cancel());
+    unawaited(subCounts.cancel());
+    unawaited(controller.close());
+  });
+  return controller.stream;
+});
 
 /// Тревога открытого аккаунта (плашка в списке чатов).
 final activeSecurityAlertProvider = Provider<SecurityEvent?>((ref) {

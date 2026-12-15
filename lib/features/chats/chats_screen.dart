@@ -47,6 +47,7 @@ class _ChatsScreenState extends ConsumerState<ChatsScreen> {
   Widget build(BuildContext context) {
     final chats = ref.watch(chatsProvider);
     final conn = connLabel(ref.watch(connStateProvider).value);
+    final openReports = ref.watch(openReportsCountProvider).value ?? 0;
     final t = Theme.of(context);
     return Scaffold(
       appBar: AppBar(
@@ -68,7 +69,11 @@ class _ChatsScreenState extends ConsumerState<ChatsScreen> {
             onLongPress: () => showAccountSwitcher(context),
             child: IconButton(
               tooltip: 'Настройки',
-              icon: const Icon(Icons.tune_rounded),
+              icon: Badge(
+                isLabelVisible: openReports > 0,
+                label: Text('$openReports'),
+                child: const Icon(Icons.tune_rounded),
+              ),
               onPressed: () => context.push('/settings'),
             ),
           ),

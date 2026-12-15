@@ -16,6 +16,8 @@ import '../features/group/join_requests_screen.dart';
 import '../features/group/new_group_screen.dart';
 import '../features/profile/edit_profile_screen.dart';
 import '../features/profile/user_screen.dart';
+import '../features/reports/admin_report_detail_screen.dart';
+import '../features/reports/admin_reports_screen.dart';
 import '../features/settings/help_screen.dart';
 import '../features/settings/invites_screen.dart';
 import '../features/settings/pages_admin_screen.dart';
@@ -73,6 +75,19 @@ final routerProvider = Provider<GoRouter>((ref) {
               GoRoute(path: 'server', builder: (_, _) => const ServerAdminScreen()),
               GoRoute(path: 'people', builder: (_, _) => const PeopleScreen()),
               GoRoute(path: 'pages', builder: (_, _) => const PagesAdminScreen()),
+              GoRoute(
+                path: 'reports',
+                builder: (_, _) => AdminReportsScreen(key: ValueKey(ref.read(sessionProvider).value?.id)),
+                routes: [
+                  GoRoute(
+                    path: ':id',
+                    builder: (_, s) => AdminReportDetailScreen(
+                      key: ValueKey('${ref.read(sessionProvider).value?.id}/${s.pathParameters['id']}'),
+                      reportId: s.pathParameters['id']!,
+                    ),
+                  ),
+                ],
+              ),
               GoRoute(
                 path: 'people/:id',
                 builder: (_, s) => AccountScreen(

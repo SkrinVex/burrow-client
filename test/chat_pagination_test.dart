@@ -8,6 +8,7 @@ import 'package:burrow/core/api/models.dart';
 import 'package:burrow/core/db/database.dart';
 import 'package:burrow/core/db/shared_media.dart';
 import 'package:burrow/core/sync/sync_engine.dart';
+import 'package:burrow/features/chat/attachments.dart';
 import 'package:burrow/features/chat/chat_screen.dart';
 import 'package:burrow/widgets/skeleton.dart';
 import 'package:drift/drift.dart' show BooleanExpressionOperators, InsertMode, Value, driftRuntimeOptions;
@@ -193,6 +194,57 @@ void main() {
         await db.close();
       });
     }
+
+    testWidgets('галерея из чата открывает выбранное фото и листает только его сообщение', (t) async {
+      await t.binding.setSurfaceSize(const Size(800, 1400));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      await t.runAsync(() async {
+        await initFixture(_StubPaginationApi());
+        await db
+            .into(db.chats)
+            .insert(ChatsCompanion.insert(accountId: _acc.id, id: 'c1', type: 'direct', lastChatSeq: const Value(2)));
+        await _seedMessages(db, 'c1', 1, 2);
+        for (final seq in [1, 2]) {
+          final ids = seq == 1 ? ['solo'] : ['first', 'second'];
+          await (db.update(db.messages)..where((m) => m.chatSeq.equals(seq))).write(
+            MessagesCompanion(
+              content: Value(jsonEncode(Content(type: 'media', media: ids, text: 'Фото $seq').toJson())),
+              attachments: Value(
+                jsonEncode([
+                  for (final id in ids) Attachment(id: id, mime: 'image/jpeg', size: 100, name: '$id.jpg').toJson(),
+                ]),
+              ),
+            ),
+          );
+        }
+      });
+
+      Future<void> openLastPhoto(String id) async {
+        final view = t
+            .widgetList<AttachmentsView>(find.byType(AttachmentsView))
+            .singleWhere((v) => v.items.last.id == id);
+        view.onOpenImage!(view.items.last);
+        await settle(t);
+      }
+
+      try {
+        await pumpChat(t);
+        await openLastPhoto('solo');
+        await t.drag(find.byType(PageView), const Offset(-600, 0));
+        await settle(t);
+        expect(find.text('1 из 1'), findsOneWidget);
+        await t.tap(find.byTooltip('Назад').last);
+        await settle(t);
+
+        await openLastPhoto('second');
+        expect(find.text('2 из 2'), findsOneWidget);
+        await t.drag(find.byType(PageView), const Offset(600, 0));
+        await settle(t);
+        expect(find.text('1 из 2'), findsOneWidget);
+      } finally {
+        await disposeFixture(t);
+      }
+    });
 
     testWidgets('сначала берёт только 50 сообщений, плавно расширяет без мерцания и схлопывает при «Вниз»', (t) async {
       await t.runAsync(() async {

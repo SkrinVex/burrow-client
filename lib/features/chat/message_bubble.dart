@@ -136,7 +136,6 @@ class MessageBubble extends StatelessWidget {
     final c = context.burrow;
     final bg = mine ? c.bubbleOut : c.bubbleIn;
     final fg = mine ? c.onBubbleOut : c.onBubbleIn;
-    final metaColor = fg.withValues(alpha: 0.65);
     final content = Content.fromJson(jsonDecode(message.content) as Map<String, dynamic>);
     final atts = Attachment.listFromJson(jsonDecode(message.attachments));
     final isVideoNote = content.isVideoNote && atts.isNotEmpty;
@@ -147,7 +146,11 @@ class MessageBubble extends StatelessWidget {
     final maxBubble = ((MediaQuery.sizeOf(context).width * 0.78).clamp(0.0, 560.0) - gutter).clamp(160.0, 560.0);
     final time = DateFormat.Hm().format(DateTime.fromMillisecondsSinceEpoch(message.createdAt));
 
-    final Widget body = _content(context, content, fg, mine ? c.linkOnBubbleOut : c.link, maxBubble);
+    final photos = !isVideoNote && content.type != 'voice' && atts.isNotEmpty && atts.every((a) => a.isImage);
+    final reactions = _reactions(context, fg);
+    final overlayTime = photos && content.text.isEmpty && reactions.isEmpty && !failed;
+    final metaColor = overlayTime ? Colors.white : fg.withValues(alpha: 0.65);
+    final body = _content(context, content, atts, fg, mine ? c.linkOnBubbleOut : c.link, maxBubble, photos: photos);
 
     final sideTarget = onActions != null && !selecting;
     final metaRow = Row(
@@ -158,6 +161,108 @@ class MessageBubble extends StatelessWidget {
         if (mine) ...[const SizedBox(width: 4), _status(context, metaColor)],
       ],
     );
+
+    final header = <Widget>[
+      if (senderName != null)
+        MouseRegion(
+          cursor: onSenderTap != null && !selecting ? SystemMouseCursors.click : MouseCursor.defer,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: selecting ? onSelectToggle : onSenderTap,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 3),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    flex: 2,
+                    child: Text(
+                      senderName!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: c.link, fontWeight: FontWeight.w600, fontSize: 13),
+                    ),
+                  ),
+                  if (senderTag != null && senderTag!.isNotEmpty) ...[
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: MemberTagBadge(tag: senderTag!, colorHex: senderTagColor, compact: true),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      if (forward != null)
+        _ForwardBanner(
+          info: forward!,
+          accent: mine ? c.linkOnBubbleOut : c.link,
+          onTap: selecting ? onSelectToggle : onForwardTap,
+        ),
+      if (reply != null)
+        _Quote(
+          reply: reply!,
+          accent: mine ? c.linkOnBubbleOut : c.link,
+          fg: fg,
+          onTap: selecting ? onSelectToggle : onReplyTap,
+        ),
+    ];
+    final footer = <Widget>[
+      ...reactions,
+      if (failed)
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Text(
+            '${message.error ?? 'Не отправлено'} · нажмите, чтобы повторить',
+            style: TextStyle(color: fg, fontSize: 12, fontWeight: FontWeight.w600),
+          ),
+        ),
+      const SizedBox(height: 2),
+      if (clearCircle)
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+          decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(10)),
+          child: metaRow,
+        )
+      else
+        metaRow,
+    ];
+
+    final children = photos
+        ? <Widget>[
+            if (header.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 9, 14, 3),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: header),
+              ),
+            Stack(
+              children: [
+                body,
+                if (highlighted)
+                  Positioned.fill(
+                    child: IgnorePointer(child: ColoredBox(color: c.link.withValues(alpha: 0.2))),
+                  ),
+                if (overlayTime)
+                  Positioned(
+                    right: 7,
+                    bottom: 6,
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: const ShapeDecoration(color: Colors.black54, shape: StadiumBorder()),
+                        child: Padding(padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2), child: metaRow),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            if (!overlayTime)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 7),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: footer),
+              ),
+          ]
+        : <Widget>[...header, body, ...footer];
 
     Widget row = Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
@@ -187,98 +292,41 @@ class MessageBubble extends StatelessWidget {
               const SizedBox(width: _avatarSize),
             const SizedBox(width: _avatarGap),
           ],
-          ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: maxBubble),
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: selecting ? onSelectToggle : (failed ? onRetry : () {}),
-              onLongPress: selecting ? onSelectToggle : (sideTarget ? onActions : null),
-              onSecondaryTap: selecting ? onSelectToggle : (sideTarget ? onActions : null),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 250),
-                margin: const EdgeInsets.symmetric(vertical: 2),
-                padding: clearCircle ? const EdgeInsets.all(2) : const EdgeInsets.fromLTRB(14, 9, 14, 7),
-                decoration: BoxDecoration(
-                  color: clearCircle
-                      ? (highlighted
-                            ? Color.alphaBlend(c.link.withValues(alpha: 0.28), Colors.transparent)
-                            : Colors.transparent)
-                      : (highlighted ? Color.alphaBlend(c.link.withValues(alpha: 0.28), bg) : bg),
-                  borderRadius: BorderRadius.only(
-                    topLeft: const Radius.circular(Radii.bubble),
-                    topRight: const Radius.circular(Radii.bubble),
-                    bottomLeft: Radius.circular(mine || !hasTail ? Radii.bubble : 6),
-                    bottomRight: Radius.circular(!mine || !hasTail ? Radii.bubble : 6),
+          Flexible(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: maxBubble),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: selecting ? onSelectToggle : (failed ? onRetry : () {}),
+                onLongPress: selecting ? onSelectToggle : (sideTarget ? onActions : null),
+                onSecondaryTap: selecting ? onSelectToggle : (sideTarget ? onActions : null),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 250),
+                  margin: const EdgeInsets.symmetric(vertical: 2),
+                  clipBehavior: photos ? Clip.antiAlias : Clip.none,
+                  padding: photos
+                      ? EdgeInsets.zero
+                      : clearCircle
+                      ? const EdgeInsets.all(2)
+                      : const EdgeInsets.fromLTRB(14, 9, 14, 7),
+                  decoration: BoxDecoration(
+                    color: clearCircle
+                        ? (highlighted
+                              ? Color.alphaBlend(c.link.withValues(alpha: 0.28), Colors.transparent)
+                              : Colors.transparent)
+                        : (highlighted ? Color.alphaBlend(c.link.withValues(alpha: 0.28), bg) : bg),
+                    borderRadius: BorderRadius.only(
+                      topLeft: const Radius.circular(Radii.bubble),
+                      topRight: const Radius.circular(Radii.bubble),
+                      bottomLeft: Radius.circular(mine || !hasTail ? Radii.bubble : 6),
+                      bottomRight: Radius.circular(!mine || !hasTail ? Radii.bubble : 6),
+                    ),
                   ),
-                ),
-                child: Column(
-                  crossAxisAlignment: clearCircle && mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (senderName != null)
-                      MouseRegion(
-                        cursor: onSenderTap != null && !selecting ? SystemMouseCursors.click : MouseCursor.defer,
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: selecting ? onSelectToggle : onSenderTap,
-                          child: Padding(
-                            padding: const EdgeInsets.only(bottom: 3),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Flexible(
-                                  flex: 2,
-                                  child: Text(
-                                    senderName!,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(color: c.link, fontWeight: FontWeight.w600, fontSize: 13),
-                                  ),
-                                ),
-                                if (senderTag != null && senderTag!.isNotEmpty) ...[
-                                  const SizedBox(width: 6),
-                                  Flexible(
-                                    child: MemberTagBadge(tag: senderTag!, colorHex: senderTagColor, compact: true),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    if (forward != null && !message.deleted)
-                      _ForwardBanner(
-                        info: forward!,
-                        accent: mine ? c.linkOnBubbleOut : c.link,
-                        onTap: selecting ? onSelectToggle : onForwardTap,
-                      ),
-                    if (reply != null && !message.deleted)
-                      _Quote(
-                        reply: reply!,
-                        accent: mine ? c.linkOnBubbleOut : c.link,
-                        fg: fg,
-                        onTap: selecting ? onSelectToggle : onReplyTap,
-                      ),
-                    body,
-                    if (!message.deleted) ..._reactions(context, fg),
-                    if (failed)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: Text(
-                          '${message.error ?? 'Не отправлено'} · нажмите, чтобы повторить',
-                          style: TextStyle(color: fg, fontSize: 12, fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                    const SizedBox(height: 2),
-                    if (clearCircle)
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(10)),
-                        child: metaRow,
-                      )
-                    else
-                      metaRow,
-                  ],
+                  child: Column(
+                    crossAxisAlignment: clearCircle && mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: children,
+                  ),
                 ),
               ),
             ),
@@ -334,7 +382,15 @@ class MessageBubble extends StatelessWidget {
     );
   }
 
-  Widget _content(BuildContext context, Content content, Color fg, Color link, double maxBubble) {
+  Widget _content(
+    BuildContext context,
+    Content content,
+    List<Attachment> atts,
+    Color fg,
+    Color link,
+    double maxBubble, {
+    required bool photos,
+  }) {
     final text = MessageText(
       content: content,
       style: TextStyle(color: fg, fontSize: 15, height: 1.35),
@@ -342,7 +398,6 @@ class MessageBubble extends StatelessWidget {
       onMention: onMention,
       mine: mine,
     );
-    final atts = Attachment.listFromJson(jsonDecode(message.attachments));
     if (content.isVideoNote && atts.isNotEmpty) {
       return VideoNoteBubble(
         messageKey: message.clientMsgId,
@@ -424,7 +479,8 @@ class MessageBubble extends StatelessWidget {
         AttachmentsView(
           items: atts,
           cache: cache,
-          maxWidth: width,
+          maxWidth: photos ? maxBubble : width,
+          edgeToEdge: photos,
           onOpenImage: onOpenImage,
           mediaMeta: content.mediaMeta,
           accountId: voiceAccount,
@@ -436,7 +492,8 @@ class MessageBubble extends StatelessWidget {
           mine: mine,
           foreground: fg,
         ),
-        if (content.text.isNotEmpty) ...[const SizedBox(height: 6), text],
+        if (content.text.isNotEmpty)
+          Padding(padding: EdgeInsets.fromLTRB(photos ? 14 : 0, 6, photos ? 14 : 0, 0), child: text),
       ],
     );
   }

@@ -108,7 +108,7 @@ Matrix4 zoomMatrixAt({
   if (nextScale <= 1.001 || viewport.width <= 0 || viewport.height <= 0) {
     return Matrix4.identity();
   }
-  final curScale = zoomScaleOf(current).clamp(galleryMinScale, galleryMaxScale);
+  final curScale = zoomScaleOf(current).clamp(galleryMinElasticScale, galleryMaxElasticScale);
   final tr = current.getTranslation();
   final sceneX = (focalPoint.dx - tr.x) / curScale;
   final sceneY = (focalPoint.dy - tr.y) / curScale;
@@ -530,7 +530,7 @@ class _GalleryViewState extends State<_GalleryView> with SingleTickerProviderSta
     final dragProgress = (_dragDy.abs() / 320.0).clamp(0.0, 1.0);
     final bgOpacity = (1.0 - dragProgress * 0.65).clamp(0.2, 1.0);
     final dragScale = 1.0 - dragProgress * 0.12;
-    final swipePhysics = (_zoomed || _activePointers.length >= 2 || _verticalDragging)
+    final swipePhysics = (_items.length == 1 || _zoomed || _activePointers.length >= 2 || _verticalDragging)
         ? const NeverScrollableScrollPhysics()
         : const PageScrollPhysics();
     final scaleText = '${(_scale * 100).round()}%';
@@ -1022,8 +1022,13 @@ class _GalleryScaleGestureRecognizer extends ScaleGestureRecognizer {
   Offset? _initialPos;
   bool _decided = false;
 
+  // Flutter завершает сегмент масштабирования при каждой смене числа
+  // пальцев. Скорость последнего пальца после щипка не является свайпом.
+  bool hadMultiplePointers = false;
+
   @override
   void addAllowedPointer(PointerDownEvent event) {
+    hadMultiplePointers = _pointers.isNotEmpty;
     _pointers[event.pointer] = event.position;
     if (_pointers.length == 1) {
       _initialPos = event.position;
@@ -1448,7 +1453,7 @@ class _PageState extends State<_Page> with SingleTickerProviderStateMixin {
     }
   }
 
-  void _onScaleEnd(ScaleEndDetails d) {
+  void _onScaleEnd(ScaleEndDetails d, {required bool afterPinch}) {
     final mode = _gestureMode;
     _gestureMode = _GestureMode.none;
     _lastPointerCount = 0;
@@ -1481,7 +1486,7 @@ class _PageState extends State<_Page> with SingleTickerProviderStateMixin {
       );
       return;
     }
-    if (mode == _GestureMode.zoomPan && d.velocity.pixelsPerSecond.distance > 120) {
+    if (!afterPinch && mode == _GestureMode.zoomPan && d.velocity.pixelsPerSecond.distance > 120) {
       final tr = _zoom.value.getTranslation();
       final glide = Offset(tr.x, tr.y) + d.velocity.pixelsPerSecond * 0.14;
       final target = clampZoomMatrix(
@@ -1584,7 +1589,7 @@ class _PageState extends State<_Page> with SingleTickerProviderStateMixin {
           r
             ..onStart = _onScaleStart
             ..onUpdate = _onScaleUpdate
-            ..onEnd = _onScaleEnd;
+            ..onEnd = (d) => _onScaleEnd(d, afterPinch: r.hadMultiplePointers);
         },
       ),
       TapGestureRecognizer: GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(

@@ -2,6 +2,7 @@ import 'package:burrow/app/theme.dart';
 import 'package:burrow/core/db/database.dart';
 import 'package:burrow/features/chat/attachments.dart';
 import 'package:burrow/features/chat/message_bubble.dart';
+import 'package:burrow/features/chat/message_text.dart';
 import 'package:burrow/widgets/avatar.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
@@ -80,6 +81,86 @@ void main() {
         home: Scaffold(body: SizedBox(width: 480, child: child)),
       ),
     );
+
+    const photo = '{"id":"pic","mime":"image/jpeg","size":1200,"name":"photo.jpg"}';
+
+    testWidgets('Портретное фото занимает всю ширину пузыря, время лежит на снимке', (t) async {
+      await t.pumpWidget(
+        wrap(
+          SingleChildScrollView(
+            child: MessageBubble(
+              message: _msg(
+                content: '{"type":"media","media_meta":{"pic":{"width":900,"height":1600}}}',
+                attachments: '[$photo]',
+              ),
+              mine: true,
+              readByPeer: false,
+            ),
+          ),
+        ),
+      );
+      final frame = t.getRect(find.byType(AttachmentsView));
+      expect(frame.width, 480);
+      expect(frame.height, closeTo(480 * 16 / 9, 0.01));
+      expect(frame.contains(t.getCenter(find.byIcon(Icons.done))), isTrue);
+      expect(t.getSize(find.byType(MessageBubble)).height, closeTo(frame.height + 4, 0.01));
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('В узком чате имя, подпись и реакции остаются за пределами фотографии', (t) async {
+      await t.pumpWidget(
+        wrap(
+          Align(
+            child: SizedBox(
+              width: 290,
+              child: MessageBubble(
+                message: _msg(
+                  content: '{"type":"media","text":"В горах","media_meta":{"pic":{"width":1600,"height":900}}}',
+                  attachments: '[$photo]',
+                  reactions: '{"👍":2}',
+                ),
+                senderName: 'Боб',
+                showAvatarSlot: true,
+                mine: false,
+                readByPeer: false,
+              ),
+            ),
+          ),
+        ),
+      );
+      final frame = t.getRect(find.byType(AttachmentsView));
+      expect(frame.width, 250);
+      expect(frame.height, closeTo(250 * 9 / 16, 0.01));
+      expect(t.getBottomLeft(find.text('Боб')).dy, lessThan(frame.top));
+      final caption = t.getRect(find.byType(MessageText));
+      expect(caption.top, greaterThan(frame.bottom));
+      expect(caption.left, greaterThan(frame.left));
+      expect(t.getTopLeft(find.text('👍 2')).dy, greaterThan(caption.bottom));
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('Три фото заполняют обе строки альбома без пустой ячейки', (t) async {
+      await t.pumpWidget(
+        wrap(
+          MessageBubble(
+            message: _msg(content: '{"type":"media"}', attachments: '[$photo,$photo,$photo]'),
+            mine: false,
+            readByPeer: false,
+          ),
+        ),
+      );
+      final tiles = find.descendant(of: find.byType(AttachmentsView), matching: find.byType(InkWell));
+      expect(tiles, findsNWidgets(3));
+      final first = t.getRect(tiles.first);
+      final second = t.getRect(tiles.at(1));
+      final last = t.getRect(tiles.last);
+      expect(first.top, second.top);
+      expect(first.right, lessThan(second.left));
+      expect(last.top, greaterThan(first.bottom));
+      expect(last.left, first.left);
+      expect(last.right, second.right);
+      expect(t.takeException(), isNull);
+    });
 
     testWidgets('аватарка и имя в группе открывают профиль, а не контекстное меню', (t) async {
       var senderTaps = 0;

@@ -27,6 +27,7 @@ class _FakeReportAdapter implements HttpClientAdapter {
   final requests = <({String method, String path, Object? data, Map<String, dynamic> query})>[];
   String status = 'open';
   bool msgDeleted = false;
+  int extraMessages = 0;
 
   @override
   Future<ResponseBody> fetch(RequestOptions o, Stream<Uint8List>? _, Future<void>? _) async {
@@ -147,6 +148,17 @@ class _FakeReportAdapter implements HttpClientAdapter {
               'deleted': msgDeleted,
               'content': {'type': 'text', 'text': 'Купите курс по ссылке'},
             },
+            for (var i = 1; i <= extraMessages; i++)
+              {
+                'id': 'context-$i',
+                'client_msg_id': 'context-$i',
+                'chat_id': '0192f0a1-7c3e-7d12-9b1a-3f5e2c4d6ccc',
+                'chat_seq': 5 + i,
+                'sender_id': 'u2',
+                'sender': '@bob:nora.su',
+                'created_at': 1700000000000 + i,
+                'content': {'type': 'text', 'text': 'Сообщение $i'},
+              },
           ],
         }),
         200,
@@ -236,6 +248,8 @@ class _FakeReportAdapter implements HttpClientAdapter {
 
 ApiClient _api(_FakeReportAdapter adapter) {
   final dio = Dio(BaseOptions(baseUrl: 'https://nora.su/api/v1'))..httpClientAdapter = adapter;
+  // В widget-тесте декодируем большие ответы без отдельного изолята.
+  if (adapter.extraMessages > 0) dio.transformer = SyncTransformer();
   return ApiClient(apiBase: 'https://nora.su/api/v1', token: 'tok', dio: dio);
 }
 
@@ -336,7 +350,7 @@ void main() {
   testWidgets('AdminReportsScreen и AdminReportDetailScreen загружают жалобы и скрывают delete_chat для direct', (
     t,
   ) async {
-    final adapter = _FakeReportAdapter(isDirect: true);
+    final adapter = _FakeReportAdapter(isDirect: true)..extraMessages = 1000;
     final api = _api(adapter);
     final db = AppDatabase(NativeDatabase.memory());
     addTearDown(db.close);
@@ -388,16 +402,29 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    expect(find.text('Объект жалобы'), findsOneWidget);
+    final decision = find.text('Решение модератора');
+    expect(t.getTopLeft(decision).dy, lessThan(t.getTopLeft(find.text('Контекст переписки')).dy));
     expect(find.text('Удалить группу целиком'), findsNothing);
     expect(find.text('Удалить канал целиком'), findsNothing);
 
-    await t.scrollUntilVisible(find.text('Отметить решённой'), 300, scrollable: find.byType(Scrollable).first);
+    final scrollable = find.byType(Scrollable).first;
+    await t.scrollUntilVisible(find.text('Объект жалобы'), 300, scrollable: scrollable);
+    await t.pumpAndSettle();
+    expect(find.text('Объект жалобы'), findsOneWidget);
+    expect(find.byTooltip('Удалить это сообщение'), findsOneWidget);
+    expect(find.text('Сообщение 1000'), findsNothing);
+    expect(decision.hitTestable(), findsNothing);
+
+    await t.tap(find.byTooltip('Решение модератора'));
+    await t.pumpAndSettle();
+    expect(decision.hitTestable(), findsOneWidget);
     await t.ensureVisible(find.text('Отметить решённой'));
     await t.pumpAndSettle();
     await t.tap(find.text('Отметить решённой'));
     await t.pumpAndSettle();
     expect(adapter.status, 'resolved');
+    expect(find.text('Отметить решённой'), findsNothing);
+    expect(t.getTopLeft(decision).dy, lessThan(t.getTopLeft(find.text('Контекст переписки')).dy));
     expect(find.text('Жалоба отмечена решённой'), findsAtLeastNWidgets(1));
   });
 

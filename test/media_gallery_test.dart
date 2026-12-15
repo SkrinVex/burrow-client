@@ -82,8 +82,9 @@ const _png1x1 = <int>[
   0x82,
 ];
 
-Future<void> _waitForImages(WidgetTester t, int count) async {
-  for (var i = 0; i < 25 && find.byType(Image).evaluate().length < count; i++) {
+Future<void> _waitForImages(WidgetTester t, int count, {Finder? finder}) async {
+  final images = finder ?? find.byType(Image);
+  for (var i = 0; i < 50 && images.evaluate().length < count; i++) {
     await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
     await t.pump();
   }
@@ -183,6 +184,25 @@ void main() {
     expect(picked?.id, 'img2');
   });
 
+  testWidgets('Одиночное фото без метаданных после декодирования занимает всю ширину без обрезки', (t) async {
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.topLeft,
+            child: AttachmentsView(items: [atts.first], cache: cache, maxWidth: 300, edgeToEdge: true),
+          ),
+        ),
+      ),
+    );
+
+    final decoded = find.byWidgetPredicate((w) => w is RawImage && w.image != null);
+    await _waitForImages(t, 1, finder: decoded);
+    expect(decoded, findsOneWidget);
+    expect(t.widget<RawImage>(decoded).fit, BoxFit.contain);
+    expect(t.getSize(decoded), const Size.square(300));
+  });
+
   test('clampZoomMatrix и zoomMatrixAt ограничивают масштаб и смещение', () {
     const viewport = Size(400, 800);
     expect(clampZoomMatrix(Matrix4.identity(), viewport), Matrix4.identity());
@@ -203,6 +223,25 @@ void main() {
 
     final maxClamped = zoomMatrixAt(current: zoomed, targetScale: 10.0, focalPoint: focal, viewport: viewport);
     expect(maxClamped.getMaxScaleOnAxis(), closeTo(galleryMaxScale, 0.001));
+  });
+
+  test('При возврате с эластичного увеличения до 6× центр кадра остаётся на месте', () {
+    const viewport = Size(400, 800);
+    const center = Offset(200, 400);
+    final stretched = elasticZoomMatrix(
+      scale: galleryMaxElasticScale,
+      sceneFocal: center,
+      screenFocal: center,
+      viewport: viewport,
+    );
+    final settled = zoomMatrixAt(
+      current: stretched,
+      targetScale: galleryMaxScale,
+      focalPoint: center,
+      viewport: viewport,
+    );
+    expect(zoomScaleOf(settled), galleryMaxScale);
+    expect(MatrixUtils.transformPoint(settled, center), center);
   });
 
   testWidgets(
@@ -346,7 +385,7 @@ void main() {
     },
   );
 
-  testWidgets('MediaGallery поддерживает щипок двумя пальцами, эластичное отдаление и возврат к 100%', (t) async {
+  Future<void> openSinglePhoto(WidgetTester t) async {
     const row = MessageRow(
       accountId: 'acc',
       clientMsgId: 'c1',
@@ -381,7 +420,44 @@ void main() {
     );
     await _waitForImages(t, 1);
     await t.pumpAndSettle();
+  }
 
+  for (final staggered in [false, true]) {
+    final release = staggered ? 'с микродвижением второго пальца' : 'одновременно';
+    testWidgets('MediaGallery сохраняет позицию фото после отпускания пальцев $release', (t) async {
+      t.view.physicalSize = const Size(412, 915);
+      t.view.devicePixelRatio = 1.0;
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      await openSinglePhoto(t);
+
+      final center = t.getCenter(find.byType(PageView));
+      final left = await t.startGesture(center - const Offset(40, 0));
+      final right = await t.startGesture(center + const Offset(40, 0));
+      // Время событий нужно для расчёта скорости отпускания пальца.
+      const frame = Duration(milliseconds: 16);
+      for (var step = 1; step <= 6; step++) {
+        await left.moveBy(const Offset(-10, 0), timeStamp: frame * step);
+        await right.moveBy(const Offset(10, 0), timeStamp: frame * step);
+        await t.pump(frame);
+      }
+
+      final photo = find.descendant(of: find.byType(PageView), matching: find.byType(Image));
+      final before = t.getCenter(photo);
+      expect(find.byTooltip('Сбросить масштаб'), findsOneWidget);
+      await left.up(timeStamp: frame * 7);
+      if (staggered) {
+        await right.moveBy(const Offset(1, 0), timeStamp: frame * 7);
+        await t.pump(frame);
+      }
+      await right.up(timeStamp: frame * (staggered ? 8 : 7));
+      await t.pumpAndSettle();
+      expect((t.getCenter(photo) - before).distance, lessThanOrEqualTo(1.1));
+    });
+  }
+
+  testWidgets('MediaGallery поддерживает щипок двумя пальцами, эластичное отдаление и возврат к 100%', (t) async {
+    await openSinglePhoto(t);
     final scaleFinder = find.descendant(of: find.byTooltip('Сбросить масштаб'), matching: find.byType(Text));
     int currentPercent() => int.parse(t.widget<Text>(scaleFinder).data!.replaceAll('%', ''));
 

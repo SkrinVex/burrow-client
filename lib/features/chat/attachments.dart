@@ -45,6 +45,7 @@ class AttachmentsView extends StatelessWidget {
     required this.cache,
     required this.maxWidth,
     this.onOpenImage,
+    this.edgeToEdge = false,
     this.mediaMeta = const {},
     this.accountId,
     this.chatId,
@@ -59,6 +60,7 @@ class AttachmentsView extends StatelessWidget {
   final List<Attachment> items;
   final MediaCache? cache;
   final double maxWidth;
+  final bool edgeToEdge;
   final void Function(Attachment a)? onOpenImage;
   final Map<String, MediaMeta> mediaMeta;
   final String? accountId;
@@ -86,59 +88,55 @@ class AttachmentsView extends StatelessWidget {
         if (!isInlineVisual(a)) a,
     ];
 
-    double singleHeight(Attachment a) {
+    double singleHeight(Attachment a, double width) {
       final meta = mediaMeta[a.id];
       if (meta != null && meta.width > 0 && meta.height > 0) {
         final aspect = (meta.width / meta.height).clamp(0.55, 2.2);
-        return (maxWidth / aspect).clamp(110.0, 260.0);
+        return (width / aspect).clamp(110.0, 260.0);
       }
-      return a.isVideo ? (maxWidth * 9 / 16).clamp(130.0, 240.0) : maxWidth * 0.75;
+      return a.isVideo ? (width * 9 / 16).clamp(130.0, 240.0) : width * 0.75;
+    }
+
+    Widget grid(BuildContext context, BoxConstraints constraints) {
+      final width = constraints.constrainWidth(maxWidth);
+      final gap = edgeToEdge ? 2.0 : 4.0;
+      final side = ((width - gap) / 2).clamp(0.0, width);
+      final single = visuals.length == 1;
+
+      Widget tile(int index, Attachment a) {
+        final fullRow = single || (edgeToEdge && visuals.length.isOdd && index == visuals.length - 1);
+        final w = fullRow ? width : side;
+        final h = single ? singleHeight(a, width) : side;
+        final meta = mediaMeta[a.id];
+        final naturalHeight = single && edgeToEdge && a.isImage;
+        return SizedBox(
+          key: ValueKey((a.id, index)),
+          width: w,
+          height: naturalHeight ? null : h,
+          child: a.isVideo
+              ? _VideoPreviewCard(a: a, meta: meta, cache: cache)
+              : a.isSvg
+              ? _SvgPreviewTile(a: a, width: w, height: h, cache: cache, gallery: imageGallery, onOpen: onOpenImage)
+              : _ImageTile(
+                  a: a,
+                  meta: meta,
+                  cache: cache,
+                  gallery: imageGallery,
+                  onOpen: onOpenImage,
+                  edgeToEdge: edgeToEdge,
+                  singleWidth: naturalHeight ? width : null,
+                ),
+        );
+      }
+
+      return Wrap(spacing: gap, runSpacing: gap, children: [for (final (index, a) in visuals.indexed) tile(index, a)]);
     }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (visuals.isNotEmpty)
-          Wrap(
-            spacing: 4,
-            runSpacing: 4,
-            children: [
-              for (final a in visuals)
-                Builder(
-                  builder: (_) {
-                    final w = visuals.length == 1 ? maxWidth : (maxWidth - 4) / 2;
-                    final h = visuals.length == 1 ? singleHeight(a) : (maxWidth - 4) / 2;
-                    final meta = mediaMeta[a.id];
-                    if (a.isVideo) {
-                      return SizedBox(
-                        width: w,
-                        height: h,
-                        child: _VideoPreviewCard(a: a, meta: meta, cache: cache),
-                      );
-                    }
-                    if (a.isSvg) {
-                      return ConstrainedBox(
-                        constraints: BoxConstraints(maxWidth: w, maxHeight: h),
-                        child: _SvgPreviewTile(
-                          a: a,
-                          width: w,
-                          height: h,
-                          cache: cache,
-                          gallery: imageGallery,
-                          onOpen: onOpenImage,
-                        ),
-                      );
-                    }
-                    return SizedBox(
-                      width: w,
-                      height: h,
-                      child: _ImageTile(a: a, meta: meta, cache: cache, gallery: imageGallery, onOpen: onOpenImage),
-                    );
-                  },
-                ),
-            ],
-          ),
+        if (visuals.isNotEmpty) LayoutBuilder(builder: grid),
         for (final a in files)
           if (a.isAudio && accountId != null && cache != null)
             _AudioFileCard(
@@ -162,7 +160,18 @@ class AttachmentsView extends StatelessWidget {
 }
 
 class _ImageTile extends StatefulWidget {
-  const _ImageTile({required this.a, required this.cache, required this.gallery, this.meta, this.onOpen});
+  const _ImageTile({
+    required this.a,
+    required this.cache,
+    required this.gallery,
+    this.meta,
+    this.onOpen,
+    this.edgeToEdge = false,
+    this.singleWidth,
+  });
+
+  final bool edgeToEdge;
+  final double? singleWidth;
 
   final Attachment a;
   final MediaMeta? meta;
@@ -282,8 +291,9 @@ class _ImageTileState extends State<_ImageTile> {
     }
 
     final display = f != null && !_decodeFailed ? f : _thumb;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(12),
+    final width = widget.singleWidth;
+    final tile = ClipRRect(
+      borderRadius: widget.edgeToEdge ? BorderRadius.zero : BorderRadius.circular(12),
       child: Material(
         color: t.colorScheme.surfaceContainerHighest,
         child: InkWell(
@@ -291,7 +301,7 @@ class _ImageTileState extends State<_ImageTile> {
           child: display != null
               ? Image.file(
                   display,
-                  fit: BoxFit.cover,
+                  fit: width == null ? BoxFit.cover : BoxFit.contain,
                   cacheWidth: 900,
                   errorBuilder: (_, _, _) {
                     if (display == f && !_decodeFailed) {
@@ -314,6 +324,21 @@ class _ImageTileState extends State<_ImageTile> {
                 ),
         ),
       ),
+    );
+    if (width == null) return tile;
+
+    // Резервируем место до загрузки. У старых сообщений без размеров
+    // высоту задаёт сама картинка после декодирования.
+    final meta = widget.meta;
+    final knownSize = meta != null && meta.width > 0 && meta.height > 0;
+    final height = knownSize
+        ? width * meta.height / meta.width
+        : display == null
+        ? width * 0.75
+        : null;
+    return ConstrainedBox(
+      constraints: BoxConstraints(minHeight: 80, maxHeight: (width * 2.5).clamp(80.0, 1200.0)),
+      child: SizedBox(height: height, child: tile),
     );
   }
 }

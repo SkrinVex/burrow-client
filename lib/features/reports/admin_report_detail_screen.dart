@@ -43,6 +43,7 @@ class AdminReportDetailScreen extends ConsumerStatefulWidget {
 }
 
 class _AdminReportDetailScreenState extends ConsumerState<AdminReportDetailScreen> {
+  final _decisionKey = GlobalKey();
   final _note = TextEditingController();
   ReportDetail? _detail;
   String? _error;
@@ -180,6 +181,13 @@ class _AdminReportDetailScreenState extends ConsumerState<AdminReportDetailScree
     }
   }
 
+  void _showDecision() {
+    final target = _decisionKey.currentContext;
+    if (target != null) {
+      Scrollable.ensureVisible(target, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+    }
+  }
+
   Future<void> _resolve(ReportDetail d, String action, {String? messageId}) async {
     final api = ref.read(apiProvider);
     if (api == null || _busy != null) return;
@@ -232,6 +240,9 @@ class _AdminReportDetailScreenState extends ConsumerState<AdminReportDetailScree
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_actionTitle(action))));
         await _load();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _detail?.id == d.id) _showDecision();
+        });
       }
     } on ApiException catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(explainAdminError(e))));
@@ -284,12 +295,12 @@ class _AdminReportDetailScreenState extends ConsumerState<AdminReportDetailScree
         d.targetUserId.isNotEmpty &&
         d.targetUserId != me?.id;
 
-    return Scaffold(
-      appBar: AppBar(title: Text('Жалоба · ${d.typeLabel}')),
-      body: RefreshIndicator(
-        onRefresh: _load,
-        child: ListView(
-          padding: readablePadding(context, top: 8, bottom: 28),
+    // Шапка остаётся в дереве, чтобы перейти к решению из любой точки переписки.
+    final header = SliverToBoxAdapter(
+      child: Padding(
+        padding: readablePadding(context, top: 8, bottom: 0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Panel(
               child: Column(
@@ -431,25 +442,7 @@ class _AdminReportDetailScreenState extends ConsumerState<AdminReportDetailScree
                   style: t.textTheme.bodySmall?.copyWith(color: c.onSurfaceVariant),
                 ),
               ),
-            if (d.messages.isNotEmpty) ...[
-              SectionLabel(isDirect ? 'Контекст переписки' : 'Материалы и сообщения'),
-              for (final m in d.messages) ...[
-                _EvidenceMessageCard(
-                  message: m,
-                  cache: cache,
-                  highlighted: d.reportedMessageId.isNotEmpty && m.id == d.reportedMessageId,
-                  canDelete:
-                      d.isOpen &&
-                      !m.deleted &&
-                      d.chatId.isNotEmpty &&
-                      (!isDirect || (d.targetType == 'message' && m.id == d.reportedMessageId)),
-                  busy: _busy == 'msg:${m.id}',
-                  onDelete: () => _deleteMessageOnly(d, m.id),
-                ),
-                const SizedBox(height: 8),
-              ],
-            ],
-            const SectionLabel('Решение модератора'),
+            SectionLabel('Решение модератора', key: _decisionKey),
             if (!d.isOpen)
               Panel(
                 child: Column(
@@ -596,6 +589,49 @@ class _AdminReportDetailScreenState extends ConsumerState<AdminReportDetailScree
                   ],
                 ),
               ),
+            if (d.messages.isNotEmpty) SectionLabel(isDirect ? 'Контекст переписки' : 'Материалы и сообщения'),
+          ],
+        ),
+      ),
+    );
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text('Жалоба · ${d.typeLabel}'),
+        actions: [
+          IconButton(tooltip: 'Решение модератора', icon: const Icon(Icons.gavel_rounded), onPressed: _showDecision),
+        ],
+      ),
+      body: RefreshIndicator(
+        onRefresh: _load,
+        child: CustomScrollView(
+          key: ValueKey(d.id),
+          slivers: [
+            header,
+            SliverPadding(
+              padding: readablePadding(context, top: 0, bottom: 28),
+              sliver: SliverList.builder(
+                itemCount: d.messages.length,
+                itemBuilder: (context, index) {
+                  final m = d.messages[index];
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: _EvidenceMessageCard(
+                      message: m,
+                      cache: cache,
+                      highlighted: d.reportedMessageId.isNotEmpty && m.id == d.reportedMessageId,
+                      canDelete:
+                          d.isOpen &&
+                          !m.deleted &&
+                          d.chatId.isNotEmpty &&
+                          (!isDirect || (d.targetType == 'message' && m.id == d.reportedMessageId)),
+                      busy: _busy == 'msg:${m.id}',
+                      onDelete: () => _deleteMessageOnly(d, m.id),
+                    ),
+                  );
+                },
+              ),
+            ),
           ],
         ),
       ),

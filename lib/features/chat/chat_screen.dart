@@ -462,25 +462,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
 
   void _showProfile(String address) => context.push('/user/${Uri.encodeComponent(address)}');
 
-  void _openPhotoGallery(
-    List<MessageRow> msgs,
-    MessageRow target,
-    Attachment tapped, {
-    String? Function(MessageRow m)? senderNameOf,
-  }) {
-    final items = <SharedItem>[];
-    var targetIndex = -1;
-    for (final m in msgs) {
-      if (m.deleted) continue;
-      final atts = Attachment.listFromJson(jsonDecode(m.attachments));
-      if (atts.every((a) => !a.isPreviewableImage)) continue;
-      final content = Content.fromJson(jsonDecode(m.content) as Map<String, dynamic>);
-      for (final a in atts) {
-        if (!a.isPreviewableImage) continue;
-        if (m.clientMsgId == target.clientMsgId && a.id == tapped.id) targetIndex = items.length;
-        items.add(SharedItem(message: m, attachment: a, content: content));
-      }
-    }
+  void _openPhotoGallery(MessageRow target, Attachment tapped, {String? Function(MessageRow m)? senderNameOf}) {
+    if (target.deleted) return;
+    final items = sharedItems(SharedKind.media, [target]).where((item) => item.attachment!.isPreviewableImage).toList();
+    final targetIndex = items.indexWhere((item) => item.attachment!.id == tapped.id);
     if (targetIndex < 0) return;
     unawaited(
       openGallery(
@@ -1627,7 +1612,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                               onReplyTap: replyDeleted ? null : () => _jumpTo(msgs, m.replyTo!),
                               onActions: m.deleted ? null : () => _actions(m, chat),
                               onOpenImage: (a) => _openPhotoGallery(
-                                msgs,
                                 m,
                                 a,
                                 senderNameOf: (msg) => _author(msg, names, chat, myId, domain),

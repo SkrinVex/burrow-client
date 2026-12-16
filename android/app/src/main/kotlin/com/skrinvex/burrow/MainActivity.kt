@@ -47,6 +47,10 @@ class MainActivity : AudioServiceActivity() {
         val app = applicationContext
         ch.setMethodCallHandler { call, result ->
             when (call.method) {
+                "conversation" -> PushBridge.localConversation(
+                    app, call.argument<String>("key") ?: "", call.argument<String>("title") ?: "",
+                    call.argument<String>("path") ?: "", result,
+                )
                 "available" -> result.success(PushBridge.available(app))
                 "token" -> PushBridge.token(app, result)
                 "key" -> result.success(

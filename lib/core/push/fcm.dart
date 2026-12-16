@@ -61,6 +61,9 @@ class Fcm {
 
   static Future<String> manufacturer() async => (await _call<String>('manufacturer') ?? '').toLowerCase();
 
+  static Future<String?> conversation(String key, String title, String path) =>
+      _call<String>('conversation', {'key': key, 'title': title, 'path': path});
+
   /// Показывать ли текст в уведомлениях, нарисованных без Flutter.
   static Future<void> setPreview(bool on) => _call<void>('setPreview', {'on': on});
 

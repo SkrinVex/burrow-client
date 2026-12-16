@@ -493,6 +493,7 @@ Future<void> _notify(Ref ref, AccountInfo s, Message m) async {
       account: s.id,
       key: Notifications.keyFor(msg.chatId, s.domain, s.userId),
       title: title,
+      groupSender: group && preview ? who : null,
       body: group && preview ? '$who: $text' : text,
       mention: hasMention,
       chatSeq: msg.chatSeq,

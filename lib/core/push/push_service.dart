@@ -319,6 +319,7 @@ class PushService {
       account: acc.id,
       key: Notifications.keyFor(p.chatId, acc.domain, acc.userId),
       title: title,
+      groupSender: p.group && preview ? p.sender : null,
       body: p.group && p.sender.isNotEmpty && preview ? '${p.sender}: $line' : line,
       mention: p.mention,
       chatSeq: p.chatSeq,

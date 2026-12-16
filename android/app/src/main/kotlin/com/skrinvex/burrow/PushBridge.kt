@@ -6,6 +6,10 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
+import android.os.PersistableBundle
+import java.util.concurrent.Executors
 import android.app.RemoteInput
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -208,6 +212,7 @@ object PushBridge {
     /** Вышли из аккаунта — его пуши больше не показываем; последний аккаунт сервера уносит и ключ. */
     @Synchronized
     fun dropAccount(ctx: Context, server: String, user: String) {
+        removeConversations(ctx, "burrow/$server/$user/")
         bursts.remove("summary/$server/$user")
         val keys = keys(ctx)
         val acc = accounts(ctx).filter { it != "$server|$user" && it != "$server|*" }.toSet()
@@ -219,6 +224,7 @@ object PushBridge {
 
     @Synchronized
     fun forget(ctx: Context) {
+        removeConversations(ctx, "burrow/")
         bursts.clear()
         prefs(ctx).edit().clear().apply()
         credPrefs(ctx).edit().clear().apply()
@@ -288,6 +294,16 @@ object PushBridge {
     @Synchronized
     fun clearChat(ctx: Context, chatId: String) {
         prefs(ctx).edit().remove("lines:$chatId").apply()
+        // Прочитанные беседы не оставляем в меню ярлыка приложения.
+        if (Build.VERSION.SDK_INT >= 30 && chatId.contains('/')) {
+            shortcutWorker.execute {
+                runCatching {
+                    val manager = ctx.getSystemService(ShortcutManager::class.java) ?: return@runCatching
+                    val id = "burrow/$chatId"
+                    if (manager.dynamicShortcuts.any { it.id == id }) manager.removeDynamicShortcuts(listOf(id))
+                }
+            }
+        }
         val iterator = bursts.iterator()
         while (iterator.hasNext()) {
             val (key, burst) = iterator.next()
@@ -371,6 +387,10 @@ object PushBridge {
         val folder = prefs(ctx).getString("media:${p.server}|${p.to}", null) ?: return null
         val root = File(ctx.filesDir, "media/$folder")
         val f = File(root, "avatars/$mediaId").takeIf { it.isFile } ?: File(root, mediaId)
+        return avatarFile(f)
+    }
+
+    private fun avatarFile(f: File): Bitmap? {
         if (!f.isFile) return null
         return try {
             val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -380,6 +400,65 @@ object PushBridge {
             while (maxOf(opts.outWidth, opts.outHeight) / opts.inSampleSize > 512) opts.inSampleSize *= 2
             BitmapFactory.decodeFile(f.path, opts)?.let(::circle)
         } catch (_: Throwable) {
+            null
+        }
+    }
+
+    // Android 11+ берёт значок беседы из долгоживущего ярлыка. Обычный
+    // largeIcon многие оболочки показывают справа, как вложенную картинку.
+    private val shortcutWorker = Executors.newSingleThreadExecutor()
+
+    fun localConversation(ctx: Context, key: String, title: String, path: String, result: MethodChannel.Result) {
+        shortcutWorker.execute {
+            val id = runCatching {
+                if (Build.VERSION.SDK_INT < 30) return@runCatching null
+                val f = File(path)
+                val avatar = avatarFile(f) ?: return@runCatching null
+                conversation(ctx, key, title, avatar, f.name + ":" + f.lastModified())
+            }.getOrNull()
+            Handler(Looper.getMainLooper()).post { result.success(id) }
+        }
+    }
+
+    private fun removeConversations(ctx: Context, prefix: String) {
+        if (Build.VERSION.SDK_INT < 30) return
+        shortcutWorker.execute {
+            runCatching {
+                val manager = ctx.getSystemService(ShortcutManager::class.java) ?: return@runCatching
+                val flags = ShortcutManager.FLAG_MATCH_DYNAMIC or ShortcutManager.FLAG_MATCH_CACHED
+                val ids = manager.getShortcuts(flags).map { it.id }.filter { it.startsWith(prefix) }
+                if (ids.isNotEmpty()) {
+                    manager.removeDynamicShortcuts(ids)
+                    manager.removeLongLivedShortcuts(ids)
+                }
+            }
+        }
+    }
+
+    private fun conversation(ctx: Context, key: String, title: String, avatar: Bitmap, version: String): String? {
+        if (Build.VERSION.SDK_INT < 30 || title.isBlank()) return null
+        val parts = key.split('/', limit = 3)
+        if (parts.size != 3 || parts.any { it.isBlank() }) return null
+        val (server, user, chat) = parts
+        val id = "burrow/$key"
+        return try {
+            val manager = ctx.getSystemService(ShortcutManager::class.java) ?: return null
+            // Не перезаписываем изображение при каждом сообщении.
+            val current = manager.dynamicShortcuts.firstOrNull { it.id == id }
+            if (current != null && current.shortLabel == title && current.extras?.getString("avatar") == version) return id
+            val open = Intent(ctx, MainActivity::class.java).setAction(Intent.ACTION_VIEW)
+                .putExtra(EXTRA_CHAT, chat).putExtra(EXTRA_SERVER, server).putExtra(EXTRA_TO, user)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            val icon = Icon.createWithBitmap(avatar)
+            val person = android.app.Person.Builder().setKey(id).setName(title).setIcon(icon).build()
+            val shortcut = ShortcutInfo.Builder(ctx, id)
+                .setShortLabel(title).setIcon(icon).setIntent(open)
+                .setPerson(person).setLongLived(true)
+                .setExtras(PersistableBundle().apply { putString("avatar", version) })
+            manager.pushDynamicShortcut(shortcut.build())
+            id.takeIf { manager.dynamicShortcuts.any { item -> item.id == id } }
+        } catch (_: RuntimeException) {
+            // Лимит ярлыков или заблокированное устройство не должны прервать доставку.
             null
         }
     }
@@ -633,7 +712,11 @@ object PushBridge {
         @Suppress("DEPRECATION")
         val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(ctx, channelId) else Notification.Builder(ctx)
         val senderAvatar = cachedAvatar(ctx, p, p.avatar)
-        val avatar = if (p.group) cachedAvatar(ctx, p, p.chatAvatar) ?: senderAvatar else senderAvatar
+        val groupAvatar = if (p.group) cachedAvatar(ctx, p, p.chatAvatar) else null
+        val avatar = groupAvatar ?: senderAvatar
+        val shortcut = if (avatar != null && p.sender.isNotEmpty()) {
+            conversation(ctx, p.key, title, avatar, if (groupAvatar != null) p.chatAvatar else p.avatar)
+        } else null
         // Несколько сообщений подряд — стопкой, как в Telegram (последние 6).
         val lines = rememberLine(ctx, nm, id, p.key, p.sender, line)
         if (Build.VERSION.SDK_INT >= 28 && p.sender.isNotEmpty()) {
@@ -663,7 +746,11 @@ object PushBridge {
                 b.setStyle(inbox)
             }
         }
-        if (avatar != null) b.setLargeIcon(avatar)
+        if (shortcut != null && Build.VERSION.SDK_INT >= 30) {
+            b.setShortcutId(shortcut)
+        } else if (avatar != null) {
+            b.setLargeIcon(avatar)
+        }
         b.setSmallIcon(R.drawable.ic_stat_burrow)
             .setColor(0xFFFF8A3D.toInt())
             .setContentTitle(title)

@@ -11,6 +11,25 @@ import '../desktop/tray.dart';
 import '../media/media_cache.dart';
 import 'fcm.dart';
 
+/// У группы значок относится к беседе, имя автора — к отдельному сообщению.
+MessagingStyleInformation conversationStyle({required String title, required String body, String? sender}) {
+  final author = sender == null ? '' : sanitizeNotifText(sender);
+  final group = author.isNotEmpty;
+  final prefix = '$author: ';
+  return MessagingStyleInformation(
+    const Person(name: 'Вы'),
+    conversationTitle: group ? title : null,
+    groupConversation: group,
+    messages: [
+      Message(
+        group && body.startsWith(prefix) ? body.substring(prefix.length) : body,
+        DateTime.now(),
+        Person(name: group ? author : title),
+      ),
+    ],
+  );
+}
+
 Future<File?> notificationAvatar(MediaCache? cache, String? mediaId, {String? fallback}) async {
   if (cache == null) return null;
   for (final id in [mediaId, fallback]) {
@@ -414,6 +433,7 @@ class Notifications {
     int chatSeq = 0,
     bool canReply = true,
     File? avatar,
+    String? groupSender,
     Set<String> summaryChats = const {},
     bool onlyAlertOnce = false,
   }) async {
@@ -422,6 +442,9 @@ class Notifications {
     if (!_ready) return;
     final cleanTitle = sanitizeNotifText(title);
     final cleanBody = sanitizeNotifText(body);
+    final shortcut = Platform.isAndroid && !summary && key != null && avatar != null && cleanTitle.isNotEmpty
+        ? await Fcm.conversation(key, cleanTitle, avatar.path)
+        : null;
     try {
       await _plugin.show(
         id: idFor(key ?? chatId),
@@ -438,7 +461,15 @@ class Notifications {
             priority: Priority.high,
             category: AndroidNotificationCategory.message,
             onlyAlertOnce: onlyAlertOnce,
-            largeIcon: avatar == null ? null : FilePathAndroidBitmap(avatar.path),
+            shortcutId: shortcut,
+            styleInformation: shortcut == null
+                ? null
+                : conversationStyle(
+                    title: cleanTitle,
+                    body: cleanBody.isEmpty ? 'Новое сообщение' : cleanBody,
+                    sender: groupSender,
+                  ),
+            largeIcon: avatar == null || shortcut != null ? null : FilePathAndroidBitmap(avatar.path),
             visibility: NotificationVisibility.private,
             color: const Color(0xFFFF8A3D),
             actions: summary

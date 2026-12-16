@@ -48,7 +48,7 @@ class ChatSound {
   Future<void> _playTone() async {
     final player = _player ??= AudioPlayer();
     await player.play(
-      AssetSource('sounds/incoming.wav'),
+      AssetSource('sounds/incoming_chat.mp3'),
       ctx: Platform.isAndroid
           ? AudioContext(
               android: const AudioContextAndroid(

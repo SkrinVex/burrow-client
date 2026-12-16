@@ -25,6 +25,18 @@ class _AvatarApi extends ApiClient {
 }
 
 void main() {
+  test('Заголовок беседы и автор разделены, имя не дублируется', () {
+    final group = conversationStyle(title: 'Любители нор', body: 'Mangust: спасибо', sender: 'Mangust');
+    expect(group.groupConversation, isTrue);
+    expect(group.conversationTitle, 'Любители нор');
+    expect(group.messages!.single.person!.name, 'Mangust');
+    expect(group.messages!.single.text, 'спасибо');
+    final direct = conversationStyle(title: 'Алиса', body: 'Новое сообщение');
+    expect(direct.messages!.single.person!.name, 'Алиса');
+    expect(direct.groupConversation, isFalse);
+    expect(direct.messages!.single.text, 'Новое сообщение');
+  });
+
   test('В серии из 200 пушей один и тот же чат обновляет карточку только до появления сводки', () {
     final burst = PushBurst();
     var updates = 0;

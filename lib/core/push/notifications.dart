@@ -260,7 +260,50 @@ class Notifications {
         ?.requestNotificationsPermission();
   }
 
+  static void Function(String)? roomAction;
+  static const _roomId = 0x425652;
+  static Future<void> hideRoom() async {
+    if (_ready) await _plugin.cancel(id: _roomId);
+  }
+
+  static Future<void> showRoom(String key, String title, String status, bool mic, bool enabled) async {
+    if (!_ready) return;
+    final action = mic ? 'mute' : 'unmute';
+    final label = mic ? 'Выключить микрофон' : 'Включить микрофон';
+    await _plugin.show(
+      id: _roomId,
+      title: 'Голосовая комната · ${sanitizeNotifText(title)}',
+      body: status,
+      payload: 'room/$key/open',
+      notificationDetails: NotificationDetails(
+        linux: LinuxNotificationDetails(
+          resident: true,
+          suppressSound: true,
+          timeout: const LinuxNotificationTimeout.expiresNever(),
+          actions: [
+            if (enabled) LinuxNotificationAction(key: 'room/$key/$action', label: label),
+            LinuxNotificationAction(key: 'room/$key/leave', label: 'Выйти'),
+          ],
+        ),
+        windows: WindowsNotificationDetails(
+          audio: WindowsNotificationAudio.silent(),
+          actions: [
+            if (enabled) WindowsAction(content: label, arguments: 'room/$key/$action'),
+            WindowsAction(content: 'Выйти', arguments: 'room/$key/leave'),
+          ],
+        ),
+      ),
+    );
+  }
+
   static void _handleResponse(NotificationResponse r) {
+    for (final value in [r.actionId, r.payload]) {
+      if (value != null && value.startsWith('room/')) {
+        roomAction?.call(value);
+        return;
+      }
+    }
+
     final act = parseNotificationResponse(actionId: r.actionId, payload: r.payload, input: r.input, data: r.data);
     _handleAction(act);
   }

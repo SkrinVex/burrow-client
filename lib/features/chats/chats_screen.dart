@@ -17,6 +17,7 @@ import '../../widgets/skeleton.dart';
 import '../settings/accounts.dart';
 import '../settings/push_settings.dart';
 import '../update/update_required.dart';
+import '../reports/warnings.dart';
 
 String chatTitle(ChatRow c) => switch (c.type) {
   'saved' => 'Избранное',
@@ -98,6 +99,7 @@ class _ChatsScreenState extends ConsumerState<ChatsScreen> {
       body: Column(
         children: [
           const SecurityBanner(),
+          const WarningBanner(),
           const UpdateBanner(),
           Expanded(child: _list(chats, t)),
         ],

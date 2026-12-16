@@ -830,6 +830,10 @@ class _ComposerState extends State<Composer> {
 
   Future<void> _startVoice() async {
     if (_voiceFailed != null || _voiceStarting) return;
+    if (ChatSound.instance.recording) {
+      _toast('Чтобы начать запись, завершите разговор или другую запись.');
+      return;
+    }
     _voiceStarting = true;
     _syncRecording();
     try {
@@ -931,6 +935,10 @@ class _ComposerState extends State<Composer> {
 
   Future<void> _startVideoNote() async {
     if (_vnStarting || _vnSession != null || _recorder.recording || _vnFailed != null || _voiceFailed != null) {
+      return;
+    }
+    if (ChatSound.instance.recording) {
+      _toast('Чтобы начать запись, завершите разговор или другую запись.');
       return;
     }
     _vnStarting = true;

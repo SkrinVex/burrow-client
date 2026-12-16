@@ -63,6 +63,8 @@ class ServerFeatures {
   /// Статус прослушивания голосовых сообщений.
   static const voiceListened = 'voice_listened';
 
+  static const groupActivity = 'group_activity';
+  static const warnings = 'moderation_warnings';
   static const voiceMix = 'voice_mix';
   static const voiceRooms = 'voice_rooms';
 

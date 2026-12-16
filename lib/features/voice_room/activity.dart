@@ -12,7 +12,10 @@ final activeRoomsProvider = StreamProvider.autoDispose<Map<String, int>>((ref) {
   if (!ref.watch(activeSupportsProvider(ServerFeatures.voiceMix))) return Stream.value(const {});
   final api = ref.watch(apiProvider);
   if (api == null) return Stream.value(const {});
-  final stream = StreamController<Map<String, int>>();
+  return pollWhileVisible(ref, api.activeVoiceRooms, onError: const {});
+});
+Stream<T> pollWhileVisible<T>(Ref ref, Future<T> Function() fetch, {T? onError}) {
+  final stream = StreamController<T>();
   Timer? timer;
   var busy = false, visible = true;
   bool foreground() =>
@@ -23,10 +26,10 @@ final activeRoomsProvider = StreamProvider.autoDispose<Map<String, int>>((ref) {
     if (!visible || !foreground() || busy || stream.isClosed) return;
     busy = true;
     try {
-      final counts = await api.activeVoiceRooms();
+      final counts = await fetch();
       if (!stream.isClosed) stream.add(counts);
     } catch (_) {
-      if (!stream.isClosed) stream.add(const {});
+      if (!stream.isClosed && onError != null) stream.add(onError);
     } finally {
       busy = false;
       if (!stream.isClosed && visible && foreground()) timer = Timer(const Duration(seconds: 10), refresh);
@@ -49,7 +52,7 @@ final activeRoomsProvider = StreamProvider.autoDispose<Map<String, int>>((ref) {
   });
   unawaited(refresh());
   return stream.stream;
-});
+}
 
 class VoiceActivity extends ConsumerWidget {
   const VoiceActivity(this.chatId, {super.key, this.onJoin});

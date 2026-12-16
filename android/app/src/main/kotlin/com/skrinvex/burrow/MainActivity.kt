@@ -41,6 +41,7 @@ class MainActivity : AudioServiceActivity() {
             setActivity(this@MainActivity)
         }
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        VoiceRoomService.bind(applicationContext, messenger)
         val ch = MethodChannel(messenger, PushBridge.CHANNEL)
         PushBridge.channel = ch
         // Контекст приложения, а не Activity: обработчик живёт вместе с движком, дольше неё.

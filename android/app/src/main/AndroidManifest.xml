@@ -7,6 +7,8 @@
     <!-- Отправка файла не обрывается, когда приложение свёрнуто (служба с уведомлением). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- Голосовые: запись с микрофона (спрашивается при первой записи) и
          воспроизведение в фоне с уведомлением. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
@@ -96,6 +98,7 @@
             android:name="flutterEmbedding"
             android:value="2" />
         <!-- Голосовое играет в свёрнутом приложении: уведомление с паузой (audio_service). -->
+        <service android:name=".VoiceRoomService" android:exported="false" android:foregroundServiceType="microphone|mediaPlayback" />
         <service android:name="com.ryanheise.audioservice.AudioService"
             android:foregroundServiceType="mediaPlayback"
             android:exported="true" tools:ignore="Instantiatable">

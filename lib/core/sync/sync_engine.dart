@@ -810,6 +810,8 @@ class SyncEngine {
         _joinEvent(e);
       case 'account.security':
         _securityEvent(e);
+      case 'moderation.refresh':
+        if (!_ephemeral.isClosed) _ephemeral.add(e);
       case 'admin.report_new':
       case 'admin.report_updated':
         _reportEvent(e);

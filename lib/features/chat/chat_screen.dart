@@ -9,7 +9,6 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
-import '../voice_room/activity.dart';
 import '../profile/personal.dart';
 import '../../app/server_features.dart';
 import '../../app/theme.dart';
@@ -37,6 +36,7 @@ import '../forward/chat_picker_sheet.dart';
 import '../media/media_gallery.dart' show openGallery;
 import '../reports/report_sheet.dart';
 import '../voice_room/room_sheet.dart';
+import '../voice_room/group_activity.dart';
 import 'attachments.dart' show AttachmentSaveMenuSection, saveAllAttachments, saveAttachment;
 import 'chat_menu.dart';
 import 'composer.dart';
@@ -1162,7 +1162,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final canUseCache = session != null && _cachedAccountId == session.id && _cachedChatId == widget.chatId;
     final msgs = msgsRes.value ?? (canUseCache ? _cachedMsgs : const <MessageRow>[]);
     // Пусто, потому что ещё не прочитали базу или ждём историю с сервера — показываем заготовку.
-    final warming = msgs.isEmpty && (!msgsRes.hasValue || !_historyDone);
+    final timeline = chat?.type == 'group' ? ref.watch(groupActivityProvider(widget.chatId)).value : null;
+    final events = timeline == null || timeline.isEmpty
+        ? const <int, List<GroupEvent>>{}
+        : GroupEvent.positions(timeline, [
+            for (final m in msgs) m.createdAt,
+          ], hasOlder: !_noOlder && msgs.length >= _limit);
+    final warming = events.isEmpty && msgs.isEmpty && (!msgsRes.hasValue || !_historyDone);
     final engine = ref.watch(engineProvider);
     final conn = connLabel(ref.watch(connStateProvider).value);
     final t = Theme.of(context);
@@ -1447,7 +1453,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
           body: Column(
             children: [
               if (!gone && chat?.type == 'group' && session != null)
-                VoiceActivity(widget.chatId, onJoin: () => openVoiceRoom(context, session, widget.chatId, title)),
+                VoiceDock(widget.chatId, onOpen: () => openVoiceRoom(context, session, widget.chatId, title)),
               if (gone)
                 Expanded(
                   child: Center(
@@ -1481,7 +1487,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                           ),
                         ),
                       ),
-                      if (!warming && msgs.isEmpty && chat != null)
+                      if (!warming && msgs.isEmpty && events.isEmpty && chat != null)
                         Positioned.fill(
                           child: _EmptyChat(type: chat.type, canPost: canPost),
                         ),
@@ -1491,7 +1497,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                           controller: _scroll,
                           reverse: true,
                           padding: const EdgeInsets.fromLTRB(10, 8, 10, 12),
-                          itemCount: msgs.length + (_loadingOlder ? 1 : 0),
+                          itemCount: msgs.isEmpty && events.isNotEmpty
+                              ? events[0]!.length
+                              : msgs.length + (_loadingOlder ? 1 : 0),
                           findChildIndexCallback: (key) {
                             if (key is ValueKey<String>) {
                               if (key.value == 'loading_older') return _loadingOlder ? msgs.length : null;
@@ -1500,6 +1508,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                             return null;
                           },
                           itemBuilder: (_, i) {
+                            if (msgs.isEmpty && events.isNotEmpty) {
+                              return EventPill(events[0]![events[0]!.length - 1 - i]);
+                            }
                             if (i == msgs.length) {
                               return const KeyedSubtree(
                                 key: ValueKey<String>('loading_older'),
@@ -1525,9 +1536,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                             final nextNewDay = newer == null || !_sameDay(m.createdAt, newer.createdAt);
                             final nextUnread = newer != null && msgs.length - i == firstUnread;
                             final sameAsOlder =
-                                older != null && sameSenderGroup(older, m, separated: newDay || unreadHere);
+                                older != null &&
+                                sameSenderGroup(
+                                  older,
+                                  m,
+                                  separated: newDay || unreadHere || events.containsKey(msgs.length - 1 - i),
+                                );
                             final sameAsNewer =
-                                newer != null && sameSenderGroup(m, newer, separated: nextNewDay || nextUnread);
+                                newer != null &&
+                                sameSenderGroup(
+                                  m,
+                                  newer,
+                                  separated: nextNewDay || nextUnread || events.containsKey(msgs.length - i),
+                                );
                             final isGroupIncoming = chat?.type == 'group' && !mine;
                             final senderMember = members[m.senderId];
                             final senderAddr = senderMember?.user.address ?? m.sender;
@@ -1661,13 +1682,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                 onRetry: () => engine?.retry(m.clientMsgId),
                               ),
                             );
-                            final itemWidget = !newDay && !unreadHere
+                            final before = events[msgs.length - 1 - i];
+                            final after = i == 0 ? events[msgs.length] : null;
+                            final itemWidget = !newDay && !unreadHere && before == null && after == null
                                 ? bubble
                                 : Column(
                                     children: [
+                                      if (before != null)
+                                        for (final e in before) EventPill(e),
                                       if (newDay) _DayPill(m.createdAt),
                                       if (unreadHere) _UnreadDivider(key: _unreadKey),
                                       bubble,
+                                      if (after != null)
+                                        for (final e in after) EventPill(e),
                                     ],
                                   );
                             return KeyedSubtree(key: ValueKey<String>('item:${m.clientMsgId}'), child: itemWidget);

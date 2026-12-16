@@ -6,6 +6,8 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../../app/server_features.dart';
+import 'warnings.dart';
 import '../../core/api/models.dart';
 import '../../core/api/server_features.dart';
 import '../../core/media/media_cache.dart';
@@ -27,6 +29,7 @@ String _actionTitle(String action) => switch (action) {
   'resolve' => 'Жалоба отмечена решённой',
   'delete_message' => 'Сообщение удалено',
   'delete_chat' => 'Чат/канал удалён',
+  'warn_user' => 'Предупреждение отправлено',
   'block_user' => 'Пользователь заблокирован',
   'delete_user' => 'Аккаунт удалён',
   _ => 'Жалоба закрыта',
@@ -288,6 +291,7 @@ class _AdminReportDetailScreenState extends ConsumerState<AdminReportDetailScree
     final canDeleteChat =
         d.isOpen && d.chatId.isNotEmpty && !isDirect && d.targetChat != null && !d.targetChat!.deleted;
     final canModerateReportedMsg = d.isOpen && d.chatId.isNotEmpty && d.reportedMessageId.isNotEmpty;
+    final canWarn = ref.watch(activeSupportsProvider(ServerFeatures.warnings));
     final canModerateUser =
         d.isOpen &&
         d.targetUser != null &&
@@ -556,6 +560,28 @@ class _AdminReportDetailScreenState extends ConsumerState<AdminReportDetailScree
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             if (canModerateUser) ...[
+                              if (canWarn) ...[
+                                FilledButton.tonalIcon(
+                                  icon: const Icon(Icons.gpp_maybe_outlined),
+                                  label: const Text('Выдать предупреждение'),
+                                  onPressed: _busy != null
+                                      ? null
+                                      : () async {
+                                          final api = ref.read(apiProvider);
+                                          if (api == null) return;
+                                          final ok = await issueWarning(
+                                            context,
+                                            api,
+                                            d.targetUserId,
+                                            d.targetUser!.username,
+                                            reportId: d.id,
+                                            note: _note.text.trim(),
+                                          );
+                                          if (ok && mounted) await _load();
+                                        },
+                                ),
+                                const SizedBox(height: 8),
+                              ],
                               if (narrow) ...[
                                 blockBtn,
                                 const SizedBox(height: 8),

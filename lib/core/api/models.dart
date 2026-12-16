@@ -1558,3 +1558,16 @@ class ReportsPage {
   final int openCount;
   final List<ReportSummary> reports;
 }
+
+class ModerationWarning {
+  const ModerationWarning(this.id, this.comment, this.at, this.read);
+  factory ModerationWarning.fromJson(Map<String, dynamic> data) => ModerationWarning(
+    data['id'] as String,
+    data['comment'] as String,
+    data['created_at'] as int,
+    (data['acknowledged_at'] as int? ?? 0) > 0,
+  );
+  final String id, comment;
+  final int at;
+  final bool read;
+}

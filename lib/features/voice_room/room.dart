@@ -261,6 +261,21 @@ class VoiceRoom extends ChangeNotifier {
 
   // Выключаем локально сразу. Включаем только после явного действия
   // пользователя и подтверждения от сервера, в том числе после снятия запрета.
+  void warn(String text) {
+    if (ended) return;
+    error = text;
+    notifyListeners();
+  }
+
+  void silence() {
+    if (!live || !_wantsMic) return;
+    _wantsMic = false;
+    _cancelMute();
+    _media.setSending(false);
+    _send({'type': 'mute', 'muted': true});
+    notifyListeners();
+  }
+
   void toggleMic() {
     if (!canToggle) return;
     final mute = micEnabled;

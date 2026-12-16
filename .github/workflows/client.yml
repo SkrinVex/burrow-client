@@ -1,6 +1,6 @@
 name: client
 
-# Каждый пуш в main: проверки, сборки под Android, Windows и Linux и релиз v0.1.N
+# Каждый пуш в main: проверки, сборки под Android, Windows и Linux и релиз v1.0.N
 # с готовыми файлами. Остальные ветки и pull request — только проверки и сборки.
 #
 # Секреты репозитория (Settings → Secrets and variables → Actions):
@@ -26,7 +26,7 @@ env:
   # Номер растёт с каждым запуском: Android ставит новую версию поверх старой,
   # только если versionCode больше.
   BUILD_NUMBER: ${{ github.run_number }}
-  VERSION: 0.1.${{ github.run_number }}
+  FIRST_STABLE_BUILD: 122
 
 jobs:
   check:
@@ -46,7 +46,7 @@ jobs:
       - run: flutter analyze
       - run: flutter test
 
-  # Черновик релиза v0.1.N — только для пуша в main и если есть ключ подписи.
+  # Черновик релиза v1.0.N — только для пуша в main и если есть ключ подписи.
   prepare:
     needs: check
     runs-on: ubuntu-latest
@@ -54,6 +54,7 @@ jobs:
       contents: write
     outputs:
       publish: ${{ steps.p.outputs.publish }}
+      version: ${{ steps.p.outputs.version }}
     steps:
       - id: p
         env:
@@ -61,6 +62,8 @@ jobs:
           HAS_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
           IS_MAIN: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
         run: |
+          VERSION="1.0.$((BUILD_NUMBER - FIRST_STABLE_BUILD))"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           if [ "$IS_MAIN" != "true" ]; then echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           if [ "$HAS_KEY" != "true" ]; then
             echo "::warning::Нет секрета ANDROID_KEYSTORE_BASE64 — релиз не публикуется"
@@ -87,6 +90,8 @@ jobs:
           echo "publish=true" >> "$GITHUB_OUTPUT"
 
   android:
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
     needs: prepare
     # Зависший раннер не держим часами: обычно сборка идёт 5–15 минут.
     timeout-minutes: 35
@@ -146,6 +151,8 @@ jobs:
         run: gh release upload "v$VERSION" dist/* --repo "$GITHUB_REPOSITORY" --clobber
 
   linux:
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
     needs: prepare
     # Зависший раннер не держим часами: обычно сборка идёт 5–15 минут.
     timeout-minutes: 35
@@ -184,6 +191,8 @@ jobs:
         run: gh release upload "v$VERSION" dist/* --repo "$GITHUB_REPOSITORY" --clobber
 
   windows:
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
     needs: prepare
     # Зависший раннер не держим часами: обычно сборка идёт 5–15 минут.
     timeout-minutes: 35
@@ -229,6 +238,8 @@ jobs:
 
   # Все сборки готовы — черновик становится релизом.
   release:
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
     needs: [prepare, android, linux, windows]
     if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-latest

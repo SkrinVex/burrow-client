@@ -7,6 +7,9 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../../app/server_features.dart';
+import '../../core/api/server_features.dart';
+import '../reports/warnings.dart';
 import '../../core/api/models.dart';
 import '../../core/text/last_seen.dart';
 import '../../widgets/avatar.dart';
@@ -530,6 +533,24 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                       padding: const EdgeInsets.symmetric(vertical: 4),
                       child: Column(
                         children: [
+                          if (!a.isAdmin && ref.watch(activeSupportsProvider(ServerFeatures.warnings)))
+                            _Action(
+                              icon: Icons.gpp_maybe_outlined,
+                              title: 'Выдать предупреждение',
+                              subtitle: 'Комментарий и история предупреждений',
+                              busy: false,
+                              onTap: _busy != null
+                                  ? null
+                                  : () async {
+                                      final api = ref.read(apiProvider);
+                                      if (api == null) return;
+                                      final ok = await issueWarning(context, api, a.user.id, a.user.username);
+                                      if (context.mounted && ok) {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(const SnackBar(content: Text('Предупреждение отправлено')));
+                                      }
+                                    },
+                            ),
                           _Action(
                             icon: Icons.password_rounded,
                             title: 'Сбросить пароль',

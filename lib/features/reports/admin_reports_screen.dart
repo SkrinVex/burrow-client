@@ -28,6 +28,7 @@ String _resolutionLabel(String action) => switch (action) {
   'resolve' => 'Решена',
   'delete_message' => 'Сообщение удалено',
   'delete_chat' => 'Чат удалён',
+  'warn_user' => 'Предупреждение отправлено',
   'block_user' => 'Пользователь заблокирован',
   'delete_user' => 'Аккаунт удалён',
   _ => 'Закрыта',

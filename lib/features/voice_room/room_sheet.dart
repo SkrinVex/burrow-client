@@ -10,6 +10,9 @@ import '../../core/push/chat_sound.dart';
 import '../../core/sync/sync_engine.dart' show AccountInfo;
 import '../../widgets/avatar.dart';
 import 'room.dart';
+import 'activity.dart';
+import 'background.dart';
+import '../../core/push/notifications.dart';
 
 final roomFactoryProvider = Provider<VoiceRoom Function(AccountInfo, String)>(
   (ref) =>
@@ -34,7 +37,7 @@ class _RoomSheet extends ConsumerStatefulWidget {
   ConsumerState<_RoomSheet> createState() => _RoomSheetState();
 }
 
-class _RoomSheetState extends ConsumerState<_RoomSheet> with WidgetsBindingObserver {
+class _RoomSheetState extends ConsumerState<_RoomSheet> {
   VoiceRoom? _room;
   List<RoomMember> _preview = const [];
   String? _error;
@@ -44,8 +47,12 @@ class _RoomSheetState extends ConsumerState<_RoomSheet> with WidgetsBindingObser
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    unawaited(_load());
+    final current = ref.read(roomSessionProvider(widget.chatId)).current;
+    if (current != null && !current.ended && current.account.token == widget.account.token) {
+      _room = current..addListener(_changed);
+    } else {
+      unawaited(_load());
+    }
   }
 
   Future<void> _load() async {
@@ -66,14 +73,28 @@ class _RoomSheetState extends ConsumerState<_RoomSheet> with WidgetsBindingObser
     }
   }
 
-  void _join() {
+  Future<void> _join() async {
     if (_invalid || _loading || ref.read(sessionProvider).value?.token != widget.account.token) return;
+    if (Platform.isAndroid) {
+      setState(() => _loading = true);
+      try {
+        await Notifications.requestPermission();
+      } catch (_) {}
+      if (!mounted) return;
+      setState(() => _loading = false);
+      if (ModalRoute.of(context)?.isCurrent != true ||
+          _invalid ||
+          ref.read(sessionProvider).value?.token != widget.account.token) {
+        return;
+      }
+    }
     if (ChatSound.instance.recording) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Сначала завершите текущую запись.')));
       return;
     }
-    _room?.dispose();
+    _room?.removeListener(_changed);
     final room = ref.read(roomFactoryProvider)(widget.account, widget.chatId)..addListener(_changed);
+    ref.read(roomSessionProvider(widget.chatId)).replace(room, title: widget.title);
     setState(() => _room = room);
     unawaited(room.join());
   }
@@ -90,16 +111,8 @@ class _RoomSheetState extends ConsumerState<_RoomSheet> with WidgetsBindingObser
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.detached || (Platform.isAndroid && state == AppLifecycleState.paused)) {
-      _room?.leave('Вы покинули комнату при сворачивании приложения.');
-    }
-  }
-
-  @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _room?.dispose();
+    _room?.removeListener(_changed);
     super.dispose();
   }
 
@@ -125,6 +138,7 @@ class _RoomSheetState extends ConsumerState<_RoomSheet> with WidgetsBindingObser
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(roomSessionProvider(widget.chatId));
     ref.listen(sessionProvider, (_, next) {
       if (next.value?.token != widget.account.token || next.value?.id != widget.account.id) _invalidate();
     });
@@ -157,8 +171,8 @@ class _RoomSheetState extends ConsumerState<_RoomSheet> with WidgetsBindingObser
                       Expanded(child: Text('Голосовая комната', style: Theme.of(context).textTheme.titleLarge)),
                       IconButton(
                         onPressed: () => Navigator.pop(context),
-                        tooltip: active ? 'Выйти' : 'Закрыть',
-                        icon: const Icon(Icons.close_rounded),
+                        tooltip: active ? 'Свернуть' : 'Закрыть',
+                        icon: Icon(active ? Icons.keyboard_arrow_down_rounded : Icons.close_rounded),
                       ),
                     ],
                   ),
@@ -184,8 +198,8 @@ class _RoomSheetState extends ConsumerState<_RoomSheet> with WidgetsBindingObser
                       const SizedBox(height: 8),
                       Text(
                         Platform.isAndroid
-                            ? 'Закрытие комнаты или сворачивание приложения завершит разговор.'
-                            : 'Закрытие комнаты завершит разговор.',
+                            ? 'Сверните панель, чтобы писать в чат. В фоне микрофоном и выходом можно управлять из уведомления.'
+                            : 'Сверните панель, чтобы писать в чат. Выход из чата завершит разговор.',
                         style: TextStyle(color: colors.onSurfaceVariant),
                       ),
                     ],
@@ -240,7 +254,8 @@ class _RoomSheetState extends ConsumerState<_RoomSheet> with WidgetsBindingObser
                           onPressed: _loading
                               ? null
                               : () {
-                                  _room?.dispose();
+                                  _room?.removeListener(_changed);
+                                  ref.read(roomSessionProvider(widget.chatId)).replace(null);
                                   _room = null;
                                   unawaited(_load());
                                 },
@@ -516,6 +531,146 @@ class _VoiceTileState extends State<VoiceTile> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Экран группы и панель держат одну сессию. Когда оба закрыты,
+/// autoDispose останавливает WebRTC и освобождает микрофон.
+final roomSessionProvider = Provider.autoDispose.family<RoomSession, String>((ref, chatId) {
+  final holder = RoomSession();
+  ref.listen(sessionProvider, (_, next) {
+    final room = holder.current;
+    if (room != null && next.value?.token != room.account.token) room.leave('Сеанс завершён');
+  });
+  ref.listen(chatProvider(chatId), (_, next) {
+    if (next.hasValue && next.value == null) holder.current?.leave('Чат недоступен');
+  });
+  ref.onDispose(holder.dispose);
+  return holder;
+});
+
+class RoomSession extends ChangeNotifier {
+  VoiceRoom? current;
+  RoomControls? _controls;
+  void replace(VoiceRoom? next, {String title = ""}) {
+    _controls?.dispose();
+    current?.removeListener(notifyListeners);
+    current?.dispose();
+    current = next;
+    _controls = next == null ? null : RoomControls(next, title);
+    current?.addListener(notifyListeners);
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _controls?.dispose();
+    current?.removeListener(notifyListeners);
+    current?.dispose();
+    super.dispose();
+  }
+}
+
+class VoiceDock extends ConsumerWidget {
+  const VoiceDock(this.chatId, {super.key, required this.onOpen});
+  final String chatId;
+  final VoidCallback onOpen;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final session = ref.watch(roomSessionProvider(chatId));
+    final t = Theme.of(context);
+    final c = t.colorScheme;
+    return ListenableBuilder(
+      listenable: session,
+      builder: (_, _) {
+        final room = session.current;
+        if (room == null || (room.ended && room.error == null)) return VoiceActivity(chatId, onJoin: onOpen);
+        if (room.ended) {
+          return Material(
+            color: c.errorContainer,
+            child: Row(
+              children: [
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(room.error!, style: t.textTheme.bodySmall?.copyWith(color: c.onErrorContainer)),
+                ),
+                IconButton(
+                  tooltip: 'Закрыть',
+                  onPressed: () => session.replace(null),
+                  icon: const Icon(Icons.close_rounded),
+                ),
+              ],
+            ),
+          );
+        }
+        return Material(
+          color: c.primaryContainer,
+          child: Row(
+            children: [
+              Expanded(
+                child: InkWell(
+                  onTap: onOpen,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 2, 8),
+                    child: Row(
+                      children: [
+                        Icon(Icons.keyboard_arrow_up_rounded, color: c.onPrimaryContainer),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                room.live ? 'В комнате · ${room.members.length}' : 'Подключение…',
+                                style: t.textTheme.titleSmall?.copyWith(color: c.onPrimaryContainer),
+                              ),
+                              ValueListenableBuilder<Map<String, double>>(
+                                valueListenable: room.levels,
+                                builder: (_, levels, _) {
+                                  final speaking = room.members
+                                      .where((m) => levels.containsKey(m.id) && m.id != room.account.userId)
+                                      .map((m) => m.title)
+                                      .join(', ');
+                                  return Text(
+                                    speaking.isEmpty
+                                        ? (room.me?.forced == true
+                                              ? 'Микрофон заблокирован'
+                                              : room.micEnabled && room.me?.gain != 0
+                                              ? 'Микрофон включён'
+                                              : 'Вас не слышно')
+                                        : speaking,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: t.textTheme.bodySmall?.copyWith(color: c.onPrimaryContainer),
+                                  );
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: room.micEnabled ? 'Выключить микрофон' : 'Включить микрофон',
+                onPressed: room.canToggle ? room.toggleMic : null,
+                color: c.onPrimaryContainer,
+                icon: Icon(room.micEnabled ? Icons.mic_rounded : Icons.mic_off_rounded),
+              ),
+              IconButton.filled(
+                tooltip: 'Выйти из комнаты',
+                style: IconButton.styleFrom(backgroundColor: c.error, foregroundColor: c.onError),
+                onPressed: () => room.leave(),
+                icon: const Icon(Icons.call_end_rounded),
+              ),
+              const SizedBox(width: 6),
+            ],
+          ),
+        );
+      },
     );
   }
 }

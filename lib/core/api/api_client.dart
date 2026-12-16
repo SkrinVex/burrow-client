@@ -300,6 +300,10 @@ class ApiClient implements BurrowApi {
     return [for (final m in r.data!['members'] as List) Member.fromJson(m as Map<String, dynamic>)];
   });
 
+  Future<List<Map<String, dynamic>>> groupActivity(String id) => _call(
+    () async => (await _dio.get<List<dynamic>>('/chats/${_seg(id)}/activity')).data!.cast<Map<String, dynamic>>(),
+  );
+
   Future<Map<String, int>> activeVoiceRooms() => _call(() async {
     final data = (await _dio.get<Map<String, dynamic>>('/voice/active')).data!;
     return {
@@ -1055,10 +1059,21 @@ class ApiClient implements BurrowApi {
     () async => ReportDetail.fromJson((await _dio.get<Map<String, dynamic>>('$_admin/reports/${_seg(id)}')).data!),
   );
 
+  Future<List<ModerationWarning>> warnings({String? userId}) => _call(() async {
+    final response = await _dio.get<List<dynamic>>(
+      userId == null ? '/me/warnings' : '$_admin/users/${_seg(userId)}/warnings',
+    );
+    return response.data!.cast<Map<String, dynamic>>().map(ModerationWarning.fromJson).toList();
+  });
+  Future<void> ackWarning(String id) => _call(() => _dio.post<void>('/me/warnings/${_seg(id)}/ack'));
+  Future<void> warnUser(String userId, String comment) =>
+      _call(() => _dio.post<void>('$_admin/users/${_seg(userId)}/warnings', data: {'comment': comment}));
+
   Future<ReportSummary> adminResolveReport(
     String id, {
     required String action,
     String note = '',
+    String? comment,
     String? messageId,
     bool closeRelated = true,
   }) => _call(() async {
@@ -1067,6 +1082,7 @@ class ApiClient implements BurrowApi {
       data: {
         'action': action,
         'note': note,
+        'comment': ?comment,
         if (messageId != null && messageId.isNotEmpty) 'message_id': messageId,
         'close_related': closeRelated,
       },

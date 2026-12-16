@@ -11,6 +11,11 @@ import '../../core/sync/sync_engine.dart' show AccountInfo;
 import '../../widgets/avatar.dart';
 import 'room.dart';
 
+final roomFactoryProvider = Provider<VoiceRoom Function(AccountInfo, String)>(
+  (ref) =>
+      (account, id) => VoiceRoom(account, id),
+);
+
 Future<void> openVoiceRoom(BuildContext context, AccountInfo account, String chatId, String title) =>
     showModalBottomSheet<void>(
       context: context,
@@ -68,7 +73,7 @@ class _RoomSheetState extends ConsumerState<_RoomSheet> with WidgetsBindingObser
       return;
     }
     _room?.dispose();
-    final room = VoiceRoom(widget.account, widget.chatId)..addListener(_changed);
+    final room = ref.read(roomFactoryProvider)(widget.account, widget.chatId)..addListener(_changed);
     setState(() => _room = room);
     unawaited(room.join());
   }
@@ -139,143 +144,133 @@ class _RoomSheetState extends ConsumerState<_RoomSheet> with WidgetsBindingObser
       top: false,
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .82),
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Row(
-              children: [
-                Expanded(child: Text('Голосовая комната', style: Theme.of(context).textTheme.titleLarge)),
-                IconButton(
-                  onPressed: () => Navigator.pop(context),
-                  tooltip: active ? 'Выйти' : 'Закрыть',
-                  icon: const Icon(Icons.close_rounded),
-                ),
-              ],
-            ),
-            Text(
-              widget.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: colors.onSurfaceVariant),
-            ),
-            const SizedBox(height: 16),
-            if (_loading || room?.phase == RoomPhase.connecting || room?.phase == RoomPhase.microphone)
-              const LinearProgressIndicator(),
-            if (error != null)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Text(error, style: TextStyle(color: colors.error)),
-              ),
-            if (!_invalid) ...[
-              if (!active && room == null && _error == null) ...[
-                const Text('При входе потребуется доступ к микрофону. Вас услышат только после включения микрофона.'),
-                const SizedBox(height: 8),
-                Text(
-                  Platform.isAndroid
-                      ? 'Закрытие комнаты или сворачивание приложения завершит разговор.'
-                      : 'Закрытие комнаты завершит разговор.',
-                  style: TextStyle(color: colors.onSurfaceVariant),
-                ),
-              ],
-              if (active)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: Text(switch (room.phase) {
-                    RoomPhase.microphone => 'Проверяем доступ к микрофону…',
-                    RoomPhase.connecting => 'Подключение…',
-                    RoomPhase.live when mutedByAdmin => 'Администратор запретил вам говорить',
-                    RoomPhase.live when mic => 'Микрофон включён',
-                    _ => 'Микрофон выключен',
-                  }),
-                ),
-              if (room?.ended != true && !_loading && _error == null) ...[
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'В комнате · ${participants.length} из 8',
-                        style: Theme.of(context).textTheme.titleSmall,
-                      ),
-                    ),
-                    if (!active)
-                      IconButton(onPressed: _load, tooltip: 'Обновить', icon: const Icon(Icons.refresh_rounded)),
-                  ],
-                ),
-                for (final user in participants)
-                  Builder(
-                    builder: (_) {
-                      final own = user.id == widget.account.userId;
-                      final alias = personal[user.id]?.nickname ?? '';
-                      final name = alias.isEmpty ? user.title : alias;
-                      return ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: Avatar(
-                          title: name,
-                          seed: user.id,
-                          mediaId: members?[user.id]?.user.avatarMedia,
-                          size: 38,
-                        ),
-                        title: Text(own ? '$name (вы)' : name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        subtitle: Text(
-                          user.forced ? 'Запрещено говорить' : '@${user.username}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              user.muted || user.forced ? Icons.mic_off_rounded : Icons.mic_rounded,
-                              color: user.muted || user.forced ? colors.onSurfaceVariant : colors.primary,
-                              semanticLabel: user.muted || user.forced ? 'Микрофон выключен' : 'Микрофон включён',
-                            ),
-                            if (room?.live == true && room?.me?.mayManage(user) == true)
-                              PopupMenuButton<bool>(
-                                tooltip: 'Управление участником',
-                                onSelected: (kick) => _moderate(user, kick),
-                                itemBuilder: (_) => [
-                                  PopupMenuItem(
-                                    value: false,
-                                    child: Text(user.forced ? 'Разрешить говорить' : 'Запретить говорить'),
-                                  ),
-                                  const PopupMenuItem(value: true, child: Text('Исключить из комнаты')),
-                                ],
-                              ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-              ],
-              const SizedBox(height: 12),
-              if (!active)
-                if (_error != null || participants.length >= 8 || room != null)
-                  OutlinedButton(
-                    onPressed: _loading
-                        ? null
-                        : () {
-                            _room?.dispose();
-                            _room = null;
-                            unawaited(_load());
-                          },
-                    child: Text(participants.length >= 8 ? 'Комната заполнена · Обновить' : 'Повторить'),
-                  )
-                else
-                  FilledButton.icon(
-                    onPressed: _loading ? null : _join,
-                    icon: const Icon(Icons.headset_rounded),
-                    label: const Text('Войти с выключенным микрофоном'),
-                  )
-              else ...[
-                if (room.live)
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                children: [
                   Row(
                     children: [
+                      Expanded(child: Text('Голосовая комната', style: Theme.of(context).textTheme.titleLarge)),
+                      IconButton(
+                        onPressed: () => Navigator.pop(context),
+                        tooltip: active ? 'Выйти' : 'Закрыть',
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+                    ],
+                  ),
+                  Text(
+                    widget.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: colors.onSurfaceVariant),
+                  ),
+                  const SizedBox(height: 16),
+                  if (_loading || room?.phase == RoomPhase.connecting || room?.phase == RoomPhase.microphone)
+                    const LinearProgressIndicator(),
+                  if (error != null)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Text(error, style: TextStyle(color: colors.error)),
+                    ),
+                  if (!_invalid) ...[
+                    if (!active && room == null && _error == null) ...[
+                      const Text(
+                        'При входе потребуется доступ к микрофону. Вас услышат только после включения микрофона.',
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        Platform.isAndroid
+                            ? 'Закрытие комнаты или сворачивание приложения завершит разговор.'
+                            : 'Закрытие комнаты завершит разговор.',
+                        style: TextStyle(color: colors.onSurfaceVariant),
+                      ),
+                    ],
+                    if (active)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        child: Text(switch (room.phase) {
+                          RoomPhase.microphone => 'Проверяем доступ к микрофону…',
+                          RoomPhase.connecting => 'Подключение…',
+                          RoomPhase.live when mutedByAdmin => 'Администратор запретил вам говорить',
+                          RoomPhase.live when mic && room.me?.gain == 0 => 'Громкость голоса на нуле. Вас не слышно',
+                          RoomPhase.live when mic => 'Микрофон включён',
+                          _ => 'Микрофон выключен',
+                        }),
+                      ),
+                    if (room?.ended != true && !_loading && _error == null) ...[
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'В комнате · ${participants.length} из 8',
+                              style: Theme.of(context).textTheme.titleSmall,
+                            ),
+                          ),
+                          if (!active)
+                            IconButton(onPressed: _load, tooltip: 'Обновить', icon: const Icon(Icons.refresh_rounded)),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      for (final user in participants)
+                        Builder(
+                          key: ValueKey(user.id),
+                          builder: (_) {
+                            final own = user.id == widget.account.userId;
+                            final alias = personal[user.id]?.nickname ?? '';
+                            final name = alias.isEmpty ? user.title : alias;
+                            return VoiceTile(
+                              user: user,
+                              name: name,
+                              own: own,
+                              room: room,
+                              avatar: members?[user.id]?.user.avatarMedia,
+                              moderate: (kick) => _moderate(user, kick),
+                            );
+                          },
+                        ),
+                    ],
+                    const SizedBox(height: 12),
+                    if (!active)
+                      if (_error != null || participants.length >= 8 || room != null)
+                        OutlinedButton(
+                          onPressed: _loading
+                              ? null
+                              : () {
+                                  _room?.dispose();
+                                  _room = null;
+                                  unawaited(_load());
+                                },
+                          child: Text(participants.length >= 8 ? 'Комната заполнена · Обновить' : 'Повторить'),
+                        )
+                      else
+                        FilledButton.icon(
+                          onPressed: _loading ? null : _join,
+                          icon: const Icon(Icons.headset_rounded),
+                          label: const Text('Войти с выключенным микрофоном'),
+                        ),
+                  ],
+                ],
+              ),
+            ),
+            if (active && !_invalid)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                child: Row(
+                  children: [
+                    if (room.live) ...[
                       Expanded(
                         child: FilledButton.tonalIcon(
                           onPressed: room.canToggle ? room.toggleMic : null,
                           icon: Icon(mic ? Icons.mic_off_rounded : Icons.mic_rounded),
-                          label: Text(mic ? 'Выключить микрофон' : 'Включить микрофон'),
+                          label: Text(
+                            mic ? 'Выключить микрофон' : 'Включить микрофон',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ),
                       if (Platform.isAndroid)
@@ -284,20 +279,240 @@ class _RoomSheetState extends ConsumerState<_RoomSheet> with WidgetsBindingObser
                           onPressed: room.switchingSpeaker ? null : room.toggleSpeaker,
                           icon: Icon(room.speakerEnabled ? Icons.volume_up_rounded : Icons.phone_in_talk_rounded),
                         ),
+                    ] else
+                      const Spacer(),
+                    const SizedBox(width: 8),
+                    IconButton.filled(
+                      tooltip: 'Выйти из комнаты',
+                      style: IconButton.styleFrom(backgroundColor: colors.error, foregroundColor: colors.onError),
+                      onPressed: () {
+                        room.leave();
+                        Navigator.pop(context);
+                      },
+                      icon: const Icon(Icons.call_end_rounded),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class VoiceTile extends StatefulWidget {
+  const VoiceTile({
+    super.key,
+    required this.user,
+    required this.name,
+    required this.own,
+    required this.room,
+    required this.moderate,
+    this.avatar,
+  });
+  final RoomMember user;
+  final String name;
+  final String? avatar;
+  final bool own;
+  final VoiceRoom? room;
+  final ValueChanged<bool> moderate;
+  @override
+  State<VoiceTile> createState() => _VoiceTileState();
+}
+
+class _VoiceTileState extends State<VoiceTile> {
+  bool expanded = false;
+  double? drag;
+
+  @override
+  Widget build(BuildContext context) {
+    final user = widget.user, room = widget.room;
+    final live = room != null && room.live;
+    final t = Theme.of(context);
+    final c = t.colorScheme;
+    final own = widget.own;
+    final muted = user.muted || user.forced || user.gain == 0;
+    final volume = drag?.round() ?? room?.volume(user) ?? 100;
+    final adjustable = live && user.slot >= 0 && (room.me?.slot ?? -1) >= 0;
+    final label = own ? 'Мой голос для других' : 'Громкость для меня';
+    final manage = live && room.me?.mayManage(user) == true;
+    final duration = MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 130);
+    Widget portrait(double level) {
+      final speaking = level > 0 && !muted;
+      return Stack(
+        alignment: Alignment.center,
+        children: [
+          AnimatedContainer(
+            duration: duration,
+            width: 54,
+            height: 54,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: speaking ? c.primary.withValues(alpha: .1 + level * .16) : Colors.transparent,
+              border: Border.all(color: speaking ? c.primary : Colors.transparent, width: 1 + level * 3),
+            ),
+            child: Center(
+              child: Avatar(title: widget.name, seed: user.id, mediaId: widget.avatar, size: 42),
+            ),
+          ),
+          if (speaking)
+            Positioned(
+              bottom: 0,
+              right: 0,
+              child: Semantics(
+                label: 'Говорит',
+                child: Container(
+                  width: 24,
+                  height: 21,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: c.primary,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: c.surface, width: 1.5),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final h in [7, 12, 9])
+                        AnimatedContainer(
+                          duration: duration,
+                          margin: const EdgeInsets.symmetric(horizontal: 1),
+                          width: 2.5,
+                          height: 3 + h * level,
+                          decoration: BoxDecoration(color: c.onPrimary, borderRadius: BorderRadius.circular(3)),
+                        ),
                     ],
                   ),
-                const SizedBox(height: 8),
-                FilledButton.icon(
-                  style: FilledButton.styleFrom(backgroundColor: colors.error, foregroundColor: colors.onError),
-                  onPressed: () {
-                    room.leave();
-                    Navigator.pop(context);
-                  },
-                  icon: const Icon(Icons.call_end_rounded),
-                  label: const Text('Выйти из комнаты'),
                 ),
-              ],
-            ],
+              ),
+            ),
+        ],
+      );
+    }
+
+    void toggle() => setState(() => expanded = !expanded);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Material(
+        color: expanded ? c.surfaceContainerHigh : c.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(20),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          children: [
+            InkWell(
+              onTap: adjustable ? toggle : null,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(8, 9, 4, 9),
+                child: Row(
+                  children: [
+                    if (live)
+                      ValueListenableBuilder<Map<String, double>>(
+                        valueListenable: room.levels,
+                        builder: (_, values, _) => portrait(values[user.id] ?? 0),
+                      )
+                    else
+                      portrait(0),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            own ? '${widget.name} (вы)' : widget.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: t.textTheme.titleSmall,
+                          ),
+                          const SizedBox(height: 3),
+                          Row(
+                            children: [
+                              Icon(
+                                muted ? Icons.mic_off_rounded : Icons.mic_rounded,
+                                size: 15,
+                                color: muted ? c.onSurfaceVariant : c.primary,
+                              ),
+                              const SizedBox(width: 4),
+                              Expanded(
+                                child: Text(
+                                  user.forced
+                                      ? 'Запрещено говорить'
+                                      : user.role == 'owner'
+                                      ? 'Создатель'
+                                      : user.role == 'admin'
+                                      ? 'Администратор'
+                                      : '@${user.username}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: t.textTheme.bodySmall?.copyWith(color: c.onSurfaceVariant),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (adjustable)
+                      IconButton(
+                        tooltip: '$label · $volume%',
+                        onPressed: toggle,
+                        icon: Icon(
+                          own
+                              ? Icons.tune_rounded
+                              : volume == 0
+                              ? Icons.volume_off_rounded
+                              : Icons.volume_up_rounded,
+                          color: expanded ? c.primary : c.onSurfaceVariant,
+                        ),
+                      ),
+                    if (manage)
+                      PopupMenuButton<bool>(
+                        tooltip: 'Управление участником',
+                        onSelected: widget.moderate,
+                        itemBuilder: (_) => [
+                          PopupMenuItem(
+                            value: false,
+                            child: Text(user.forced ? 'Разрешить говорить' : 'Запретить говорить'),
+                          ),
+                          PopupMenuItem(
+                            value: true,
+                            child: Text('Исключить из комнаты', style: TextStyle(color: c.error)),
+                          ),
+                        ],
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            if (expanded && adjustable)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(child: Text(label, style: t.textTheme.bodyMedium)),
+                        Text('$volume%', style: t.textTheme.titleSmall?.copyWith(color: c.primary)),
+                      ],
+                    ),
+                    Slider(
+                      min: 0,
+                      max: own ? 100 : 150,
+                      divisions: own ? 20 : 30,
+                      value: volume.toDouble(),
+                      semanticFormatterCallback: (v) => '$label ${v.round()}%',
+                      onChanged: (v) {
+                        setState(() => drag = v);
+                        if (!own) room.setVolume(user, v.round());
+                      },
+                      onChangeEnd: (v) {
+                        setState(() => drag = null);
+                        if (own) room.setVolume(user, v.round());
+                      },
+                    ),
+                  ],
+                ),
+              ),
           ],
         ),
       ),

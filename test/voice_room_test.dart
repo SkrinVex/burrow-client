@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:burrow/core/push/chat_sound.dart';
+import 'package:burrow/features/voice_room/room_sheet.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:burrow/core/sync/sync_engine.dart';
 import 'package:burrow/features/voice_room/room.dart';
 import 'package:burrow/features/voice_room/room_media.dart';
@@ -19,6 +22,16 @@ const _account = AccountInfo(
 );
 
 class _Audio extends Fake implements RoomMedia {
+  @override
+  void Function()? onMixError;
+  Map<String, double> mixValues = {};
+  @override
+  void mix(Map<String, double> values) {
+    mixValues = values;
+  }
+
+  @override
+  Future<Map<String, double>> levels() async => {'voice-0': .15};
   bool prepared = false;
   bool sending = false, closed = false, denied = false;
   late void Function(bool) connection;
@@ -113,6 +126,96 @@ void main() {
     socket.state();
     audio.connection(true);
   }
+
+  testWidgets('Микшер на узком экране и меню создателя', (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(320, 640);
+    addTearDown(t.view.reset);
+    await room.join();
+    socket.push({'type': 'offer', 'sdp': 'test-offer'});
+    await t.pump();
+    socket.push({
+      'type': 'state',
+      'participants': [
+        {'id': 'a', 'role': 'owner', 'username': 'alice', 'slot': 0, 'muted': true},
+        {'id': 'b', 'role': 'admin', 'username': 'bob', 'slot': 1, 'muted': false},
+      ],
+    });
+    audio.connection(true);
+    bool? kick;
+    await t.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: [
+                for (final u in room.members)
+                  VoiceTile(
+                    user: u,
+                    name: 'Длинное имя пользователя',
+                    own: u.id == 'a',
+                    room: room,
+                    moderate: (v) => kick = v,
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.pump(const Duration(milliseconds: 200));
+    await t.pump();
+    expect(room.levels.value['b'], greaterThan(0));
+    expect(find.bySemanticsLabel(RegExp('Говорит')), findsOneWidget);
+    await t.tap(find.byIcon(Icons.volume_up_rounded));
+    await t.pump();
+    expect(find.text('Громкость для меня'), findsOneWidget);
+    await t.tap(find.byType(Slider));
+    await t.pump();
+    expect(room.volume(room.members.last), 75);
+    await t.tap(find.byIcon(Icons.tune_rounded));
+    await t.pump();
+    await t.tap(find.byType(Slider).first);
+    await t.pump();
+    expect(socket.sink.commands.last, {'type': 'gain', 'gain': 50});
+    await t.tap(find.byTooltip('Управление участником'));
+    await t.pumpAndSettle();
+    expect(find.text('Исключить из комнаты'), findsOneWidget);
+    await t.tap(find.text('Запретить говорить'));
+    await t.pumpAndSettle();
+    expect(kick, isFalse);
+    room.leave();
+    await t.pumpWidget(const SizedBox());
+  });
+  testWidgets('Разреженные места, локальная громкость и собственный уровень', (t) async {
+    await room.join();
+    socket.push({'type': 'offer', 'sdp': 'test-offer'});
+    await t.pump();
+    audio.connection(true);
+    void state(int other, {bool muted = false}) => socket.push({
+      'type': 'state',
+      'participants': [
+        {'id': 'b', 'slot': 0, 'gain': 80, 'username': 'bob', 'role': 'member', 'muted': muted},
+        {'id': 'a', 'slot': 2, 'gain': 100, 'username': 'alice', 'role': 'owner', 'muted': true},
+        {'id': 'c', 'slot': other, 'gain': 100, 'username': 'carol', 'role': 'admin', 'muted': true},
+      ],
+    });
+    state(6);
+    expect(audio.mixValues, {'voice-0': .8, 'voice-5': 1.0});
+    final sent = socket.sink.commands.length;
+    room.setVolume(room.members.first, 50);
+    expect(audio.mixValues['voice-0'], .4);
+    expect(socket.sink.commands.length, sent);
+    room.setVolume(room.me!, 65);
+    expect(socket.sink.commands.last, {'type': 'gain', 'gain': 65});
+    await t.pump(const Duration(milliseconds: 220));
+    expect(room.levels.value['b'], greaterThan(0));
+    state(3, muted: true);
+    expect(audio.mixValues, {'voice-0': .4, 'voice-2': 1.0});
+    await t.pump(const Duration(milliseconds: 220));
+    expect(room.levels.value, isEmpty);
+    room.leave();
+  });
 
   test('Незащищённый сервер отклоняется до запроса микрофона и отправки токена', () async {
     const insecure = AccountInfo(

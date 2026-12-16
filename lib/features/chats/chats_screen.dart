@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../voice_room/activity.dart';
 import '../../app/theme.dart';
 import '../../app/server_features.dart';
 import '../../core/api/server_features.dart';
@@ -305,6 +306,7 @@ class _ChatTile extends ConsumerWidget {
                                   style: t.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
                                 ),
                               ),
+                              if (chat.type == 'group') VoiceActivity(chat.id),
                               if (muted)
                                 Padding(
                                   padding: const EdgeInsets.only(left: 4),

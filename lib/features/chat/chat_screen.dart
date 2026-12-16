@@ -9,6 +9,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../voice_room/activity.dart';
 import '../profile/personal.dart';
 import '../../app/server_features.dart';
 import '../../app/theme.dart';
@@ -1423,7 +1424,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                     ),
                   ),
                   actions: [
-                    if (chat?.type == 'group' && session != null && ref.watch(activeSupportsProvider(ServerFeatures.voiceRooms)))
+                    if (chat?.type == 'group' &&
+                        session != null &&
+                        ref.watch(activeSupportsProvider(ServerFeatures.voiceRooms)))
                       IconButton(
                         tooltip: 'Голосовая комната',
                         icon: const Icon(Icons.headset_rounded),
@@ -1443,6 +1446,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                 ),
           body: Column(
             children: [
+              if (!gone && chat?.type == 'group' && session != null)
+                VoiceActivity(widget.chatId, onJoin: () => openVoiceRoom(context, session, widget.chatId, title)),
               if (gone)
                 Expanded(
                   child: Center(

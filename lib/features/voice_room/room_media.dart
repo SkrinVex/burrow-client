@@ -11,6 +11,61 @@ class RoomMedia {
   bool _closed = false;
   final _gathered = Completer<void>();
 
+  final _incoming = <String, MediaStreamTrack>{};
+  final _desired = <String, double>{};
+  final _applied = <String, double>{};
+  final _busy = <String>{};
+  void mix(Map<String, double> values) {
+    if (_closed) return;
+    _desired
+      ..clear()
+      ..addAll(values);
+    for (final id in _incoming.keys) {
+      unawaited(_apply(id));
+    }
+  }
+
+  Future<void> _apply(String id) async {
+    if (!_busy.add(id)) return;
+    try {
+      while (!_closed) {
+        final level = _desired[id] ?? 1.0;
+        if ((_applied[id] ?? 1.0) == level) break;
+        await Helper.setVolume(level, _incoming[id]!);
+        _applied[id] = level;
+      }
+    } catch (_) {
+      if (!_closed) onMixError?.call();
+    } finally {
+      _busy.remove(id);
+    }
+  }
+
+  void Function()? onMixError;
+
+  Future<Map<String, double>> levels() async {
+    final pc = _peer;
+    if (pc == null || _closed) return {};
+    final reports = await pc.getStats();
+    final values = <String, double>{};
+    for (final r in reports) {
+      final v = r.values;
+      final level = double.tryParse('${v['audioLevel']}');
+      if (level == null || !level.isFinite) continue;
+      if (r.type == 'media-source') values['self'] = level;
+      if (r.type == 'inbound-rtp') {
+        final mid = int.tryParse('${v['mid']}');
+        final id = v['trackIdentifier']?.toString();
+        if (id != null && id.startsWith('voice-')) {
+          values[id] = level;
+        } else if (mid != null && mid > 0 && mid <= 7) {
+          values['voice-${mid - 1}'] = level;
+        }
+      }
+    }
+    return values;
+  }
+
   Future<void> prepare() async {
     final stream = await navigator.mediaDevices.getUserMedia({
       'audio': {'echoCancellation': true, 'noiseSuppression': true, 'autoGainControl': true},
@@ -52,6 +107,17 @@ class RoomMedia {
       throw StateError('closed');
     }
     _peer = pc;
+    pc.onTrack = (event) {
+      if (_closed || event.track.kind != 'audio') return;
+      final name = [
+        event.track.id,
+        ...event.streams.map((s) => s.id),
+      ].whereType<String>().where((s) => s.startsWith('voice-')).firstOrNull;
+      if (name == null) return;
+      _incoming[name] = event.track;
+      _applied.remove(name);
+      unawaited(_apply(name));
+    };
     pc.onConnectionState = (state) {
       if (_closed) return;
       switch (state) {

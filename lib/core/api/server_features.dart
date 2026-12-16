@@ -63,6 +63,7 @@ class ServerFeatures {
   /// Статус прослушивания голосовых сообщений.
   static const voiceListened = 'voice_listened';
 
+  static const voiceMix = 'voice_mix';
   static const voiceRooms = 'voice_rooms';
 
   /// Баны в группах и каналах: `?ban=1` при исключении, `/chats/{id}/bans`.

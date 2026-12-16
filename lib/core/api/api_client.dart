@@ -300,6 +300,14 @@ class ApiClient implements BurrowApi {
     return [for (final m in r.data!['members'] as List) Member.fromJson(m as Map<String, dynamic>)];
   });
 
+  Future<Map<String, int>> activeVoiceRooms() => _call(() async {
+    final data = (await _dio.get<Map<String, dynamic>>('/voice/active')).data!;
+    return {
+      for (final entry in data.entries)
+        if (entry.value is int && entry.value > 0 && entry.value <= 8) entry.key: entry.value as int,
+    };
+  });
+
   Future<Map<String, dynamic>> voiceRoomState(String chatId) =>
       _call(() async => (await _dio.get<Map<String, dynamic>>('/chats/${_seg(chatId)}/voice/state')).data!);
 

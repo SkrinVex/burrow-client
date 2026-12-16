@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -18,9 +19,12 @@ class RoomMember {
       displayName = cleanName(j['display_name'] as String? ?? ''),
       role = j['role'] as String,
       muted = j['muted'] != false,
+      slot = j['slot'] as int? ?? -1,
+      gain = (j['gain'] as int? ?? 100).clamp(0, 100),
       forced = j['admin_muted'] == true;
 
   final String id, username, displayName, role;
+  final int slot, gain;
   final bool muted, forced;
   String get title => displayName.isEmpty ? username : displayName;
   bool mayManage(RoomMember other) =>
@@ -54,6 +58,60 @@ class VoiceRoom extends ChangeNotifier {
   List<RoomMember> members = const [];
   String? error;
 
+  final levels = ValueNotifier<Map<String, double>>(const {});
+  final _local = <String, int>{};
+  Timer? _meter;
+  bool _sampling = false;
+  int volume(RoomMember user) => user.id == account.userId ? user.gain : _local[user.id] ?? 100;
+  String? source(RoomMember user) {
+    if (user.id == account.userId) return 'self';
+    final own = me?.slot;
+    if (own == null || own < 0 || user.slot < 0 || user.slot == own) return null;
+    return 'voice-${user.slot > own ? user.slot - 1 : user.slot}';
+  }
+
+  void setVolume(RoomMember user, int percent) {
+    if (!live || user.slot < 0 || !members.any((m) => m.id == user.id)) return;
+    if (user.id == account.userId) {
+      _send({'type': 'gain', 'gain': percent.clamp(0, 100)});
+    } else {
+      _local[user.id] = percent.clamp(0, 150);
+      _mix();
+      notifyListeners();
+    }
+  }
+
+  void _mix() {
+    final mix = <String, double>{};
+    for (final u in members) {
+      final id = source(u);
+      if (id != null && id != 'self') mix[id] = volume(u) * u.gain / 10000;
+    }
+    _media.mix(mix);
+  }
+
+  Future<void> _sample() async {
+    if (_sampling || !live) return;
+    _sampling = true;
+    try {
+      final values = await _media.levels();
+      if (!live) return;
+      final next = <String, double>{};
+      for (final u in members) {
+        if (u.muted || u.forced || u.gain == 0 || (u.id == account.userId && !micEnabled)) continue;
+        final v = values[source(u)] ?? 0;
+        final peak = v < .008 ? 0.0 : math.sqrt(v * 2.8).clamp(0.0, 1.0);
+        final level = math.max(peak, (levels.value[u.id] ?? 0) * .48);
+        if (level > .04) next[u.id] = level;
+      }
+      if (!mapEquals(next, levels.value)) levels.value = next;
+    } catch (_) {
+      if (live && levels.value.isNotEmpty) levels.value = const {};
+    } finally {
+      _sampling = false;
+    }
+  }
+
   bool get ended => phase == RoomPhase.ended;
   bool get live => phase == RoomPhase.live;
   RoomMember? get me => members.where((p) => p.id == account.userId).firstOrNull;
@@ -80,6 +138,11 @@ class VoiceRoom extends ChangeNotifier {
       leave('Для голосовой комнаты нужен защищённый адрес сервера HTTPS.');
       return;
     }
+    _media.onMixError = () {
+      if (ended) return;
+      error = 'Не удалось изменить громкость на этом устройстве.';
+      notifyListeners();
+    };
     ChatSound.instance.setRecording(this, true);
     try {
       await _media.prepare();
@@ -132,7 +195,8 @@ class VoiceRoom extends ChangeNotifier {
           } else if (self.muted && _requestedMute == null) {
             _wantsMic = false;
           }
-          _media.setSending(micEnabled);
+          _media.setSending(micEnabled && self?.gain != 0);
+          _mix();
         case 'error':
           if (_requestedMute != null) {
             _cancelMute();
@@ -164,7 +228,10 @@ class VoiceRoom extends ChangeNotifier {
   void _connection(bool connected) {
     if (ended) return;
     _deadline?.cancel();
+    _meter?.cancel();
+    levels.value = const {};
     if (connected) {
+      _meter = Timer.periodic(const Duration(milliseconds: 160), (_) => unawaited(_sample()));
       phase = RoomPhase.live;
     } else {
       phase = RoomPhase.connecting;
@@ -229,6 +296,7 @@ class VoiceRoom extends ChangeNotifier {
   void leave([String? reason]) {
     if (ended) return;
     phase = RoomPhase.ended;
+    _meter?.cancel();
     error = reason;
     _deadline?.cancel();
     _cancelMute();
@@ -244,6 +312,7 @@ class VoiceRoom extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     leave();
+    levels.dispose();
     super.dispose();
   }
 }

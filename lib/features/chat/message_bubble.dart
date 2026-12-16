@@ -70,6 +70,7 @@ class MessageBubble extends StatelessWidget {
     this.onOpenImage,
     this.myUserId,
     this.onReact,
+    this.onReactors,
     this.cache,
     this.people = const {},
     this.faces = true,
@@ -117,11 +118,12 @@ class MessageBubble extends StatelessWidget {
   final void Function(Attachment a)? onOpenImage;
   final String? myUserId;
   final void Function(String emoji, bool on)? onReact;
+  final void Function(String emoji, List<String> ids, int count)? onReactors;
 
   /// Кто есть кто в чате: user_id → (имя, аватарка). Для реакций с лицами.
   final Map<String, (String, String?)> people;
 
-  /// Сколько реакций на сообщении, пока вместо чисел показываем лица (как в Telegram).
+  /// Максимум аватарок для одного эмодзи.
   static const facesUpTo = 3;
 
   /// Показывать лица тех, кто поставил реакцию. В канале реакции анонимны — только числа.
@@ -506,9 +508,6 @@ class MessageBubble extends StatelessWidget {
     if (counts.isEmpty) return const [];
     final by = parseReactedBy(jsonDecode(message.reactedBy));
     final accent = mine ? context.burrow.linkOnBubbleOut : context.burrow.link;
-    // Пока реакций мало и известно, чьи они, — показываем лица; дальше — числа.
-    final total = counts.values.fold(0, (a, b) => a + b);
-    final faces = this.faces && total <= facesUpTo && counts.entries.every((e) => (by[e.key]?.length ?? 0) == e.value);
     return [
       const SizedBox(height: 6),
       Wrap(
@@ -518,12 +517,19 @@ class MessageBubble extends StatelessWidget {
           for (final e in counts.entries)
             Builder(
               builder: (context) {
-                final own = myUserId != null && (by[e.key]?.contains(myUserId) ?? false);
+                final ids = by[e.key] ?? const <String>[];
+                final faces = this.faces && ids.isNotEmpty && e.value <= facesUpTo && ids.length == e.value;
+                final show = this.faces && ids.isNotEmpty && onReactors != null
+                    ? () => onReactors!(e.key, ids, e.value)
+                    : null;
+                final own = myUserId != null && ids.contains(myUserId);
                 return Material(
                   color: own ? accent.withValues(alpha: 0.28) : fg.withValues(alpha: 0.08),
                   shape: StadiumBorder(side: own ? BorderSide(color: accent, width: 1.2) : BorderSide.none),
                   child: InkWell(
                     customBorder: const StadiumBorder(),
+                    onLongPress: show,
+                    onSecondaryTap: show,
                     onTap: onReact == null ? null : () => onReact!(e.key, !own),
                     child: Padding(
                       padding: EdgeInsets.fromLTRB(9, 3, faces ? 4 : 9, 3),

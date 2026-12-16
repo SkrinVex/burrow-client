@@ -73,6 +73,7 @@ class ServerFeatures {
   static const publicSearch = 'public_search';
 
   /// Удаление группы или канала целиком (создатель, админ сервера) и модерация сообщений админом сервера.
+  static const chatHistory = 'chat_history';
   static const chatDelete = 'chat_delete';
 
   /// Пересылка сообщений с атрибуцией (`forwarded_from`, `hide_forward_sender`, `forward_info`).

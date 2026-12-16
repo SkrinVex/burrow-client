@@ -82,6 +82,32 @@ void main() {
     expect(await aliceDb.select(aliceDb.messages).get(), hasLength(1));
     expect((await aliceDb.select(aliceDb.messages).getSingle()).status, MsgStatus.sent);
 
+    final a = ApiClient(apiBase: info.api, token: aliceAcc.token);
+    final b = ApiClient(apiBase: info.api, token: bobAcc.token);
+    if (await a.supports('personal_privacy')) {
+      await a.setPersonal(bobAcc.userId, nickname: 'Друг', blocked: true);
+      expect((await a.personalUsers()).single.title, 'Друг');
+      expect(await b.personalUsers(), isEmpty);
+      await a.setPersonal(bobAcc.userId, blocked: false);
+      expect((await a.personalUsers()).single.blocked, isFalse);
+    }
+    if (await a.supports('chat_history')) {
+      const timeout = Duration(seconds: 8);
+      await a.changeHistory(chat.id, remove: true, both: false);
+      await aliceDb.watchChat(aliceAcc.id, chat.id).firstWhere((row) => row == null).timeout(timeout);
+      expect(await bobDb.select(bobDb.messages).get(), hasLength(1));
+      await bob.sendText(chat.id, 'ещё одно');
+      final restored = await aliceDb
+          .watchMessages(aliceAcc.id, chat.id)
+          .firstWhere((rows) => rows.isNotEmpty)
+          .timeout(timeout);
+      expect(restored.single.chatSeq, 2);
+      await a.changeHistory(chat.id, remove: false, both: true);
+      await bobDb.watchMessages(bobAcc.id, chat.id).firstWhere((rows) => rows.isEmpty).timeout(timeout);
+      await aliceDb.watchMessages(aliceAcc.id, chat.id).firstWhere((rows) => rows.isEmpty).timeout(timeout);
+      expect(await bobDb.select(bobDb.chats).get(), isNotEmpty);
+    }
+
     await alice.dispose();
     await bob.dispose();
     await aliceDb.close();

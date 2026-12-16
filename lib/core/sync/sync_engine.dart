@@ -89,6 +89,8 @@ class SyncEngine {
   final void Function()? onSessionRevoked, onPersonalUpdated;
 
   final _lock = Lock();
+  // Не даём ответу истории, запрошенной до очистки, вернуть старые сообщения.
+  final _historyVersion = <String, int>{};
   final _uuid = const Uuid();
 
   final _state = StreamController<ConnState>.broadcast();
@@ -709,6 +711,24 @@ class SyncEngine {
           // Экраны с составом перечитают его с сервера (новый участник — с профилем).
           if (!_memberChanges.isClosed) _memberChanges.add(chatId);
         }
+      case 'chat.history_cleared':
+        final id = e.data['chat_id'] as String;
+        final through = (e.data['through'] as num).toInt();
+        _historyVersion[id] = (_historyVersion[id] ?? 0) + 1;
+        await (db.delete(db.messages)
+              ..where((m) => m.accountId.equals(_acc) & m.chatId.equals(id) & m.chatSeq.isSmallerOrEqualValue(through)))
+            .go();
+        await (db.update(db.chats)
+              ..where((c) => c.accountId.equals(_acc) & c.id.equals(id) & c.lastChatSeq.isSmallerOrEqualValue(through)))
+            .write(
+              ChatsCompanion(
+                readUpTo: Value(through),
+                lastChatSeq: Value(through),
+                unread: const Value(0),
+                unreadMentions: const Value(0),
+              ),
+            );
+        await _refreshPreview(id);
       case 'chat.deleted':
         // Группу или канал удалили целиком (создатель или администратор сервера).
         if (e.data['chat_id'] is String) await _dropChat(e.data['chat_id'] as String);
@@ -866,6 +886,7 @@ class SyncEngine {
 
   /// Чат пропал для меня: исключили, вышел, удалён.
   Future<void> _dropChat(String chatId) async {
+    _historyVersion[chatId] = (_historyVersion[chatId] ?? 0) + 1;
     final pending = await (db.select(
       db.messages,
     )..where((m) => m.accountId.equals(_acc) & m.chatId.equals(chatId) & m.status.isNotIn([MsgStatus.sent]))).get();
@@ -1703,9 +1724,11 @@ class SyncEngine {
 
   /// Догрузить историю чата (вверх по ленте).
   Future<int> loadHistory(String chatId, {int? before, int limit = 50}) async {
+    final version = _historyVersion[chatId];
     final list = await api.history(chatId, before: before, limit: limit);
     await _lock.synchronized(
       () => db.transaction(() async {
+        if (version != _historyVersion[chatId]) return;
         for (final m in list) {
           await _upsertMessage(m);
         }

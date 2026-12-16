@@ -38,6 +38,7 @@ import 'chat_menu.dart';
 import 'composer.dart';
 import 'message_info_sheet.dart';
 import 'message_bubble.dart';
+import 'middle_scroll.dart';
 import 'reactions.dart';
 
 class ChatScreen extends ConsumerStatefulWidget {
@@ -1454,150 +1455,194 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                         Positioned.fill(
                           child: _EmptyChat(type: chat.type, canPost: canPost),
                         ),
-                      ListView.builder(
+                      MiddleScroll(
                         controller: _scroll,
-                        reverse: true,
-                        padding: const EdgeInsets.fromLTRB(10, 8, 10, 12),
-                        itemCount: msgs.length + (_loadingOlder ? 1 : 0),
-                        findChildIndexCallback: (key) {
-                          if (key is ValueKey<String>) {
-                            if (key.value == 'loading_older') return _loadingOlder ? msgs.length : null;
-                            return liveKeys[key.value];
-                          }
-                          return null;
-                        },
-                        itemBuilder: (_, i) {
-                          if (i == msgs.length) {
-                            return const KeyedSubtree(
-                              key: ValueKey<String>('loading_older'),
-                              child: Padding(
-                                padding: EdgeInsets.all(12),
-                                child: Center(
-                                  child: SizedBox.square(
-                                    dimension: 22,
-                                    child: CircularProgressIndicator(strokeWidth: 2),
+                        child: ListView.builder(
+                          controller: _scroll,
+                          reverse: true,
+                          padding: const EdgeInsets.fromLTRB(10, 8, 10, 12),
+                          itemCount: msgs.length + (_loadingOlder ? 1 : 0),
+                          findChildIndexCallback: (key) {
+                            if (key is ValueKey<String>) {
+                              if (key.value == 'loading_older') return _loadingOlder ? msgs.length : null;
+                              return liveKeys[key.value];
+                            }
+                            return null;
+                          },
+                          itemBuilder: (_, i) {
+                            if (i == msgs.length) {
+                              return const KeyedSubtree(
+                                key: ValueKey<String>('loading_older'),
+                                child: Padding(
+                                  padding: EdgeInsets.all(12),
+                                  child: Center(
+                                    child: SizedBox.square(
+                                      dimension: 22,
+                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                    ),
                                   ),
                                 ),
+                              );
+                            }
+                            final m = msgs[msgs.length - 1 - i];
+                            final older = i + 1 < msgs.length ? msgs[msgs.length - 2 - i] : null;
+                            final newer = i > 0 ? msgs[msgs.length - i] : null;
+                            final mine = m.senderId == session?.userId;
+                            final original = m.replyTo == null ? null : (byId[m.replyTo] ?? _extraReplies[m.replyTo]);
+                            final replyDeleted = original?.deleted == true || deletedIds.contains(m.replyTo);
+                            final newDay = older == null || !_sameDay(older.createdAt, m.createdAt);
+                            final unreadHere = msgs.length - 1 - i == firstUnread;
+                            final nextNewDay = newer == null || !_sameDay(m.createdAt, newer.createdAt);
+                            final nextUnread = newer != null && msgs.length - i == firstUnread;
+                            final sameAsOlder =
+                                older != null && sameSenderGroup(older, m, separated: newDay || unreadHere);
+                            final sameAsNewer =
+                                newer != null && sameSenderGroup(m, newer, separated: nextNewDay || nextUnread);
+                            final isGroupIncoming = chat?.type == 'group' && !mine;
+                            final senderMember = members[m.senderId];
+                            final senderAddr = senderMember?.user.address ?? m.sender;
+                            final senderTitle = names[m.senderId] ?? displayAddress(m.sender, domain);
+                            final senderAvatarTitle =
+                                names[m.senderId] ?? displayAddress(m.sender, domain).replaceFirst('@', '');
+                            ForwardInfo? forward;
+                            if (m.forwardMetaJson != null) {
+                              try {
+                                forward = ForwardInfo.fromJson(jsonDecode(m.forwardMetaJson!) as Map<String, dynamic>);
+                              } catch (_) {}
+                            }
+                            final bubble = _SwipeToReply(
+                              key: _keys.putIfAbsent(m.clientMsgId, GlobalKey.new),
+                              enabled: !_selecting && canPost && m.id != null && !m.deleted,
+                              onReply: () => setState(() => _replyTo = m),
+                              child: MessageBubble(
+                                message: m,
+                                voiceAccount: session?.id,
+                                voiceTitle: mine
+                                    ? 'Вы'
+                                    : names[m.senderId] ??
+                                          (chat?.type == 'direct'
+                                              ? chatTitle(chat!)
+                                              : displayAddress(m.sender, domain)),
+                                voiceChat: chat == null ? '' : chatTitle(chat),
+                                showOutgoingVoiceDot:
+                                    chat?.type != 'saved' && chat?.type != 'channel' && supportsVoiceListened,
+                                cache: mediaCache,
+                                mine: mine,
+                                highlighted: _highlight == m.clientMsgId,
+                                readByPeer: m.chatSeq != null && m.chatSeq! <= (chat?.peerReadUpTo ?? 0),
+                                // В канале реакции анонимны, как в Telegram: числа без лиц.
+                                faces: chat?.type != 'channel',
+                                // В группе имя автора — только у первого сообщения пачки; в канале — имя не нужно.
+                                senderName: isGroupIncoming && !m.deleted && !sameAsOlder ? senderTitle : null,
+                                senderTag: isGroupIncoming && !m.deleted && !sameAsOlder
+                                    ? members[m.senderId]?.tag
+                                    : null,
+                                senderTagColor: isGroupIncoming && !m.deleted && !sameAsOlder
+                                    ? (members[m.senderId]?.tagColor ?? '')
+                                    : '',
+                                showAvatarSlot: isGroupIncoming,
+                                showAvatar: isGroupIncoming && !m.deleted && !sameAsNewer,
+                                senderAvatarTitle: senderAvatarTitle,
+                                senderAvatarMedia: senderMember?.user.avatarMedia,
+                                onSenderTap: isGroupIncoming && !m.deleted ? () => _showProfile(senderAddr) : null,
+                                hasTail: !sameAsNewer,
+                                forward: forward,
+                                onForwardTap:
+                                    forward != null &&
+                                        (forward.chatId.isNotEmpty ||
+                                            forward.chatPublicName.isNotEmpty ||
+                                            forward.senderAddress.isNotEmpty)
+                                    ? () => _onForwardTap(forward!)
+                                    : null,
+                                selecting: _selecting,
+                                selected: _selected.contains(m.clientMsgId),
+                                onSelectToggle: m.deleted
+                                    ? null
+                                    : () => setState(() {
+                                        if (_selected.contains(m.clientMsgId)) {
+                                          _selected.remove(m.clientMsgId);
+                                        } else {
+                                          _selected.add(m.clientMsgId);
+                                        }
+                                      }),
+                                reply: m.replyTo == null
+                                    ? null
+                                    : ReplyPreview(
+                                        author: replyDeleted || original == null
+                                            ? 'Сообщение'
+                                            : _author(original, names, chat, myId, domain),
+                                        text: replyDeleted ? 'Сообщение удалено' : ReplyPreview.snippet(original),
+                                      ),
+                                onReplyTap: replyDeleted ? null : () => _jumpTo(msgs, m.replyTo!),
+                                onActions: m.deleted ? null : () => _actions(m, chat),
+                                onOpenImage: (a) => _openPhotoGallery(
+                                  m,
+                                  a,
+                                  senderNameOf: (msg) => _author(msg, names, chat, myId, domain),
+                                ),
+                                myUserId: myId,
+                                people: {
+                                  for (final e in members.entries) e.key: (names[e.key]!, e.value.user.avatarMedia),
+                                  if (me != null) me.id: (me.title, me.avatarMedia),
+                                  if (chat?.type == 'direct' && chat?.peerId != null)
+                                    chat!.peerId!: (chat.peerName ?? '', chat.peerAvatar),
+                                },
+                                onReact: (e, on) => _react(m, e, on),
+                                onReactors: (emoji, ids, count) async {
+                                  final address = await showModalBottomSheet<String>(
+                                    context: context,
+                                    showDragHandle: true,
+                                    builder: (ctx) => SafeArea(
+                                      child: ListView.builder(
+                                        shrinkWrap: true,
+                                        itemCount: ids.length + 1,
+                                        itemBuilder: (_, i) {
+                                          if (i == 0) {
+                                            return ListTile(
+                                              title: Text('$emoji  $count'),
+                                              subtitle: count > ids.length
+                                                  ? Text('Показаны первые ${ids.length}')
+                                                  : null,
+                                            );
+                                          }
+                                          final id = ids[i - 1];
+                                          final u = id == myId ? me : members[id]?.user;
+                                          final addr = u?.address ?? (id == chat?.peerId ? chat?.peerAddress : null);
+                                          final name =
+                                              names[id] ?? u?.title ?? (id == chat?.peerId ? title : 'Участник');
+                                          return ListTile(
+                                            leading: Avatar(
+                                              title: name,
+                                              mediaId: u?.avatarMedia ?? (id == chat?.peerId ? chat?.peerAvatar : null),
+                                              seed: id,
+                                              size: 40,
+                                            ),
+                                            title: Text(name),
+                                            subtitle: addr == null ? null : Text(displayAddress(addr, domain)),
+                                            onTap: addr == null ? null : () => Navigator.pop(ctx, addr),
+                                          );
+                                        },
+                                      ),
+                                    ),
+                                  );
+                                  if (mounted && address != null) _showProfile(address);
+                                },
+                                onMention: _showProfile,
+                                onRetry: () => engine?.retry(m.clientMsgId),
                               ),
                             );
-                          }
-                          final m = msgs[msgs.length - 1 - i];
-                          final older = i + 1 < msgs.length ? msgs[msgs.length - 2 - i] : null;
-                          final newer = i > 0 ? msgs[msgs.length - i] : null;
-                          final mine = m.senderId == session?.userId;
-                          final original = m.replyTo == null ? null : (byId[m.replyTo] ?? _extraReplies[m.replyTo]);
-                          final replyDeleted = original?.deleted == true || deletedIds.contains(m.replyTo);
-                          final newDay = older == null || !_sameDay(older.createdAt, m.createdAt);
-                          final unreadHere = msgs.length - 1 - i == firstUnread;
-                          final nextNewDay = newer == null || !_sameDay(m.createdAt, newer.createdAt);
-                          final nextUnread = newer != null && msgs.length - i == firstUnread;
-                          final sameAsOlder =
-                              older != null && sameSenderGroup(older, m, separated: newDay || unreadHere);
-                          final sameAsNewer =
-                              newer != null && sameSenderGroup(m, newer, separated: nextNewDay || nextUnread);
-                          final isGroupIncoming = chat?.type == 'group' && !mine;
-                          final senderMember = members[m.senderId];
-                          final senderAddr = senderMember?.user.address ?? m.sender;
-                          final senderTitle = names[m.senderId] ?? displayAddress(m.sender, domain);
-                          final senderAvatarTitle =
-                              names[m.senderId] ?? displayAddress(m.sender, domain).replaceFirst('@', '');
-                          ForwardInfo? forward;
-                          if (m.forwardMetaJson != null) {
-                            try {
-                              forward = ForwardInfo.fromJson(jsonDecode(m.forwardMetaJson!) as Map<String, dynamic>);
-                            } catch (_) {}
-                          }
-                          final bubble = _SwipeToReply(
-                            key: _keys.putIfAbsent(m.clientMsgId, GlobalKey.new),
-                            enabled: !_selecting && canPost && m.id != null && !m.deleted,
-                            onReply: () => setState(() => _replyTo = m),
-                            child: MessageBubble(
-                              message: m,
-                              voiceAccount: session?.id,
-                              voiceTitle: mine
-                                  ? 'Вы'
-                                  : names[m.senderId] ??
-                                        (chat?.type == 'direct' ? chatTitle(chat!) : displayAddress(m.sender, domain)),
-                              voiceChat: chat == null ? '' : chatTitle(chat),
-                              showOutgoingVoiceDot:
-                                  chat?.type != 'saved' && chat?.type != 'channel' && supportsVoiceListened,
-                              cache: mediaCache,
-                              mine: mine,
-                              highlighted: _highlight == m.clientMsgId,
-                              readByPeer: m.chatSeq != null && m.chatSeq! <= (chat?.peerReadUpTo ?? 0),
-                              // В канале реакции анонимны, как в Telegram: числа без лиц.
-                              faces: chat?.type != 'channel',
-                              // В группе имя автора — только у первого сообщения пачки; в канале — имя не нужно.
-                              senderName: isGroupIncoming && !m.deleted && !sameAsOlder ? senderTitle : null,
-                              senderTag: isGroupIncoming && !m.deleted && !sameAsOlder
-                                  ? members[m.senderId]?.tag
-                                  : null,
-                              senderTagColor: isGroupIncoming && !m.deleted && !sameAsOlder
-                                  ? (members[m.senderId]?.tagColor ?? '')
-                                  : '',
-                              showAvatarSlot: isGroupIncoming,
-                              showAvatar: isGroupIncoming && !m.deleted && !sameAsNewer,
-                              senderAvatarTitle: senderAvatarTitle,
-                              senderAvatarMedia: senderMember?.user.avatarMedia,
-                              onSenderTap: isGroupIncoming && !m.deleted ? () => _showProfile(senderAddr) : null,
-                              hasTail: !sameAsNewer,
-                              forward: forward,
-                              onForwardTap:
-                                  forward != null &&
-                                      (forward.chatId.isNotEmpty ||
-                                          forward.chatPublicName.isNotEmpty ||
-                                          forward.senderAddress.isNotEmpty)
-                                  ? () => _onForwardTap(forward!)
-                                  : null,
-                              selecting: _selecting,
-                              selected: _selected.contains(m.clientMsgId),
-                              onSelectToggle: m.deleted
-                                  ? null
-                                  : () => setState(() {
-                                      if (_selected.contains(m.clientMsgId)) {
-                                        _selected.remove(m.clientMsgId);
-                                      } else {
-                                        _selected.add(m.clientMsgId);
-                                      }
-                                    }),
-                              reply: m.replyTo == null
-                                  ? null
-                                  : ReplyPreview(
-                                      author: replyDeleted || original == null
-                                          ? 'Сообщение'
-                                          : _author(original, names, chat, myId, domain),
-                                      text: replyDeleted ? 'Сообщение удалено' : ReplyPreview.snippet(original),
-                                    ),
-                              onReplyTap: replyDeleted ? null : () => _jumpTo(msgs, m.replyTo!),
-                              onActions: m.deleted ? null : () => _actions(m, chat),
-                              onOpenImage: (a) => _openPhotoGallery(
-                                m,
-                                a,
-                                senderNameOf: (msg) => _author(msg, names, chat, myId, domain),
-                              ),
-                              myUserId: myId,
-                              people: {
-                                for (final e in members.entries) e.key: (names[e.key]!, e.value.user.avatarMedia),
-                                if (me != null) me.id: (me.title, me.avatarMedia),
-                                if (chat?.type == 'direct' && chat?.peerId != null)
-                                  chat!.peerId!: (chat.peerName ?? '', chat.peerAvatar),
-                              },
-                              onReact: (e, on) => _react(m, e, on),
-                              onMention: _showProfile,
-                              onRetry: () => engine?.retry(m.clientMsgId),
-                            ),
-                          );
-                          final itemWidget = !newDay && !unreadHere
-                              ? bubble
-                              : Column(
-                                  children: [
-                                    if (newDay) _DayPill(m.createdAt),
-                                    if (unreadHere) _UnreadDivider(key: _unreadKey),
-                                    bubble,
-                                  ],
-                                );
-                          return KeyedSubtree(key: ValueKey<String>('item:${m.clientMsgId}'), child: itemWidget);
-                        },
+                            final itemWidget = !newDay && !unreadHere
+                                ? bubble
+                                : Column(
+                                    children: [
+                                      if (newDay) _DayPill(m.createdAt),
+                                      if (unreadHere) _UnreadDivider(key: _unreadKey),
+                                      bubble,
+                                    ],
+                                  );
+                            return KeyedSubtree(key: ValueKey<String>('item:${m.clientMsgId}'), child: itemWidget);
+                          },
+                        ),
                       ),
                       if (_farFromBottom)
                         Positioned(

@@ -28,13 +28,19 @@ MessageRow _row() => MessageRow(
 );
 
 void main() {
-  Future<void> pump(WidgetTester t, {required bool faces}) => t.pumpWidget(
+  Future<void> pump(
+    WidgetTester t, {
+    required bool faces,
+    MessageRow? row,
+    void Function(String, List<String>, int)? show,
+  }) => t.pumpWidget(
     ProviderScope(
       child: MaterialApp(
         theme: burrowDarkTheme,
         home: Scaffold(
           body: MessageBubble(
-            message: _row(),
+            message: row ?? _row(),
+            onReactors: show,
             mine: false,
             readByPeer: false,
             myUserId: 'me',
@@ -58,5 +64,22 @@ void main() {
     expect(find.text('👍 1'), findsNothing);
     expect(find.text('👍'), findsOneWidget);
     expect(find.byType(Avatar), findsOneWidget);
+  });
+  testWidgets('Лица считаются для каждого эмодзи, удержание открывает выбранный список', (t) async {
+    List<String>? selected;
+    await pump(
+      t,
+      faces: true,
+      row: _row().copyWith(
+        reactions: '{"👍":2,"🔥":1,"💛":1,"💯":4}',
+        reactedBy: '{"👍":["me","u"],"🔥":["u"],"💛":["u"],"💯":["a","b","c","d"]}',
+      ),
+      show: (_, ids, _) => selected = ids,
+    );
+    expect(find.byType(Avatar), findsNWidgets(4));
+    expect(find.text('💯 4'), findsOneWidget);
+    await t.longPress(find.text('👍'));
+    await t.pumpAndSettle();
+    expect(selected, ['me', 'u']);
   });
 }

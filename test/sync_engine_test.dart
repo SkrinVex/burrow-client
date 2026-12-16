@@ -585,6 +585,18 @@ void main() {
     expect(await rows(), isEmpty);
   });
 
+  test('Очистка убирает историю и превью, последующее сообщение остаётся', () async {
+    await engine.applyEvents([
+      api.push('message.new', api.msgJson('first', peer, 'старое')),
+      api.push('chat.history_cleared', {'chat_id': chatId, 'through': 1}),
+    ]);
+    expect(await rows(), isEmpty);
+    final chat = await db.select(db.chats).getSingle();
+    expect(chat.lastText, isEmpty);
+    expect(chat.unread, 0);
+    await engine.applyEvents([api.push('message.new', api.msgJson('second', peer, 'новое'))]);
+    expect((await rows()).single.chatSeq, 2);
+  });
   test('chat.deleted: группу удалили целиком — чат, сообщения и черновик исчезают', () async {
     await engine.applyEvents([api.push('message.new', api.msgJson('a', peer, 'привет'))]);
     expect(await db.select(db.chats).get(), hasLength(1));

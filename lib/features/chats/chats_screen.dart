@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
 import '../../app/theme.dart';
+import '../../app/server_features.dart';
+import '../../core/api/server_features.dart';
 import '../../core/api/models.dart';
 import '../../core/db/database.dart';
 import '../../core/sync/sync_engine.dart';
@@ -392,7 +394,69 @@ class _ChatTile extends ConsumerWidget {
     return DateFormat('dd.MM.yy').format(d);
   }
 
+  Future<bool?> _confirmHistory(BuildContext context, String action) async {
+    final leave = action == 'leave';
+    final remove = action == 'remove';
+    final channel = chat.type == 'channel';
+    final direct = chat.type == 'direct';
+    final title = leave
+        ? (channel ? 'Покинуть канал' : 'Выйти из группы')
+        : remove
+        ? 'Удалить чат'
+        : 'Очистить историю';
+    var both = false;
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialog) => AlertDialog(
+          title: Text('$title?'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(chatTitle(chat), style: Theme.of(ctx).textTheme.titleMedium),
+                const SizedBox(height: 10),
+                Text(
+                  leave
+                      ? 'Чат исчезнет из списка. Чтобы вернуться, потребуется снова вступить.'
+                      : remove
+                      ? (both
+                            ? 'Чат и вся переписка исчезнут у вас и собеседника.'
+                            : 'Чат и история исчезнут на всех ваших устройствах. Новое сообщение вернёт чат без старой переписки.')
+                      : (both
+                            ? 'История исчезнет у обоих. Сам чат останется.'
+                            : 'История исчезнет на всех ваших устройствах. Сам чат останется.'),
+                ),
+                if (direct)
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    title: const Text('Также у собеседника'),
+                    value: both,
+                    onChanged: (v) => setDialog(() => both = v ?? false),
+                  ),
+                if (!leave) const Text('Отменить это действие нельзя.'),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, both),
+              child: Text(
+                both ? (remove ? 'Удалить у обоих' : 'Очистить у обоих') : title,
+                style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _menu(BuildContext context, WidgetRef ref) async {
+    final history = ref.read(activeSupportsProvider(ServerFeatures.chatHistory));
     final api = ref.read(apiProvider);
     if (api == null) return;
     final muted = isChatMuted(chat.mutedUntil, DateTime.now().millisecondsSinceEpoch);
@@ -427,6 +491,26 @@ class _ChatTile extends ConsumerWidget {
                 title: const Text('Прочитать'),
                 onTap: () => Navigator.pop(context, 'read'),
               ),
+            if (history)
+              ListTile(
+                leading: const Icon(Icons.cleaning_services_outlined),
+                title: const Text('Очистить историю'),
+                onTap: () => Navigator.pop(context, 'clear'),
+              ),
+            if (history && chat.type == 'direct')
+              ListTile(
+                leading: const Icon(Icons.delete_outline),
+                textColor: Theme.of(context).colorScheme.error,
+                title: const Text('Удалить чат'),
+                onTap: () => Navigator.pop(context, 'remove'),
+              ),
+            if ((chat.type == 'group' || chat.type == 'channel') && chat.role != 'owner')
+              ListTile(
+                leading: const Icon(Icons.logout_rounded),
+                textColor: Theme.of(context).colorScheme.error,
+                title: Text(chat.type == 'channel' ? 'Покинуть канал' : 'Выйти из группы'),
+                onTap: () => Navigator.pop(context, 'leave'),
+              ),
           ],
         ),
       ),
@@ -434,6 +518,23 @@ class _ChatTile extends ConsumerWidget {
     if (!context.mounted || api != ref.read(apiProvider)) return;
     try {
       switch (action) {
+        case 'clear':
+        case 'remove':
+        case 'leave':
+          final both = await _confirmHistory(context, action!);
+          if (both == null || !context.mounted || api != ref.read(apiProvider)) return;
+          if (action == 'leave') {
+            await api.removeMember(chat.id);
+          } else {
+            await api.changeHistory(chat.id, remove: action == 'remove', both: both);
+          }
+          if (context.mounted && api == ref.read(apiProvider)) {
+            try {
+              await ref.read(engineProvider)?.catchUp();
+            } catch (_) {
+              /* Событие также придёт при восстановлении связи. */
+            }
+          }
         case 'order':
           final order = await showModalBottomSheet<List<String>>(
             context: context,

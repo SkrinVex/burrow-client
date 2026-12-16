@@ -247,8 +247,11 @@ class UpdateBanner extends ConsumerWidget {
           : Padding(
               padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
               child: Material(
-                color: c.secondaryContainer,
-                borderRadius: BorderRadius.circular(18),
+                color: c.surfaceContainer,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                  side: BorderSide(color: c.outlineVariant),
+                ),
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
                   child: Column(
@@ -256,7 +259,11 @@ class UpdateBanner extends ConsumerWidget {
                     children: [
                       Row(
                         children: [
-                          Icon(Icons.system_update_rounded, color: c.onSecondaryContainer),
+                          CircleAvatar(
+                            radius: 21,
+                            backgroundColor: c.primary.withValues(alpha: .14),
+                            child: Icon(Icons.system_update_rounded, color: c.primary),
+                          ),
                           const SizedBox(width: 12),
                           Expanded(
                             child: Column(
@@ -265,14 +272,14 @@ class UpdateBanner extends ConsumerWidget {
                                 Text(
                                   'Доступна версия ${update.version}',
                                   style: t.textTheme.titleSmall?.copyWith(
-                                    color: c.onSecondaryContainer,
+                                    color: c.onSurface,
                                     fontWeight: FontWeight.w700,
                                   ),
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
                                   'У вас $appVersion',
-                                  style: t.textTheme.bodySmall?.copyWith(color: c.onSecondaryContainer),
+                                  style: t.textTheme.bodySmall?.copyWith(color: c.onSurfaceVariant),
                                 ),
                               ],
                             ),

@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show kReleaseMode, visibleForTesting;
 
 import '../app_version.dart';
+import '../auth/qr_login.dart';
 import 'models.dart';
 import 'server_features.dart';
 import '../text/links.dart' show containsWholeLink;
@@ -190,6 +191,28 @@ class ApiClient implements BurrowApi {
     return ApiException(e.response?.statusCode ?? 0, 'network', fallback ?? 'Нет связи с сервером');
   }
 
+  // Данные входа ни при каких перенаправлениях не покидают выбранный сервер.
+  Future<Map<String, dynamic>?> _qrPost(String path, Map<String, String> data) => _call(() async {
+    final res = await _dio.post<Map<String, dynamic>>(path, data: data, options: Options(followRedirects: false));
+    return res.data;
+  });
+  Future<LoginChallenge> startQR(String platform) async =>
+      LoginChallenge.fromJson((await _qrPost('/auth/qr/start', {'platform': platform}))!);
+  Future<LoginResult?> pollQR(LoginChallenge qr) async {
+    final json = await _qrPost('/auth/qr/poll', qr.proof());
+    return json == null ? null : LoginResult.parse(json);
+  }
+
+  Future<void> cancelQR(LoginChallenge qr) async {
+    await _qrPost('/auth/qr/cancel', qr.proof());
+  }
+
+  Future<LoginPreview> inspectQR(String scan) async =>
+      LoginPreview.fromJson((await _qrPost('/me/qr/inspect', {'scan': scan}))!);
+  Future<void> approveQR(String scan, String check) async {
+    await _qrPost('/me/qr/approve', {'scan': scan, 'check': check});
+  }
+
   Future<LoginResult> login(String username, String password, {String device = 'Burrow', String platform = ''}) =>
       _call(() async {
         final r = await _dio.post<Map<String, dynamic>>(
@@ -276,6 +299,9 @@ class ApiClient implements BurrowApi {
     final r = await _dio.get<Map<String, dynamic>>('/chats/${_seg(chatId)}/members', queryParameters: {'limit': limit});
     return [for (final m in r.data!['members'] as List) Member.fromJson(m as Map<String, dynamic>)];
   });
+
+  Future<Map<String, dynamic>> voiceRoomState(String chatId) =>
+      _call(() async => (await _dio.get<Map<String, dynamic>>('/chats/${_seg(chatId)}/voice/state')).data!);
 
   Future<Chat> addMembers(String chatId, List<String> usernames) => _call(() async {
     final r = await _dio.post<Map<String, dynamic>>('/chats/${_seg(chatId)}/members', data: {'usernames': usernames});

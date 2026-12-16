@@ -93,7 +93,7 @@ class PublicSearchResults extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (loading) const LinearProgressIndicator(),
+        if (loading) SearchProgress(label: q.isEmpty ? "Загружаем каналы…" : "Ищем…"),
         if (local.isNotEmpty)
           _Section(
             title: 'Мои чаты',
@@ -255,6 +255,56 @@ class _FoundTile extends StatelessWidget {
         overflow: TextOverflow.ellipsis,
       ),
       trailing: c.isMember ? Text('вы здесь', style: TextStyle(color: t.colorScheme.primary, fontSize: 12)) : null,
+    );
+  }
+}
+
+class SearchProgress extends StatelessWidget {
+  const SearchProgress({super.key, this.label = 'Ищем…'});
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final c = t.colorScheme;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        child: Material(
+          color: c.surfaceContainer,
+          shape: StadiumBorder(side: BorderSide(color: c.outlineVariant)),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 18, 10),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox.square(
+                  dimension: 28,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      Positioned.fill(
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.5,
+                          strokeCap: StrokeCap.round,
+                          backgroundColor: c.primary.withValues(alpha: .13),
+                          color: c.primary,
+                          value: MediaQuery.disableAnimationsOf(context) ? 0.7 : null,
+                        ),
+                      ),
+                      Icon(Icons.search_rounded, color: c.primary, size: 17),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Flexible(
+                  child: Text(label, style: t.textTheme.labelLarge?.copyWith(color: c.onSurface)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

@@ -75,6 +75,12 @@ set_target_properties(${BINARY_NAME}
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
+# Both libraries are installed in bundle/lib. The executable's RUNPATH
+# does not resolve transitive dependencies of a plugin.
+if(TARGET flutter_webrtc_plugin)
+  set_property(TARGET flutter_webrtc_plugin PROPERTY INSTALL_RPATH "$ORIGIN")
+endif()
+
 
 # === Installation ===
 # By default, "installing" just makes a relocatable bundle in the build

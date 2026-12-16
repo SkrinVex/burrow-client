@@ -12,6 +12,8 @@ import '../../app/providers.dart';
 import '../profile/personal.dart';
 import '../../app/server_features.dart';
 import '../../app/theme.dart';
+import '../../app/appearance.dart';
+import '../settings/wallpaper.dart';
 import '../../core/push/notifications.dart';
 import '../../core/api/models.dart';
 import '../../core/api/server_features.dart';
@@ -33,6 +35,7 @@ import '../chats/chats_screen.dart';
 import '../forward/chat_picker_sheet.dart';
 import '../media/media_gallery.dart' show openGallery;
 import '../reports/report_sheet.dart';
+import '../voice_room/room_sheet.dart';
 import 'attachments.dart' show AttachmentSaveMenuSection, saveAllAttachments, saveAttachment;
 import 'chat_menu.dart';
 import 'composer.dart';
@@ -622,7 +625,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   void _react(MessageRow m, String emoji, bool on) {
     final engine = ref.read(engineProvider);
     if (engine == null || m.id == null) return;
-    _run(() => engine.react(m.id!, emoji, on: on));
+    final account = ref.read(sessionProvider).value?.id;
+    _run(() async {
+      await engine.react(m.id!, emoji, on: on);
+      if (on && mounted && account != null && ref.read(sessionProvider).value?.id == account) {
+        try {
+          await ref.read(preferencesProvider(account).notifier).update((p) => p.withReaction(emoji));
+        } catch (e) {
+          debugPrint('recent reaction: $e');
+        }
+      }
+    });
   }
 
   Future<void> _actions(MessageRow m, ChatRow? chat) async {
@@ -677,6 +690,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                   if (sent)
                     ReactionPickerBar(
                       selected: mineReactions,
+                      recent: ref.read(preferencesProvider(ref.read(sessionProvider).value?.id ?? "")).recent,
                       expanded: expandedReactions,
                       onToggleExpand: () => setSheetState(() => expandedReactions = !expandedReactions),
                       onPick: (e) => Navigator.pop(context, 'react:$e'),
@@ -1064,6 +1078,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final api = ref.read(apiProvider);
     if (action == null || api == null || !mounted) return;
     switch (action) {
+      case ChangeWallpaper():
+        await editWallpaper(context, ref, chat: widget.chatId);
       case OpenInfo():
         _openInfo(chat);
       case Mute(:final until):
@@ -1407,6 +1423,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                     ),
                   ),
                   actions: [
+                    if (chat?.type == 'group' && session != null && ref.watch(activeSupportsProvider(ServerFeatures.voiceRooms)))
+                      IconButton(
+                        tooltip: 'Голосовая комната',
+                        icon: const Icon(Icons.headset_rounded),
+                        onPressed: () => openVoiceRoom(context, session, widget.chatId, title),
+                      ),
                     if (chat != null && chat.type != 'saved')
                       IconButton(
                         tooltip: switch (chat.type) {
@@ -1440,6 +1462,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                 Expanded(
                   child: Stack(
                     children: [
+                      Positioned.fill(
+                        child: ChatWallpaper(chat: widget.chatId, scroll: _scroll),
+                      ),
                       // Заготовка переписки, пока чат открывается; растворяется, когда пришли сообщения.
                       Positioned.fill(
                         child: IgnorePointer(

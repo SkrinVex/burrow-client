@@ -9,6 +9,10 @@ sealed class ChatAction {
   const ChatAction();
 }
 
+class ChangeWallpaper extends ChatAction {
+  const ChangeWallpaper();
+}
+
 class OpenInfo extends ChatAction {
   const OpenInfo();
 }
@@ -172,6 +176,11 @@ class _ChatMenuState extends State<_ChatMenu> {
               clipBehavior: Clip.antiAlias,
               child: Column(
                 children: [
+                  ListTile(
+                    leading: const Icon(Icons.wallpaper_rounded),
+                    title: const Text('Фон чата'),
+                    onTap: () => done(const ChangeWallpaper()),
+                  ),
                   if (widget.address != null)
                     ListTile(
                       leading: const Icon(Icons.alternate_email_rounded),

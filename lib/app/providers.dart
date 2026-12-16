@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import '../core/api/api_client.dart';
 import '../core/api/server_features.dart';
 import 'server_features.dart';
+import 'appearance.dart';
 import '../core/api/models.dart';
 import '../core/app_version.dart';
 import '../core/auth/session_store.dart';
@@ -52,6 +53,8 @@ class SessionNotifier extends AsyncNotifier<Sessions> {
     final res = await ApiClient(apiBase: server.api).login(username, password, device: _device, platform: _platform);
     await _activate(server, res);
   }
+
+  Future<void> completeQRLogin(ServerInfo server, LoginResult result) => _activate(server, result);
 
   /// Второй шаг входа: код из приложения-аутентификатора или код восстановления.
   Future<void> loginTwoFactor(ServerInfo server, String ticket, String code) async {
@@ -172,6 +175,13 @@ class SessionNotifier extends AsyncNotifier<Sessions> {
     final next = Sessions(rest, now.activeId == s.id ? (rest.isEmpty ? null : rest.last.id) : now.activeId);
     await ref.read(sessionStoreProvider).saveAll(next);
     state = AsyncData(next);
+    try {
+      await ref.read(preferencesProvider(s.id).notifier).wipe();
+    } catch (e) {
+      debugPrint('wipe appearance: $e');
+    } finally {
+      ref.invalidate(preferencesProvider(s.id));
+    }
     try {
       await ref.read(databaseProvider).wipeAccount(s.id);
       await MediaCache.wipe(s.id);

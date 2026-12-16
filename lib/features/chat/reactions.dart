@@ -72,11 +72,13 @@ class ReactionPickerBar extends StatelessWidget {
   const ReactionPickerBar({
     super.key,
     required this.selected,
+    this.recent = const [],
     required this.expanded,
     required this.onToggleExpand,
     required this.onPick,
   });
 
+  final List<String> recent;
   final Set<String> selected;
   final bool expanded;
   final VoidCallback onToggleExpand;
@@ -97,11 +99,12 @@ class ReactionPickerBar extends StatelessWidget {
     }
 
     if (!expanded) {
-      final strip = [
+      final strip = {
+        ...recent,
         ...quickReactions,
         for (final e in selected)
           if (!quickReactions.contains(e)) e,
-      ];
+      };
       return Padding(
         padding: const EdgeInsets.only(bottom: 8),
         child: Row(
@@ -144,7 +147,13 @@ class ReactionPickerBar extends StatelessWidget {
             child: SingleChildScrollView(
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: Wrap(spacing: 4, runSpacing: 4, children: [for (final e in allReactions) button(e)]),
+                child: Wrap(
+                  spacing: 4,
+                  runSpacing: 4,
+                  children: [
+                    for (final e in {...recent, ...allReactions}) button(e),
+                  ],
+                ),
               ),
             ),
           ),

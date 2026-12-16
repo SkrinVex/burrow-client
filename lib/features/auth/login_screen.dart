@@ -11,6 +11,7 @@ import '../../widgets/panel.dart';
 import '../../widgets/password_field.dart';
 import '../../widgets/pill_switch.dart';
 import 'two_factor_code.dart';
+import 'qr_login_dialog.dart';
 
 /// Шаг 2: вход или регистрация на найденном сервере.
 class LoginScreen extends ConsumerStatefulWidget {
@@ -43,6 +44,32 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   bool get _canRegister => widget.server.registration != 'closed';
   bool get _needsInvite => widget.server.registration == 'invite_only';
+
+  Future<void> _qr() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final res = await showDialog<Object>(
+        context: context,
+        builder: (_) => QrLoginDialog(server: widget.server),
+      );
+      if (!mounted) return;
+      if (res is TwoFactorRequired) {
+        _askCode(res.ticket, username: '');
+        return;
+      }
+      if (res is LoginResult) {
+        await ref.read(sessionsProvider.notifier).completeQRLogin(widget.server, res);
+        if (mounted) context.go('/');
+      }
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Не удалось сохранить вход. Попробуйте ещё раз.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   Future<void> _submit() async {
     setState(() {
@@ -243,6 +270,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                     : Text(_register ? 'Создать аккаунт' : 'Войти'),
                               ),
                               if (!_register) ...[
+                                if (widget.server.qrLogin && widget.server.api.startsWith('https://')) ...[
+                                  const SizedBox(height: 10),
+                                  OutlinedButton.icon(
+                                    onPressed: _busy ? null : _qr,
+                                    icon: const Icon(Icons.qr_code_rounded),
+                                    label: const Text('Войти по QR-коду'),
+                                  ),
+                                ],
                                 const SizedBox(height: 4),
                                 TextButton(onPressed: _busy ? null : _forgot, child: const Text('Забыли пароль?')),
                               ],

@@ -2,6 +2,11 @@ allprojects {
     repositories {
         google()
         mavenCentral()
+        // AudioSwitch is a transitive Android dependency of flutter_webrtc.
+        maven {
+            url = uri("https://jitpack.io")
+            content { includeModule("com.github.davidliu", "audioswitch") }
+        }
     }
 }
 

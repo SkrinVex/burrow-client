@@ -122,7 +122,9 @@ class _UpdateActionsState extends State<UpdateActions> with WidgetsBindingObserv
   Widget build(BuildContext context) {
     final official = widget.url.toLowerCase().replaceFirst(RegExp(r'/+$'), '') == defaultDownloadUrl.toLowerCase();
     final direct = official && widget.directUpdates && _target != null;
-    final pageLabel = official ? 'Страница последнего релиза' : 'Скачать обновление';
+    final pageLabel = official
+        ? (widget.onDismiss == null ? 'Страница последнего релиза' : 'Открыть релиз')
+        : 'Скачать обновление';
     final release = _ready;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

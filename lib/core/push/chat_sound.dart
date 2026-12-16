@@ -16,6 +16,8 @@ class ChatSound {
   AudioPlayer? _player;
   bool _busy = false;
 
+  bool get recording => _recorders.isNotEmpty;
+
   void setRecording(Object owner, bool recording) {
     if (recording) {
       _recorders.add(owner);

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
 import '../profile/personal.dart';
+import '../links/qr_scanner_screen.dart';
 import '../../core/api/server_features.dart';
 import '../../app/server_features.dart';
 import '../../core/app_version.dart';
@@ -20,6 +21,8 @@ import '../../widgets/burrow_logo.dart';
 import '../../widgets/panel.dart';
 import '../../widgets/pill_switch.dart';
 import 'about.dart';
+import 'appearance_screen.dart';
+import 'wallpaper.dart';
 import 'accounts.dart';
 import 'push_settings.dart';
 
@@ -78,6 +81,27 @@ class SettingsScreen extends ConsumerWidget {
                 onChanged: ref.read(themeModeProvider.notifier).set,
               ),
             ),
+            const SizedBox(height: 8),
+            Panel(
+              padding: EdgeInsets.zero,
+              child: Column(
+                children: [
+                  ListTile(
+                    leading: const Icon(Icons.palette_outlined),
+                    title: const Text('Палитра и пузыри'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () =>
+                        Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const AppearanceScreen())),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.wallpaper_rounded),
+                    title: const Text('Фон всех чатов'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => editWallpaper(context, ref),
+                  ),
+                ],
+              ),
+            ),
             if (ref.watch(activeSupportsProvider(ServerFeatures.personalPrivacy))) ...[
               const SectionLabel('Приватность'),
               const PrivacyPanel(),
@@ -87,6 +111,23 @@ class SettingsScreen extends ConsumerWidget {
             const _NotifySettings(),
             if (ref.watch(activeSupportsProvider('two_factor'))) ...[
               const SectionLabel('Безопасность'),
+              if (qrScannerAvailable &&
+                  s != null &&
+                  s.apiBase.startsWith('https://') &&
+                  ref.watch(activeSupportsProvider(ServerFeatures.qrLogin))) ...[
+                Panel(
+                  padding: EdgeInsets.zero,
+                  child: ListTile(
+                    leading: const Icon(Icons.qr_code_scanner_rounded),
+                    title: const Text('Подключить устройство'),
+                    subtitle: const Text('Сканировать QR-код для входа'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () =>
+                        Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const QrScannerScreen())),
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
               Panel(
                 padding: EdgeInsets.zero,
                 child: ListTile(

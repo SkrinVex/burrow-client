@@ -17,7 +17,7 @@ import 'core/media/prepare.dart';
 import 'features/forward/chat_picker_sheet.dart';
 import 'features/links/link_opener.dart';
 import 'app/router.dart';
-import 'app/theme.dart';
+import 'app/appearance.dart';
 import 'core/push/fcm.dart';
 import 'core/push/notifications.dart';
 import 'core/push/push_prefs.dart';
@@ -406,8 +406,8 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
     return MaterialApp.router(
       title: 'Burrow',
       debugShowCheckedModeBanner: false,
-      theme: burrowLightTheme,
-      darkTheme: burrowDarkTheme,
+      theme: ref.watch(themesProvider).light,
+      darkTheme: ref.watch(themesProvider).dark,
       themeMode: ref.watch(themeModeProvider),
       routerConfig: ref.watch(routerProvider),
       // Плашка голосового сверху, над любым экраном, как в Telegram.

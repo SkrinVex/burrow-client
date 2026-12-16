@@ -84,6 +84,19 @@ void main() {
 
     final a = ApiClient(apiBase: info.api, token: aliceAcc.token);
     final b = ApiClient(apiBase: info.api, token: bobAcc.token);
+    if (await a.supports('qr_login')) {
+      final next = ApiClient(apiBase: info.api);
+      final challenge = await next.startQR('linux');
+      expect(await next.pollQR(challenge), isNull);
+      final preview = await a.inspectQR(challenge.scan);
+      expect(preview.device, 'Linux');
+      expect(preview.check, challenge.check);
+      await a.approveQR(challenge.scan, preview.check);
+      final login = await next.pollQR(challenge);
+      expect(login!.user.id, aliceAcc.userId);
+      expect(login.token, isNot(aliceAcc.token));
+      await ApiClient(apiBase: info.api, token: login.token).logout();
+    }
     if (await a.supports('personal_privacy')) {
       await a.setPersonal(bobAcc.userId, nickname: 'Друг', blocked: true);
       expect((await a.personalUsers()).single.title, 'Друг');

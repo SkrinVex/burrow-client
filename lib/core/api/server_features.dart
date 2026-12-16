@@ -48,6 +48,7 @@ class ServerFeatures {
   static const chatLinks = 'chat_links';
 
   /// Двухфакторная защита и вход в два шага.
+  static const qrLogin = "qr_login";
   static const twoFactor = 'two_factor';
 
   /// Поле `links` (соцсети) в профиле.
@@ -61,6 +62,8 @@ class ServerFeatures {
 
   /// Статус прослушивания голосовых сообщений.
   static const voiceListened = 'voice_listened';
+
+  static const voiceRooms = 'voice_rooms';
 
   /// Баны в группах и каналах: `?ban=1` при исключении, `/chats/{id}/bans`.
   static const chatBans = 'chat_bans';

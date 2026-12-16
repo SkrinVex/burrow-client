@@ -167,7 +167,7 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
           children: [
-            if (_busy) const LinearProgressIndicator(),
+            if (_busy) const SearchProgress(label: "Открываем чат…"),
             if (_error != null) Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
             results,
           ],

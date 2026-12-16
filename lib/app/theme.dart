@@ -13,6 +13,8 @@ class BurrowColors extends ThemeExtension<BurrowColors> {
     required this.link,
     required this.linkOnBubbleOut,
     required this.muted,
+    this.radius = Radii.bubble,
+    this.tails = true,
   });
 
   final Color bubbleOut;
@@ -22,6 +24,14 @@ class BurrowColors extends ThemeExtension<BurrowColors> {
   final Color link;
   final Color linkOnBubbleOut;
   final Color muted;
+  final double radius;
+  final bool tails;
+  BorderRadius corners(bool mine, bool tail) => BorderRadius.only(
+    topLeft: Radius.circular(radius),
+    topRight: Radius.circular(radius),
+    bottomLeft: Radius.circular(!mine && tail && tails ? 6 : radius),
+    bottomRight: Radius.circular(mine && tail && tails ? 6 : radius),
+  );
 
   static const dark = BurrowColors(
     bubbleOut: Color(0xFFFF8A3D),
@@ -52,6 +62,8 @@ class BurrowColors extends ThemeExtension<BurrowColors> {
     Color? link,
     Color? linkOnBubbleOut,
     Color? muted,
+    double? radius,
+    bool? tails,
   }) => BurrowColors(
     bubbleOut: bubbleOut ?? this.bubbleOut,
     onBubbleOut: onBubbleOut ?? this.onBubbleOut,
@@ -60,6 +72,8 @@ class BurrowColors extends ThemeExtension<BurrowColors> {
     link: link ?? this.link,
     linkOnBubbleOut: linkOnBubbleOut ?? this.linkOnBubbleOut,
     muted: muted ?? this.muted,
+    radius: radius ?? this.radius,
+    tails: tails ?? this.tails,
   );
 
   @override
@@ -73,6 +87,8 @@ class BurrowColors extends ThemeExtension<BurrowColors> {
       link: Color.lerp(link, other.link, t)!,
       linkOnBubbleOut: Color.lerp(linkOnBubbleOut, other.linkOnBubbleOut, t)!,
       muted: Color.lerp(muted, other.muted, t)!,
+      radius: radius + (other.radius - radius) * t,
+      tails: t < .5 ? tails : other.tails,
     );
   }
 }
@@ -216,3 +232,57 @@ ThemeData _build(ColorScheme scheme, BurrowColors colors) {
 
 final burrowDarkTheme = _build(_darkScheme, BurrowColors.dark);
 final burrowLightTheme = _build(_lightScheme, BurrowColors.light);
+
+enum Palette {
+  burrow('Нора', 0xffff8a3d),
+  rose('Пион', 0xffdb4888),
+  violet('Ирис', 0xff8655de),
+  ocean('Океан', 0xff2783da),
+  mint('Мята', 0xff159477);
+
+  const Palette(this.label, this.rgb);
+  final String label;
+  final int rgb;
+  Color get seed => Color(rgb);
+
+  ColorScheme scheme(bool dark) {
+    if (this == burrow) return dark ? _darkScheme : _lightScheme;
+    return ColorScheme.fromSeed(seedColor: seed, brightness: dark ? Brightness.dark : Brightness.light);
+  }
+
+  BurrowColors colors(bool dark) {
+    if (this == burrow) return dark ? BurrowColors.dark : BurrowColors.light;
+    final s = scheme(dark);
+    final light = scheme(false);
+    return BurrowColors(
+      bubbleIn: dark ? s.surfaceContainerHigh : Colors.white,
+      onBubbleIn: s.onSurface,
+      bubbleOut: dark ? s.primary : light.primaryContainer,
+      onBubbleOut: light.onPrimaryContainer,
+      link: s.primary,
+      linkOnBubbleOut: light.onPrimaryContainer,
+      muted: s.onSurfaceVariant,
+    );
+  }
+}
+
+ThemeData appearanceTheme({
+  required bool dark,
+  required Palette palette,
+  Palette? bubbles,
+  required double radius,
+  required bool tails,
+}) {
+  final base = palette.colors(dark);
+  final out = (bubbles ?? palette).colors(dark);
+  return _build(
+    palette.scheme(dark),
+    base.copyWith(
+      bubbleOut: out.bubbleOut,
+      onBubbleOut: out.onBubbleOut,
+      linkOnBubbleOut: out.linkOnBubbleOut,
+      radius: radius,
+      tails: tails,
+    ),
+  );
+}

@@ -8,6 +8,8 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../app/providers.dart';
 import '../../core/auth/session_store.dart';
+import '../../core/auth/qr_login.dart';
+import '../../core/api/models.dart';
 import '../../core/links/burrow_links.dart';
 import '../chat/message_text.dart' show openLink;
 import 'link_opener.dart' show accountForLink;
@@ -51,6 +53,11 @@ class _QrScannerScreenState extends ConsumerState<QrScannerScreen> {
     for (final b in capture.barcodes) {
       final raw = b.rawValue;
       if (raw == null || raw.isEmpty) continue;
+      if (raw.startsWith(qrLoginPrefix)) {
+        _done = true;
+        unawaited(_login(raw));
+        return;
+      }
       final uri = scannedBurrowLink(raw, sessions);
       if (uri == null) {
         // Чужой код: показываем текст один раз, пока его держат в кадре.
@@ -64,6 +71,68 @@ class _QrScannerScreenState extends ConsumerState<QrScannerScreen> {
       Navigator.of(context).pop();
       unawaited(openBurrowLink(uri));
       return;
+    }
+  }
+
+  Future<void> _login(String raw) async {
+    final account = ref.read(sessionProvider).value;
+    final api = ref.read(apiProvider);
+    String? message;
+    try {
+      await _controller.stop();
+      if (!mounted) return;
+      if (api == null || account == null) return;
+      final scan = qrLoginScan(raw, account.domain, account.apiBase);
+      if (scan == null) {
+        message = 'Этот код не подходит для активного сервера. Проверьте выбранный аккаунт.';
+        return;
+      }
+      final preview = await api.inspectQR(scan);
+      if (!mounted || ref.read(apiProvider) != api) return;
+      final accept = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Подключить устройство?'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('@${account.username}:${account.domain}', style: Theme.of(ctx).textTheme.titleMedium),
+                const SizedBox(height: 10),
+                Text('Устройство ${preview.device} получит доступ к вашим перепискам. Сверьте цифры на обоих экранах.'),
+                const SizedBox(height: 14),
+                Text(
+                  preview.check,
+                  textAlign: TextAlign.center,
+                  style: Theme.of(ctx).textTheme.headlineMedium
+                      ?.copyWith(letterSpacing: 4, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 14),
+                const Text(
+                  'Подтверждайте вход только на своём устройстве. Если код прислали в сообщении, отмените вход.',
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Цифры совпадают, войти')),
+          ],
+        ),
+      );
+      if (!mounted || accept != true || ref.read(apiProvider) != api) return;
+      await api.approveQR(scan, preview.check);
+      message = 'Вход подтверждён. Завершите его на новом устройстве.';
+    } on ApiException catch (e) {
+      message = e.message;
+    } catch (_) {
+      message = 'Не удалось подтвердить вход. Попробуйте ещё раз.';
+    } finally {
+      if (mounted) {
+        if (message != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+        if (ModalRoute.of(context)?.isCurrent == true) Navigator.pop(context);
+      }
     }
   }
 

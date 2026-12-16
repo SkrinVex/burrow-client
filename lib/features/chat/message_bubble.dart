@@ -317,12 +317,7 @@ class MessageBubble extends StatelessWidget {
                               ? Color.alphaBlend(c.link.withValues(alpha: 0.28), Colors.transparent)
                               : Colors.transparent)
                         : (highlighted ? Color.alphaBlend(c.link.withValues(alpha: 0.28), bg) : bg),
-                    borderRadius: BorderRadius.only(
-                      topLeft: const Radius.circular(Radii.bubble),
-                      topRight: const Radius.circular(Radii.bubble),
-                      bottomLeft: Radius.circular(mine || !hasTail ? Radii.bubble : 6),
-                      bottomRight: Radius.circular(!mine || !hasTail ? Radii.bubble : 6),
-                    ),
+                    borderRadius: c.corners(mine, hasTail),
                   ),
                   child: Column(
                     crossAxisAlignment: clearCircle && mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,

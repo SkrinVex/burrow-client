@@ -14,12 +14,14 @@ class ServerInfo {
     this.latestClientVersion,
     this.downloadUrl,
     this.directUpdates = true,
+    this.qrLogin = false,
   });
 
   factory ServerInfo.fromJson(Map<String, dynamic> j) {
     final client = j['client'] is Map ? j['client'] as Map : const {};
     String? str(String k) => client[k] is String && (client[k] as String).isNotEmpty ? client[k] as String : null;
     return ServerInfo(
+      qrLogin: j['features'] is List && (j['features'] as List).contains('qr_login'),
       server: j['server'] as String,
       api: j['api'] as String,
       version: j['version'] as String? ?? '',
@@ -32,6 +34,7 @@ class ServerInfo {
     );
   }
 
+  final bool qrLogin;
   final String server;
   final String api;
   final String version;

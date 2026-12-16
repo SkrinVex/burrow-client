@@ -12,6 +12,7 @@ import io.flutter.plugin.common.MethodChannel
 // воспроизведения голосовых (уведомление с паузой работает и при свёрнутом приложении).
 class MainActivity : AudioServiceActivity() {
     private var launchChat: Map<String, String>? = null
+    private var updateChannel: MethodChannel? = null
     private var cameraRecorder: VideoNoteRecorder? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -30,6 +31,7 @@ class MainActivity : AudioServiceActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        updateChannel = UpdateFileProvider.bind(this, flutterEngine.dartExecutor.binaryMessenger)
         VoiceAudioPlayer.attach(applicationContext, flutterEngine)
         ClipboardBridge.attach(applicationContext, flutterEngine)
         ShareBridge.attach(applicationContext, flutterEngine)
@@ -87,6 +89,7 @@ class MainActivity : AudioServiceActivity() {
                         call.argument<String>("user") ?: "",
                         call.argument<String>("apiBase") ?: "",
                         call.argument<String>("token") ?: "",
+                        call.argument<String>("accountId") ?: "",
                     )
                     result.success(null)
                 }
@@ -96,6 +99,8 @@ class MainActivity : AudioServiceActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        updateChannel?.setMethodCallHandler(null)
+        updateChannel = null
         if (readyMessenger === flutterEngine.dartExecutor.binaryMessenger) {
             readyMessenger = null
         }

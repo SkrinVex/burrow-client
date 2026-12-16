@@ -9,6 +9,7 @@
 // 5. События применяются строго по seq; дыра — догружаем через /sync.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show File, FileSystemException;
 import 'dart:math';
 
 import 'package:drift/drift.dart';
@@ -61,17 +62,24 @@ class AccountInfo {
   final String deviceId;
 }
 
+/// Во время /sync удерживаем только последнее сообщение каждого чата,
+/// даже если пропущенные события растянулись на много страниц.
+typedef MissedChat = ({Message latest, int count, int mentionSeq});
+
 class SyncEngine {
   SyncEngine({
     required this.db,
     required this.api,
     required this.account,
+    MediaCache? recordingCache,
     WsConnect? connect,
     Random? random,
     this.onSessionRevoked,
-  }) : _connect = connect ?? _defaultConnect,
+  }) : _recordingCache = recordingCache ?? (api is ApiClient ? MediaCache(api, account.id) : null),
+       _connect = connect ?? _defaultConnect,
        _random = random ?? Random();
 
+  final MediaCache? _recordingCache;
   final AppDatabase db;
   final BurrowApi api;
   final AccountInfo account;
@@ -93,6 +101,9 @@ class SyncEngine {
   /// Новые чужие сообщения, которых я ещё не видел: для системных уведомлений.
   Stream<Message> get incoming => _incoming.stream;
   final _incoming = StreamController<Message>.broadcast();
+
+  final _missed = StreamController<List<MissedChat>>.broadcast();
+  Stream<List<MissedChat>> get missed => _missed.stream;
 
   /// Чаты, в которых все сообщения отмечены прочитанными (для снятия уведомлений).
   Stream<String> get readChats => _readChats.stream;
@@ -296,6 +307,31 @@ class SyncEngine {
     if (!_state.isClosed) _state.add(s);
   }
 
+  // Старые события chat.prefs ещё не содержат позицию. После их воспроизведения
+  // подгружаем позиции существующих закреплений один раз за сеанс.
+  bool _pinsChecked = false;
+
+  Future<void> _backfillPins() async {
+    if (_pinsChecked) return;
+    final missing =
+        await (db.select(db.chats)
+              ..where((c) => c.accountId.equals(_acc) & c.pinned & c.pinPosition.isNull())
+              ..limit(1))
+            .getSingleOrNull();
+    if (missing != null) {
+      final chats = await api.chats();
+      await _runInTx(() async {
+        for (final chat in chats) {
+          if (!chat.pinned || chat.pinPosition == null) continue;
+          await (db.update(db.chats)
+                ..where((c) => c.accountId.equals(_acc) & c.id.equals(chat.id) & c.pinned & c.pinPosition.isNull()))
+              .write(ChatsCompanion(pinPosition: Value(chat.pinPosition)));
+        }
+      });
+    }
+    _pinsChecked = true;
+  }
+
   Future<void> _loop(int gen) async {
     while (_running && gen == _gen) {
       _setState(ConnState.connecting);
@@ -309,6 +345,11 @@ class SyncEngine {
         // например, «Избранного», созданного при регистрации), дальше — журнал с нуля.
         if (await _lastSeq() == 0) await _refreshChats();
         await catchUp();
+        unawaited(
+          _backfillPins().catchError((Object error) {
+            debugPrint('Не удалось получить порядок закреплений: $error');
+          }),
+        );
         unawaited(pumpOutbox());
         unawaited(_flushReads());
         final since = await _lastSeq();
@@ -454,13 +495,19 @@ class SyncEngine {
     final fromScratch = await _lastSeq() == 0;
     try {
       _replaying = fromScratch;
-      await _catchUp();
+      final missed = <String, MissedChat>{};
+      try {
+        await _catchUp(missed);
+      } finally {
+        // При обрыве на следующей странице первые уже записаны и не придут повторно.
+        if (missed.isNotEmpty && !_missed.isClosed) _missed.add(missed.values.toList());
+      }
     } finally {
       if (fromScratch) _replaying = false;
     }
   }
 
-  Future<void> _runInTx(Future<void> Function() body) async {
+  Future<void> _runInTx(Future<void> Function() body, {Map<String, MissedChat>? missed}) async {
     final incoming = <Message>[];
     final readChats = <String>{};
     await _lock.synchronized(() async {
@@ -481,14 +528,24 @@ class SyncEngine {
           chats[m.chatId] ??= await _chat(m.chatId);
           final c = chats[m.chatId];
           if ((c == null || m.chatSeq > c.readUpTo) && !_incoming.isClosed) {
-            _incoming.add(m);
+            if (missed == null) {
+              _incoming.add(m);
+            } else {
+              final previous = missed[m.chatId];
+              final mention = m.content.entities.any((e) => e.type == 'mention' && e.userId == account.userId);
+              missed[m.chatId] = (
+                latest: m,
+                count: (previous?.count ?? 0) + 1,
+                mentionSeq: mention ? m.chatSeq : previous?.mentionSeq ?? 0,
+              );
+            }
           }
         }
       }
     });
   }
 
-  Future<void> _catchUp() async {
+  Future<void> _catchUp(Map<String, MissedChat> missed) async {
     while (true) {
       final page = await api.sync(await _lastSeq());
       if (page.reset) {
@@ -499,7 +556,7 @@ class SyncEngine {
         for (final e in page.events) {
           await _applyInTx(e);
         }
-      });
+      }, missed: missed);
       if (!page.hasMore) break;
     }
     // Живые события, пришедшие во время догрузки, — применяем по порядку.
@@ -508,7 +565,7 @@ class SyncEngine {
       for (final k in keys) {
         await _applyInTx(_buffer.remove(k)!);
       }
-    });
+    }, missed: missed);
   }
 
   /// Событие из WebSocket. Летучие — наружу, остальные — строго по seq.
@@ -699,10 +756,18 @@ class SyncEngine {
         )..where((c) => c.accountId.equals(_acc) & c.id.equals(e.data['chat_id'] as String))).write(
           ChatsCompanion(
             pinned: Value(e.data['pinned'] == true),
+            pinPosition: Value(e.data['pinned'] == true ? (e.data['pin_position'] as num?)?.toInt() : null),
             archived: Value(e.data['archived'] == true),
             mutedUntil: Value((e.data['muted_until'] as num?)?.toInt() ?? 0),
           ),
         );
+        final order = e.data['pin_order'];
+        if (order is List) {
+          for (final (index, id) in order.indexed) {
+            await (db.update(db.chats)..where((c) => c.accountId.equals(_acc) & c.id.equals(id as String) & c.pinned))
+                .write(ChatsCompanion(pinPosition: Value(index + 1)));
+          }
+        }
       case 'chat.read':
         await _myRead(e.data['chat_id'] as String, (e.data['up_to'] as num).toInt());
       case 'chat.read_receipt':
@@ -797,6 +862,12 @@ class SyncEngine {
 
   /// Чат пропал для меня: исключили, вышел, удалён.
   Future<void> _dropChat(String chatId) async {
+    final pending = await (db.select(
+      db.messages,
+    )..where((m) => m.accountId.equals(_acc) & m.chatId.equals(chatId) & m.status.isNotIn([MsgStatus.sent]))).get();
+    for (final m in pending) {
+      await _discardRecording(m);
+    }
     await (db.delete(db.messages)..where((m) => m.accountId.equals(_acc) & m.chatId.equals(chatId))).go();
     await (db.delete(db.outbox)..where((o) => o.accountId.equals(_acc) & o.chatId.equals(chatId))).go();
     await (db.delete(db.chats)..where((c) => c.accountId.equals(_acc) & c.id.equals(chatId))).go();
@@ -1035,6 +1106,7 @@ class SyncEngine {
             unread: Value(c.unread),
             unreadMentions: Value(c.unreadMentions),
             pinned: Value(c.pinned),
+            pinPosition: Value(c.pinned ? c.pinPosition : null),
             role: Value(c.role),
             lastAt: Value(c.createdAt),
             about: Value(c.about),
@@ -1067,6 +1139,7 @@ class SyncEngine {
                 'WHEN ${c.lastChatSeq} >= last_chat_seq AND ${c.readUpTo} >= read_up_to THEN ${c.unreadMentions} ELSE unread_mentions END',
               ),
               pinned: Constant(c.pinned),
+              pinPosition: Constant(c.pinned ? c.pinPosition : null),
               role: Constant(c.role),
               about: Constant(c.about),
               avatarMedia: Constant(c.avatarMedia),
@@ -1272,6 +1345,104 @@ class SyncEngine {
     replyTo: replyTo,
   );
 
+  /// Запись принадлежит очереди аккаунта с момента локального сохранения.
+  /// Временные пути и содержимое файлов в базу и на сервер не попадают.
+  Future<String> queueRecording(
+    String chatId,
+    File file, {
+    required String name,
+    required String mime,
+    required int durationMs,
+    List<int> waveform = const [],
+    File? thumbnail,
+    String? replyTo,
+  }) async {
+    final cache = _recordingCache!;
+    final key = _uuid.v7();
+    final id = 'recording-$key';
+    final video = mime == 'video/mp4';
+    String? thumb;
+    try {
+      await cache.stageRecording(id, file);
+      if (video && thumbnail != null && await thumbnail.exists()) {
+        thumb = '$id-thumb';
+        await cache.stageRecording(thumb, thumbnail);
+      }
+      return await _sendContent(
+        chatId,
+        Content(
+          type: video ? 'video_note' : 'voice',
+          media: [id],
+          thumbnail: thumb,
+          duration: durationMs,
+          waveform: waveform.isEmpty ? '' : base64Encode(waveform),
+        ),
+        [Attachment(id: id, name: name, mime: mime, size: await file.length())],
+        replyTo: replyTo,
+        recordingKey: key,
+      );
+    } catch (_) {
+      await cache.discardRecording(id);
+      if (thumb != null) await cache.discardRecording(thumb);
+      rethrow;
+    }
+  }
+
+  /// Каждый завершённый этап фиксируем до следующего запроса. После перезапуска
+  /// или ошибки POST повторяем только недостающие этапы с тем же client_msg_id.
+  Future<Content?> _prepareRecording(OutboxRow row, Content content) async {
+    final key = row.clientMsgId;
+    final id = 'recording-$key';
+    final cache = _recordingCache!;
+    final message = await (db.select(
+      db.messages,
+    )..where((m) => m.accountId.equals(_acc) & m.clientMsgId.equals(key))).getSingleOrNull();
+    if (message == null) return null;
+    var attachment = Attachment.listFromJson(jsonDecode(message.attachments)).first;
+
+    Future<bool> persist(String oldId) async {
+      final data = Value(jsonEncode(content.toJson()));
+      final updated = await _lock.synchronized(
+        () => db.transaction(() async {
+          final count = await (db.update(
+            db.outbox,
+          )..where((o) => o.accountId.equals(_acc) & o.clientMsgId.equals(key))).write(OutboxCompanion(content: data));
+          if (count == 0) return false; // отменено во время загрузки
+          await (db.update(db.messages)..where((m) => m.accountId.equals(_acc) & m.clientMsgId.equals(key))).write(
+            MessagesCompanion(content: data, attachments: Value(jsonEncode([attachment.toJson()]))),
+          );
+          return true;
+        }),
+      );
+      await cache.discardRecording(oldId);
+      return updated;
+    }
+
+    if (content.media.single == id) {
+      attachment = await cache.uploadRecording(id, name: attachment.name, mime: attachment.mime);
+      content = Content(
+        type: content.type,
+        media: [attachment.id],
+        duration: content.duration,
+        waveform: content.waveform,
+        thumbnail: content.thumbnail,
+      );
+      if (!await persist(id)) return null;
+    }
+    if (content.thumbnail == '$id-thumb') {
+      Attachment? thumb;
+      try {
+        thumb = await cache.uploadRecording('$id-thumb', name: 'videonote-thumb-$key.jpg', mime: 'image/jpeg');
+      } on ApiException catch (e) {
+        if (!e.isPermanent || e.isUnauthorized || e.code == 'client_outdated') rethrow;
+        // Обложка необязательна.
+      }
+      content = Content(type: content.type, media: content.media, duration: content.duration, thumbnail: thumb?.id);
+      if (!await persist('$id-thumb')) return null;
+    }
+    return content;
+  }
+
   Future<String> _sendContent(
     String chatId,
     Content c,
@@ -1281,8 +1452,9 @@ class SyncEngine {
     bool hideForwardSender = false,
     bool anonymousForward = false,
     ForwardInfo? optimisticForward,
+    String? recordingKey,
   }) async {
-    final clientMsgId = _uuid.v7();
+    final clientMsgId = recordingKey ?? _uuid.v7();
     final content = jsonEncode(c.toJson());
     final now = DateTime.now().millisecondsSinceEpoch;
     final fwdMetaJson = optimisticForward == null ? null : jsonEncode(optimisticForward.toJson());
@@ -1406,10 +1578,17 @@ class SyncEngine {
       )..where((o) => o.accountId.equals(_acc) & o.clientMsgId.equals(next.clientMsgId))).getSingleOrNull();
       if (still == null) continue;
       try {
+        var content = Content.fromJson(jsonDecode(still.content) as Map<String, dynamic>);
+        if ((content.type == 'voice' || content.type == 'video_note') &&
+            (content.media.any(MediaCache.isPending) || MediaCache.isPending(content.thumbnail ?? ''))) {
+          final ready = await _prepareRecording(still, content);
+          if (ready == null) continue;
+          content = ready;
+        }
         final m = await api.send(
           next.chatId,
           next.clientMsgId,
-          Content.fromJson(jsonDecode(next.content) as Map<String, dynamic>),
+          content,
           replyTo: next.replyTo,
           forwardedFrom: next.forwardedFrom,
           hideForwardSender: next.hideForwardSender,
@@ -1417,7 +1596,11 @@ class SyncEngine {
         );
         await _lock.synchronized(() => db.transaction(() => _upsertMessage(m)));
       } catch (err) {
-        final e = err is ApiException ? err : ApiException.network();
+        final e = err is ApiException
+            ? err
+            : err is FileSystemException
+            ? ApiException(400, 'recording_io', 'Не удалось сохранить запись')
+            : ApiException.network();
         if (e.isUnauthorized) {
           onSessionRevoked?.call();
           return;
@@ -1471,6 +1654,13 @@ class SyncEngine {
     _outboxTimer = Timer(wait, () => unawaited(pumpOutbox()));
   }
 
+  Future<void> _discardRecording(MessageRow m) async {
+    final id = 'recording-${m.clientMsgId}';
+    if (!m.content.contains(id)) return;
+    await _recordingCache?.discardRecording(id);
+    await _recordingCache?.discardRecording('$id-thumb');
+  }
+
   /// Отменить неотправленное сообщение: убрать из очереди и из ленты.
   Future<void> cancel(String clientMsgId) async {
     await _lock.synchronized(
@@ -1482,6 +1672,7 @@ class SyncEngine {
         await (db.delete(db.outbox)..where((o) => o.accountId.equals(_acc) & o.clientMsgId.equals(clientMsgId))).go();
         await (db.delete(db.messages)..where((r) => r.accountId.equals(_acc) & r.clientMsgId.equals(clientMsgId))).go();
         await _refreshPreview(m.chatId);
+        await _discardRecording(m);
       }),
     );
   }
@@ -1568,6 +1759,7 @@ class SyncEngine {
     await _state.close();
     await _ephemeral.close();
     await _incoming.close();
+    await _missed.close();
     await _readChats.close();
     await _presenceChanges.close();
     await _memberChanges.close();

@@ -30,6 +30,7 @@ class _Server implements HttpClientAdapter {
             'code': 'client_outdated',
             'message': 'Приложение устарело',
             'min_version': '0.1.60',
+            'direct_updates': false,
             'download_url': 'https://example.org/get',
           },
         }),
@@ -104,6 +105,15 @@ void main() {
     // Старый сервер без раздела — ничего не требует.
     final old = ServerInfo.fromJson({'server': 'example.org', 'api': 'https://example.org/api/v1'});
     expect(old.minClientVersion, isNull);
+    expect(old.directUpdates, isTrue);
+    expect(f.directUpdates, isTrue);
+    expect(OutdatedInfo.fromError({}).directUpdates, isTrue);
+    final disabled = {
+      ...wk,
+      'client': {'direct_updates': false},
+    };
+    expect(ServerInfo.fromJson(disabled).directUpdates, isFalse);
+    expect(ServerFeatures.fromWellKnown(disabled).directUpdates, isFalse);
     expect(ServerFeatures.fromWellKnown({'features': <String>[]}).latestClientVersion, isNull);
   });
 
@@ -118,6 +128,7 @@ void main() {
     final info = ClientOutdated.of(base)!;
     expect(info.minVersion, '0.1.60');
     expect(info.url, 'https://example.org/get');
+    expect(info.directUpdates, isFalse);
     // Другой сервер этот отказ не касается.
     expect(ClientOutdated.of('https://other.org/api/v1'), isNull);
 
@@ -162,7 +173,7 @@ void main() {
     expect(find.text('Нужно обновить приложение'), findsOneWidget);
     expect(find.text('Сервер example.org работает с Burrow 0.1.60 и новее.'), findsOneWidget);
     expect(find.textContaining('У вас $appVersion'), findsOneWidget);
-    expect(find.text('Скачать обновление'), findsOneWidget);
+    expect(find.text('Страница последнего релиза'), findsOneWidget);
     expect(find.text('Проверить снова'), findsOneWidget);
     expect(find.text('@bob:other.org'), findsOneWidget);
   });

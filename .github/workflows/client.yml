@@ -73,6 +73,9 @@ jobs:
           - **Windows** — установщик \`Burrow-$VERSION-windows-x64-setup.exe\`: ярлык на рабочем столе и в «Пуске»,
             обновление ставится поверх. Windows может предупредить о неизвестном издателе: «Подробнее → Выполнить в любом случае».
             Без установки — \`Burrow-$VERSION-windows-x64.zip\`: распаковать и запустить \`burrow.exe\`.
+          - **Linux x64** — из каталога загрузок выполните \`bash Burrow-$VERSION-linux-x64.run\`.
+            Установщик определит дистрибутив (Debian, Ubuntu, Mint, Arch, Manjaro, Fedora или openSUSE Tumbleweed)
+            и предложит установить зависимости через пакетный менеджер. Для обновления запустите новый файл.
           - **Linux (Ubuntu, Debian, Mint)** — \`Burrow-$VERSION-linux-amd64.deb\`: открыть двойным щелчком
             или \`sudo apt install ./Burrow-$VERSION-linux-amd64.deb\`. Всё нужное для голосовых поставится само,
             Burrow появится в меню приложений.
@@ -170,6 +173,10 @@ jobs:
           # Проверка: пакет ставится и тянет зависимости голосовых.
           sudo apt-get install -y "./dist/Burrow-$VERSION-linux-amd64.deb"
           test -x /usr/bin/burrow && command -v ffmpeg && command -v parecord
+      - name: установщик Linux и проверка обновления
+        run: |
+          bash packaging/linux/build-installer.sh "$VERSION" dist
+          CI=true bash packaging/linux/test-installer.sh "dist/Burrow-$VERSION-linux-x64.run"
       - name: в релиз
         if: needs.prepare.outputs.publish == 'true'
         env:

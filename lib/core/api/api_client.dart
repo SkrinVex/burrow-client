@@ -110,6 +110,7 @@ class ApiClient implements BurrowApi {
         minClientVersion: info.minClientVersion,
         latestClientVersion: info.latestClientVersion,
         downloadUrl: info.downloadUrl,
+        directUpdates: info.directUpdates,
       )._checkClient(mine);
     }
     // Домен адресов может быть короче адреса сервера: адреса @имя:example.com,
@@ -319,13 +320,14 @@ class ApiClient implements BurrowApi {
   });
 
   /// Мои настройки чата: без звука (мс; -1 — навсегда, 0 — включить), закреп, архив.
-  Future<Chat> chatPrefs(String chatId, {int? mutedUntil, bool? pinned, bool? archived}) => _call(() async {
-    final r = await _dio.patch<Map<String, dynamic>>(
-      '/chats/${_seg(chatId)}/prefs',
-      data: {'muted_until': ?mutedUntil, 'pinned': ?pinned, 'archived': ?archived},
-    );
-    return Chat.fromJson(r.data!);
-  });
+  Future<Chat> chatPrefs(String chatId, {int? mutedUntil, bool? pinned, List<String>? pinOrder, bool? archived}) =>
+      _call(() async {
+        final r = await _dio.patch<Map<String, dynamic>>(
+          '/chats/${_seg(chatId)}/prefs',
+          data: {'muted_until': ?mutedUntil, 'pinned': ?pinned, 'pin_order': ?pinOrder, 'archived': ?archived},
+        );
+        return Chat.fromJson(r.data!);
+      });
 
   Future<User> updateMe({String? displayName, String? bio, String? avatarMedia, Privacy? privacy}) => _call(() async {
     final r = await _dio.patch<Map<String, dynamic>>(
@@ -1012,6 +1014,8 @@ extension on ServerInfo {
     if (!olderThan(minClientVersion, mine: mine)) return this;
     throw ClientOutdatedException(
       'Сервер $server работает с Burrow $minClientVersion и новее, у вас ${mine ?? appVersion}. Обновите приложение.',
+      minVersion: minClientVersion!,
+      directUpdates: directUpdates,
       downloadUrl: downloadUrl != null && safeDownloadUrl(downloadUrl!) ? downloadUrl! : defaultDownloadUrl,
     );
   }
@@ -1019,7 +1023,10 @@ extension on ServerInfo {
 
 /// Сервер не пустит эту версию приложения (узнали ещё до входа).
 class ClientOutdatedException extends ApiException {
-  ClientOutdatedException(String message, {required this.downloadUrl}) : super(426, 'client_outdated', message);
+  ClientOutdatedException(String message, {required this.downloadUrl, this.minVersion = '', this.directUpdates = true})
+    : super(426, 'client_outdated', message);
 
   final String downloadUrl;
+  final String minVersion;
+  final bool directUpdates;
 }

@@ -4,13 +4,13 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/providers.dart';
 import '../../app/server_features.dart';
 import '../../core/app_version.dart';
 import '../../core/sync/sync_engine.dart' show AccountInfo;
 import '../../widgets/burrow_logo.dart';
+import 'update_actions.dart';
 
 /// Поверх приложения: экран «Нужно обновить», если сервер открытого аккаунта
 /// не пускает эту версию (`426 client_outdated`). Остальные аккаунты работают как обычно.
@@ -69,14 +69,6 @@ class _UpdateRequiredScreenState extends ConsumerState<UpdateRequiredScreen> {
   bool _checking = false;
   String? _error;
 
-  Future<void> _download() async {
-    final ok = await launchUrl(
-      Uri.parse(widget.info.url),
-      mode: LaunchMode.externalApplication,
-    ).catchError((_) => false);
-    if (!ok && mounted) setState(() => _error = 'Не удалось открыть ${widget.info.url}');
-  }
-
   /// Порог могли снять: любой успешный ответ сервера убирает этот экран.
   Future<void> _check() async {
     final api = ref.read(apiForProvider(widget.account.id));
@@ -134,13 +126,11 @@ class _UpdateRequiredScreenState extends ConsumerState<UpdateRequiredScreen> {
                       style: muted,
                     ),
                     const SizedBox(height: 28),
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton.icon(
-                        onPressed: _download,
-                        icon: const Icon(Icons.download),
-                        label: const Text('Скачать обновление'),
-                      ),
+                    UpdateActions(
+                      key: ValueKey(widget.info),
+                      url: widget.info.url,
+                      version: min,
+                      directUpdates: widget.info.directUpdates,
                     ),
                     const SizedBox(height: 8),
                     SizedBox(
@@ -224,7 +214,7 @@ final dismissedUpdateProvider = NotifierProvider<DismissedUpdate, String?>(Dismi
 
 /// Свежая версия приложения, которую назвал сервер открытого аккаунта, если она новее этой сборки
 /// и человек её ещё не отклонил.
-final availableUpdateProvider = Provider<({String version, String url})?>((ref) {
+final availableUpdateProvider = Provider<({String version, String url, bool directUpdates})?>((ref) {
   final id = ref.watch(sessionProvider).value?.id;
   if (id == null) return null;
   final f = ref.watch(serverFeaturesProvider(id)).value;
@@ -232,7 +222,11 @@ final availableUpdateProvider = Provider<({String version, String url})?>((ref) 
   final dismissed = ref.watch(dismissedUpdateProvider);
   if (f == null || dismissed == null || !olderThan(latest) || dismissed == latest) return null;
   final url = f.downloadUrl;
-  return (version: latest!, url: url != null && safeDownloadUrl(url) ? url : defaultDownloadUrl);
+  return (
+    version: latest!,
+    directUpdates: f.directUpdates,
+    url: url != null && safeDownloadUrl(url) ? url : defaultDownloadUrl,
+  );
 });
 
 /// Плашка над списком чатов: «Доступна версия 0.1.60» — работать она не мешает.
@@ -285,23 +279,13 @@ class UpdateBanner extends ConsumerWidget {
                           ),
                         ],
                       ),
-                      Wrap(
-                        alignment: WrapAlignment.end,
-                        children: [
-                          TextButton(
-                            style: TextButton.styleFrom(foregroundColor: c.onSecondaryContainer),
-                            onPressed: () => ref.read(dismissedUpdateProvider.notifier).dismiss(update.version),
-                            child: const Text('Позже'),
-                          ),
-                          TextButton(
-                            style: TextButton.styleFrom(foregroundColor: c.onSecondaryContainer),
-                            onPressed: () => launchUrl(
-                              Uri.parse(update.url),
-                              mode: LaunchMode.externalApplication,
-                            ).catchError((_) => false),
-                            child: const Text('Скачать'),
-                          ),
-                        ],
+                      const SizedBox(height: 8),
+                      UpdateActions(
+                        key: ValueKey(update),
+                        url: update.url,
+                        version: update.version,
+                        directUpdates: update.directUpdates,
+                        onDismiss: () => ref.read(dismissedUpdateProvider.notifier).dismiss(update.version),
                       ),
                     ],
                   ),

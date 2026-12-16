@@ -151,6 +151,10 @@ jobs:
           SUDO=$(command -v sudo || true)
           $SUDO apt-get install -y "./dist/Burrow-$VERSION-linux-amd64.deb"
           test -x /usr/bin/burrow && command -v ffmpeg && command -v parecord
+      - name: установщик Linux и проверка обновления
+        run: |
+          bash packaging/linux/build-installer.sh "$VERSION" dist
+          CI=true bash packaging/linux/test-installer.sh "dist/Burrow-$VERSION-linux-x64.run"
       - name: выложить
         if: github.ref == 'refs/heads/main'
         env:

@@ -7,11 +7,36 @@ import 'package:unifiedpush_platform_interface/unifiedpush_platform_interface.da
 
 import '../api/api_client.dart';
 import '../auth/session_store.dart';
+import '../media/media_cache.dart';
 import '../sync/sync_engine.dart' show AccountInfo;
 import 'fcm.dart';
 import 'notifications.dart';
 import 'push_payload.dart';
 import 'push_prefs.dart';
+
+/// Фоновый обработчик может быть выгружен сразу после возврата. Не ждём
+/// таймер: с третьего сообщения заменяем отдельные оповещения одной сводкой.
+class PushBurst {
+  final chats = <String, String>{};
+  int _last = -1;
+  int count = 0;
+  bool get grouped => count >= 3;
+
+  bool add(String chat, String title, int nowMs) {
+    if (_last < 0 || nowMs - _last > 4000) {
+      chats.clear();
+      count = 0;
+    }
+    _last = nowMs;
+    count++;
+    final changed = !chats.containsKey(chat);
+    chats[chat] = title;
+    // Новая карточка нужна только при изменении видимого списка чатов.
+    return count <= 3 || (changed && chats.length <= 4);
+  }
+
+  String get text => '${chats.values.take(3).join(', ')}${chats.length > 3 ? ' и другие' : ''}';
+}
 
 /// Через что сейчас приходят пуши.
 enum PushVia { none, fcm, unifiedPush }
@@ -119,7 +144,13 @@ class PushService {
     await _stopUnifiedPush(_legacyInstance);
     final mode = await PushPrefs.mode();
     await Fcm.setPreview(await PushPrefs.preview());
-    await Fcm.syncAccount(server: acc.domain, userId: acc.userId, apiBase: acc.apiBase, token: acc.token);
+    await Fcm.syncAccount(
+      accountId: acc.id,
+      server: acc.domain,
+      userId: acc.userId,
+      apiBase: acc.apiBase,
+      token: acc.token,
+    );
     try {
       if (mode == PushMode.off) {
         await _stopUnifiedPush(_instanceOf(acc));
@@ -172,6 +203,7 @@ class PushService {
   /// Выход из аккаунта [acc]: отписать его (на сервере подписка исчезает вместе
   /// с сессией). [rest] — оставшиеся аккаунты: их пуши не трогаем.
   static Future<void> disable(AccountInfo acc, List<AccountInfo> rest) {
+    _bursts.remove(acc.id);
     if (!Platform.isAndroid) return Future.value();
     final next = _queue.then((_) async {
       await _stopUnifiedPush(_instanceOf(acc));
@@ -206,6 +238,9 @@ class PushService {
     }
   }
 
+  static final _bursts = <String, PushBurst>{};
+  static final _clock = Stopwatch()..start();
+
   static Future<void> _onMessage(PushMessage m, String instance) async {
     if (!m.decrypted) return; // незашифрованное мог прислать кто угодно, знающий адрес
     final p = PushPayload.parse(m.content);
@@ -214,6 +249,9 @@ class PushService {
     if (acc == null || acc.domain != p.server || p.to.isNotEmpty && p.to != acc.userId) return;
     await Notifications.init();
     if (p.read) {
+      final burst = _bursts[acc.id];
+      burst?.chats.remove(p.chatId);
+      if (burst != null && burst.chats.isEmpty) _bursts.remove(acc.id);
       await Notifications.cancelChat(p.chatId, server: acc.domain, userId: acc.userId);
       return;
     }
@@ -247,16 +285,44 @@ class PushService {
       );
       return;
     }
+    final title = p.group && p.chatTitle.isNotEmpty ? p.chatTitle : (p.sender.isNotEmpty ? p.sender : 'Burrow');
+    final burst = _bursts[acc.id] ??= PushBurst();
+    if (!burst.add(p.chatId, title, _clock.elapsedMilliseconds)) return;
+    if (burst.grouped) {
+      if (burst.count == 3) {
+        for (final id in burst.chats.keys.toList()) {
+          await Notifications.cancelChat(id, server: acc.domain, userId: acc.userId);
+        }
+      }
+      if (burst.chats.isEmpty) return;
+      return Notifications.show(
+        chatId: p.chatId,
+        account: acc.id,
+        key: Notifications.summaryKey(acc.domain, acc.userId),
+        title: 'Новые сообщения',
+        body: burst.text,
+        summaryChats: burst.chats.keys.toSet(),
+        onlyAlertOnce: true,
+      );
+    }
     final preview = await PushPrefs.preview() && p.text.isNotEmpty;
+    if (burst.grouped) return;
+    final avatar = await notificationAvatar(
+      MediaCache(ApiClient(apiBase: acc.apiBase, token: acc.token), acc.id),
+      p.group && p.chatAvatar.isNotEmpty ? p.chatAvatar : p.avatar,
+      fallback: p.group ? p.avatar : null,
+    );
+    if (burst.grouped || !burst.chats.containsKey(p.chatId)) return;
     final line = preview ? p.text : (p.mention ? 'Вас упомянули' : 'Новое сообщение');
     await Notifications.show(
       chatId: p.chatId,
       account: acc.id,
       key: Notifications.keyFor(p.chatId, acc.domain, acc.userId),
-      title: p.group && p.chatTitle.isNotEmpty ? p.chatTitle : (p.sender.isNotEmpty ? p.sender : 'Burrow'),
+      title: title,
       body: p.group && p.sender.isNotEmpty && preview ? '${p.sender}: $line' : line,
       mention: p.mention,
       chatSeq: p.chatSeq,
+      avatar: avatar,
       canReply: p.chatType != 'channel',
     );
   }

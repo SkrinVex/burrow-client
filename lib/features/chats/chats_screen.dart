@@ -389,18 +389,25 @@ class _ChatTile extends ConsumerWidget {
     final api = ref.read(apiProvider);
     if (api == null) return;
     final muted = isChatMuted(chat.mutedUntil, DateTime.now().millisecondsSinceEpoch);
+    final pins = ref.read(chatsProvider).value?.where((c) => c.pinned).toList() ?? <ChatRow>[];
     final action = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
       builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+        child: ListView(
+          shrinkWrap: true,
           children: [
             ListTile(
               leading: Icon(chat.pinned ? Icons.push_pin_outlined : Icons.push_pin_rounded),
               title: Text(chat.pinned ? 'Открепить' : 'Закрепить'),
               onTap: () => Navigator.pop(context, 'pin'),
             ),
+            if (chat.pinned && pins.length > 1 && pins.every((c) => (c.pinPosition ?? 0) > 0))
+              ListTile(
+                leading: const Icon(Icons.reorder_rounded),
+                title: const Text('Порядок закреплений'),
+                onTap: () => Navigator.pop(context, 'order'),
+              ),
             if (chat.type != 'saved')
               ListTile(
                 leading: Icon(muted ? Icons.volume_up_rounded : Icons.volume_off_rounded),
@@ -417,8 +424,20 @@ class _ChatTile extends ConsumerWidget {
         ),
       ),
     );
+    if (!context.mounted || api != ref.read(apiProvider)) return;
     try {
       switch (action) {
+        case 'order':
+          final order = await showModalBottomSheet<List<String>>(
+            context: context,
+            isScrollControlled: true,
+            useSafeArea: true,
+            showDragHandle: true,
+            builder: (_) => PinOrderSheet(chats: pins),
+          );
+          if (order != null && context.mounted && api == ref.read(apiProvider)) {
+            await api.chatPrefs(chat.id, pinOrder: order);
+          }
         case 'pin':
           await api.chatPrefs(chat.id, pinned: !chat.pinned);
         case 'mute':
@@ -433,6 +452,63 @@ class _ChatTile extends ConsumerWidget {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Нет связи с сервером')));
       }
     }
+  }
+}
+
+class PinOrderSheet extends StatefulWidget {
+  const PinOrderSheet({super.key, required this.chats});
+
+  final List<ChatRow> chats;
+
+  @override
+  State<PinOrderSheet> createState() => _PinOrderSheetState();
+}
+
+class _PinOrderSheetState extends State<PinOrderSheet> {
+  late final _pins = [...widget.chats];
+
+  @override
+  Widget build(BuildContext context) {
+    final changed = _pins.indexed.any((entry) => entry.$2.id != widget.chats[entry.$1].id);
+    return SafeArea(
+      top: false,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('Порядок закреплений', style: Theme.of(context).textTheme.titleLarge),
+            Flexible(
+              child: ReorderableListView.builder(
+                shrinkWrap: true,
+                buildDefaultDragHandles: false,
+                itemCount: _pins.length,
+                onReorderItem: (from, to) => setState(() => _pins.insert(to, _pins.removeAt(from))),
+                itemBuilder: (context, i) => ListTile(
+                  key: ValueKey(_pins[i].id),
+                  leading: Text('${i + 1}'),
+                  title: Text(chatTitle(_pins[i]), maxLines: 1, overflow: TextOverflow.ellipsis),
+                  trailing: ReorderableDragStartListener(
+                    index: i,
+                    child: const Padding(
+                      padding: EdgeInsets.all(12),
+                      child: Icon(Icons.drag_handle_rounded, semanticLabel: 'Переместить'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: FilledButton(
+                onPressed: changed ? () => Navigator.pop(context, [for (final c in _pins) c.id]) : null,
+                child: const Text('Сохранить'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 

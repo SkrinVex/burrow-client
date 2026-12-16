@@ -13,6 +13,7 @@ class ServerInfo {
     this.minClientVersion,
     this.latestClientVersion,
     this.downloadUrl,
+    this.directUpdates = true,
   });
 
   factory ServerInfo.fromJson(Map<String, dynamic> j) {
@@ -27,6 +28,7 @@ class ServerInfo {
       minClientVersion: str('min_version'),
       latestClientVersion: str('latest_version'),
       downloadUrl: str('download_url'),
+      directUpdates: client['direct_updates'] != false,
     );
   }
 
@@ -41,6 +43,7 @@ class ServerInfo {
   final String? minClientVersion;
   final String? latestClientVersion;
   final String? downloadUrl;
+  final bool directUpdates;
 }
 
 class User {
@@ -725,6 +728,7 @@ class Chat {
     required this.unread,
     required this.unreadMentions,
     required this.pinned,
+    this.pinPosition,
     required this.archived,
     required this.role,
     required this.createdAt,
@@ -751,6 +755,7 @@ class Chat {
       unread: (j['unread_count'] as num?)?.toInt() ?? 0,
       unreadMentions: (j['unread_mentions'] as num?)?.toInt() ?? 0,
       pinned: me['pinned'] as bool? ?? false,
+      pinPosition: (me['pin_position'] as num?)?.toInt(),
       archived: me['archived'] as bool? ?? false,
       role: me['role'] as String? ?? 'member',
       createdAt: (j['created_at'] as num?)?.toInt() ?? 0,
@@ -778,6 +783,7 @@ class Chat {
   final int unread;
   final int unreadMentions;
   final bool pinned;
+  final int? pinPosition;
   final bool archived;
   final String role;
   final int createdAt;

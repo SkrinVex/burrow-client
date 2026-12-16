@@ -16,6 +16,8 @@ class PushPayload {
     this.chatType = '',
     this.chatTitle = '',
     this.sender = '',
+    this.avatar = '',
+    this.chatAvatar = '',
     this.text = '',
     this.type = 'message',
     this.reportId = '',
@@ -32,6 +34,8 @@ class PushPayload {
   final String chatType;
   final String chatTitle;
   final String sender;
+  final String avatar;
+  final String chatAvatar;
   final String text;
 
   /// message — новое сообщение; join_request — заявка на вступление (админам чата);
@@ -86,6 +90,8 @@ class PushPayload {
         chatType: str('chat_type', 16),
         chatTitle: str('chat_title', 128),
         sender: str('sender', 64),
+        avatar: str('avatar', 64),
+        chatAvatar: str('chat_avatar', 64),
         text: str('text', 200),
         type: type as String,
         reportId: str('report_id', 64),

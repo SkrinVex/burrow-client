@@ -1,4 +1,5 @@
 #include "tray_channel.h"
+#include "../../desktop/tray_badge.h"
 
 #include <flutter/standard_method_codec.h>
 #include <shellapi.h>
@@ -17,6 +18,51 @@ constexpr UINT kTrayIconId = 1;
 constexpr UINT kMenuOpenId = 1001;
 constexpr UINT kMenuQuitId = 1002;
 constexpr DWORD kShareCopyDataMagic = 0x42525753;
+
+HICON AppIcon() {
+  return ::LoadIconW(::GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON));
+}
+
+// Draw into a private 32-bit top-down DIB. The shared application icon
+// must remain unchanged in the taskbar and in the window caption.
+HICON CreateUnreadIcon() {
+  constexpr int size = 32;
+  BITMAPINFO bmi = {};
+  bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  bmi.bmiHeader.biWidth = size;
+  bmi.bmiHeader.biHeight = -size;
+  bmi.bmiHeader.biPlanes = 1;
+  bmi.bmiHeader.biBitCount = 32;
+  bmi.bmiHeader.biCompression = BI_RGB;
+  HDC dc = ::CreateCompatibleDC(nullptr);
+  if (!dc) return nullptr;
+  void* bits = nullptr;
+  HBITMAP color = ::CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+  HICON result = nullptr;
+  if (color && bits) {
+    HGDIOBJ old = ::SelectObject(dc, color);
+    ::ZeroMemory(bits, size * size * 4);
+    const BOOL drawn = ::DrawIconEx(dc, 0, 0, AppIcon(), size, size, 0, nullptr, DI_NORMAL);
+    ::GdiFlush();
+    ::SelectObject(dc, old);
+    if (drawn) {
+      burrow::DrawUnreadDot(static_cast<unsigned char*>(bits), size, size,
+                            burrow::PixelOrder::Bgra);
+      const unsigned char mask[size * size / 8] = {};
+      ICONINFO info = {};
+      info.fIcon = TRUE;
+      info.hbmColor = color;
+      info.hbmMask = ::CreateBitmap(size, size, 1, 1, mask);
+      if (info.hbmMask) {
+        result = ::CreateIconIndirect(&info);
+        ::DeleteObject(info.hbmMask);
+      }
+    }
+  }
+  if (color) ::DeleteObject(color);
+  ::DeleteDC(dc);
+  return result;
+}
 
 bool StartsWithBurrowScheme(const std::string& s) {
   static constexpr char kScheme[] = "burrow://";
@@ -101,7 +147,7 @@ TrayController::TrayController(flutter::BinaryMessenger* messenger, HWND hwnd,
             if (it != map->end()) {
               if (const auto* n = std::get_if<int32_t>(&it->second)) {
                 unread_count_ = *n > 0 ? *n : 0;
-                UpdateTooltip();
+                UpdateIcon();
               }
             }
           }
@@ -153,6 +199,7 @@ TrayController::~TrayController() {
     share_channel_.reset();
   }
   RemoveIcon();
+  if (unread_icon_) ::DestroyIcon(unread_icon_);
 }
 
 void TrayController::EnsureIcon() {
@@ -165,14 +212,13 @@ void TrayController::EnsureIcon() {
   nid.uID = kTrayIconId;
   nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
   nid.uCallbackMessage = kTrayCallbackMsg;
-  nid.hIcon = ::LoadIconW(::GetModuleHandleW(nullptr),
-                          MAKEINTRESOURCEW(IDI_APP_ICON));
+  nid.hIcon = AppIcon();
   wcscpy_s(nid.szTip, L"Burrow");
   if (::Shell_NotifyIconW(NIM_ADD, &nid)) {
     nid.uVersion = NOTIFYICON_VERSION_4;
     ::Shell_NotifyIconW(NIM_SETVERSION, &nid);
     tray_created_ = true;
-    UpdateTooltip();
+    UpdateIcon();
   }
 }
 
@@ -188,7 +234,7 @@ void TrayController::RemoveIcon() {
   tray_created_ = false;
 }
 
-void TrayController::UpdateTooltip() {
+void TrayController::UpdateIcon() {
   if (!tray_created_ || hwnd_ == nullptr) {
     return;
   }
@@ -196,7 +242,9 @@ void TrayController::UpdateTooltip() {
   nid.cbSize = sizeof(nid);
   nid.hWnd = hwnd_;
   nid.uID = kTrayIconId;
-  nid.uFlags = NIF_TIP;
+  nid.uFlags = NIF_TIP | NIF_SHOWTIP | NIF_ICON;
+  if (unread_count_ > 0 && !unread_icon_) unread_icon_ = CreateUnreadIcon();
+  nid.hIcon = unread_count_ > 0 && unread_icon_ ? unread_icon_ : AppIcon();
   if (unread_count_ > 0) {
     swprintf_s(nid.szTip, L"Burrow (%d)", unread_count_);
   } else {

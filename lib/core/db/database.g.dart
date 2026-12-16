@@ -540,6 +540,17 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, ChatRow> {
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
+  static const VerificationMeta _pinPositionMeta = const VerificationMeta(
+    'pinPosition',
+  );
+  @override
+  late final GeneratedColumn<int> pinPosition = GeneratedColumn<int>(
+    'pin_position',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _pinnedMeta = const VerificationMeta('pinned');
   @override
   late final GeneratedColumn<bool> pinned = GeneratedColumn<bool>(
@@ -715,6 +726,7 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, ChatRow> {
     peerReadUpTo,
     unread,
     unreadMentions,
+    pinPosition,
     pinned,
     role,
     lastText,
@@ -826,6 +838,15 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, ChatRow> {
         unreadMentions.isAcceptableOrUnknown(
           data['unread_mentions']!,
           _unreadMentionsMeta,
+        ),
+      );
+    }
+    if (data.containsKey('pin_position')) {
+      context.handle(
+        _pinPositionMeta,
+        pinPosition.isAcceptableOrUnknown(
+          data['pin_position']!,
+          _pinPositionMeta,
         ),
       );
     }
@@ -985,6 +1006,10 @@ class $ChatsTable extends Chats with TableInfo<$ChatsTable, ChatRow> {
         DriftSqlType.int,
         data['${effectivePrefix}unread_mentions'],
       )!,
+      pinPosition: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}pin_position'],
+      ),
       pinned: attachedDatabase.typeMapping.read(
         DriftSqlType.bool,
         data['${effectivePrefix}pinned'],
@@ -1063,6 +1088,7 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
   final int peerReadUpTo;
   final int unread;
   final int unreadMentions;
+  final int? pinPosition;
   final bool pinned;
   final String role;
   final String lastText;
@@ -1090,6 +1116,7 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
     required this.peerReadUpTo,
     required this.unread,
     required this.unreadMentions,
+    this.pinPosition,
     required this.pinned,
     required this.role,
     required this.lastText,
@@ -1126,6 +1153,9 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
     map['peer_read_up_to'] = Variable<int>(peerReadUpTo);
     map['unread'] = Variable<int>(unread);
     map['unread_mentions'] = Variable<int>(unreadMentions);
+    if (!nullToAbsent || pinPosition != null) {
+      map['pin_position'] = Variable<int>(pinPosition);
+    }
     map['pinned'] = Variable<bool>(pinned);
     map['role'] = Variable<String>(role);
     map['last_text'] = Variable<String>(lastText);
@@ -1169,6 +1199,9 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
       peerReadUpTo: Value(peerReadUpTo),
       unread: Value(unread),
       unreadMentions: Value(unreadMentions),
+      pinPosition: pinPosition == null && nullToAbsent
+          ? const Value.absent()
+          : Value(pinPosition),
       pinned: Value(pinned),
       role: Value(role),
       lastText: Value(lastText),
@@ -1210,6 +1243,7 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
       peerReadUpTo: serializer.fromJson<int>(json['peerReadUpTo']),
       unread: serializer.fromJson<int>(json['unread']),
       unreadMentions: serializer.fromJson<int>(json['unreadMentions']),
+      pinPosition: serializer.fromJson<int?>(json['pinPosition']),
       pinned: serializer.fromJson<bool>(json['pinned']),
       role: serializer.fromJson<String>(json['role']),
       lastText: serializer.fromJson<String>(json['lastText']),
@@ -1242,6 +1276,7 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
       'peerReadUpTo': serializer.toJson<int>(peerReadUpTo),
       'unread': serializer.toJson<int>(unread),
       'unreadMentions': serializer.toJson<int>(unreadMentions),
+      'pinPosition': serializer.toJson<int?>(pinPosition),
       'pinned': serializer.toJson<bool>(pinned),
       'role': serializer.toJson<String>(role),
       'lastText': serializer.toJson<String>(lastText),
@@ -1272,6 +1307,7 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
     int? peerReadUpTo,
     int? unread,
     int? unreadMentions,
+    Value<int?> pinPosition = const Value.absent(),
     bool? pinned,
     String? role,
     String? lastText,
@@ -1299,6 +1335,7 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
     peerReadUpTo: peerReadUpTo ?? this.peerReadUpTo,
     unread: unread ?? this.unread,
     unreadMentions: unreadMentions ?? this.unreadMentions,
+    pinPosition: pinPosition.present ? pinPosition.value : this.pinPosition,
     pinned: pinned ?? this.pinned,
     role: role ?? this.role,
     lastText: lastText ?? this.lastText,
@@ -1336,6 +1373,9 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
       unreadMentions: data.unreadMentions.present
           ? data.unreadMentions.value
           : this.unreadMentions,
+      pinPosition: data.pinPosition.present
+          ? data.pinPosition.value
+          : this.pinPosition,
       pinned: data.pinned.present ? data.pinned.value : this.pinned,
       role: data.role.present ? data.role.value : this.role,
       lastText: data.lastText.present ? data.lastText.value : this.lastText,
@@ -1382,6 +1422,7 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
           ..write('peerReadUpTo: $peerReadUpTo, ')
           ..write('unread: $unread, ')
           ..write('unreadMentions: $unreadMentions, ')
+          ..write('pinPosition: $pinPosition, ')
           ..write('pinned: $pinned, ')
           ..write('role: $role, ')
           ..write('lastText: $lastText, ')
@@ -1414,6 +1455,7 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
     peerReadUpTo,
     unread,
     unreadMentions,
+    pinPosition,
     pinned,
     role,
     lastText,
@@ -1445,6 +1487,7 @@ class ChatRow extends DataClass implements Insertable<ChatRow> {
           other.peerReadUpTo == this.peerReadUpTo &&
           other.unread == this.unread &&
           other.unreadMentions == this.unreadMentions &&
+          other.pinPosition == this.pinPosition &&
           other.pinned == this.pinned &&
           other.role == this.role &&
           other.lastText == this.lastText &&
@@ -1474,6 +1517,7 @@ class ChatsCompanion extends UpdateCompanion<ChatRow> {
   final Value<int> peerReadUpTo;
   final Value<int> unread;
   final Value<int> unreadMentions;
+  final Value<int?> pinPosition;
   final Value<bool> pinned;
   final Value<String> role;
   final Value<String> lastText;
@@ -1502,6 +1546,7 @@ class ChatsCompanion extends UpdateCompanion<ChatRow> {
     this.peerReadUpTo = const Value.absent(),
     this.unread = const Value.absent(),
     this.unreadMentions = const Value.absent(),
+    this.pinPosition = const Value.absent(),
     this.pinned = const Value.absent(),
     this.role = const Value.absent(),
     this.lastText = const Value.absent(),
@@ -1531,6 +1576,7 @@ class ChatsCompanion extends UpdateCompanion<ChatRow> {
     this.peerReadUpTo = const Value.absent(),
     this.unread = const Value.absent(),
     this.unreadMentions = const Value.absent(),
+    this.pinPosition = const Value.absent(),
     this.pinned = const Value.absent(),
     this.role = const Value.absent(),
     this.lastText = const Value.absent(),
@@ -1562,6 +1608,7 @@ class ChatsCompanion extends UpdateCompanion<ChatRow> {
     Expression<int>? peerReadUpTo,
     Expression<int>? unread,
     Expression<int>? unreadMentions,
+    Expression<int>? pinPosition,
     Expression<bool>? pinned,
     Expression<String>? role,
     Expression<String>? lastText,
@@ -1591,6 +1638,7 @@ class ChatsCompanion extends UpdateCompanion<ChatRow> {
       if (peerReadUpTo != null) 'peer_read_up_to': peerReadUpTo,
       if (unread != null) 'unread': unread,
       if (unreadMentions != null) 'unread_mentions': unreadMentions,
+      if (pinPosition != null) 'pin_position': pinPosition,
       if (pinned != null) 'pinned': pinned,
       if (role != null) 'role': role,
       if (lastText != null) 'last_text': lastText,
@@ -1622,6 +1670,7 @@ class ChatsCompanion extends UpdateCompanion<ChatRow> {
     Value<int>? peerReadUpTo,
     Value<int>? unread,
     Value<int>? unreadMentions,
+    Value<int?>? pinPosition,
     Value<bool>? pinned,
     Value<String>? role,
     Value<String>? lastText,
@@ -1651,6 +1700,7 @@ class ChatsCompanion extends UpdateCompanion<ChatRow> {
       peerReadUpTo: peerReadUpTo ?? this.peerReadUpTo,
       unread: unread ?? this.unread,
       unreadMentions: unreadMentions ?? this.unreadMentions,
+      pinPosition: pinPosition ?? this.pinPosition,
       pinned: pinned ?? this.pinned,
       role: role ?? this.role,
       lastText: lastText ?? this.lastText,
@@ -1707,6 +1757,9 @@ class ChatsCompanion extends UpdateCompanion<ChatRow> {
     }
     if (unreadMentions.present) {
       map['unread_mentions'] = Variable<int>(unreadMentions.value);
+    }
+    if (pinPosition.present) {
+      map['pin_position'] = Variable<int>(pinPosition.value);
     }
     if (pinned.present) {
       map['pinned'] = Variable<bool>(pinned.value);
@@ -1771,6 +1824,7 @@ class ChatsCompanion extends UpdateCompanion<ChatRow> {
           ..write('peerReadUpTo: $peerReadUpTo, ')
           ..write('unread: $unread, ')
           ..write('unreadMentions: $unreadMentions, ')
+          ..write('pinPosition: $pinPosition, ')
           ..write('pinned: $pinned, ')
           ..write('role: $role, ')
           ..write('lastText: $lastText, ')
@@ -5127,6 +5181,7 @@ typedef $$ChatsTableCreateCompanionBuilder = ChatsCompanion Function({
   Value<int> peerReadUpTo,
   Value<int> unread,
   Value<int> unreadMentions,
+  Value<int?> pinPosition,
   Value<bool> pinned,
   Value<String> role,
   Value<String> lastText,
@@ -5156,6 +5211,7 @@ typedef $$ChatsTableUpdateCompanionBuilder = ChatsCompanion Function({
   Value<int> peerReadUpTo,
   Value<int> unread,
   Value<int> unreadMentions,
+  Value<int?> pinPosition,
   Value<bool> pinned,
   Value<String> role,
   Value<String> lastText,
@@ -5238,6 +5294,11 @@ class $$ChatsTableFilterComposer extends Composer<_$AppDatabase, $ChatsTable> {
 
   ColumnFilters<int> get unreadMentions => $composableBuilder(
     column: $table.unreadMentions,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get pinPosition => $composableBuilder(
+    column: $table.pinPosition,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -5381,6 +5442,11 @@ class $$ChatsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get pinPosition => $composableBuilder(
+    column: $table.pinPosition,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<bool> get pinned => $composableBuilder(
     column: $table.pinned,
     builder: (column) => ColumnOrderings(column),
@@ -5505,6 +5571,11 @@ class $$ChatsTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<int> get pinPosition => $composableBuilder(
+    column: $table.pinPosition,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<bool> get pinned =>
       $composableBuilder(column: $table.pinned, builder: (column) => column);
 
@@ -5602,6 +5673,7 @@ class $$ChatsTableTableManager
                 Value<int> peerReadUpTo = const Value.absent(),
                 Value<int> unread = const Value.absent(),
                 Value<int> unreadMentions = const Value.absent(),
+                Value<int?> pinPosition = const Value.absent(),
                 Value<bool> pinned = const Value.absent(),
                 Value<String> role = const Value.absent(),
                 Value<String> lastText = const Value.absent(),
@@ -5630,6 +5702,7 @@ class $$ChatsTableTableManager
                 peerReadUpTo: peerReadUpTo,
                 unread: unread,
                 unreadMentions: unreadMentions,
+                pinPosition: pinPosition,
                 pinned: pinned,
                 role: role,
                 lastText: lastText,
@@ -5660,6 +5733,7 @@ class $$ChatsTableTableManager
                 Value<int> peerReadUpTo = const Value.absent(),
                 Value<int> unread = const Value.absent(),
                 Value<int> unreadMentions = const Value.absent(),
+                Value<int?> pinPosition = const Value.absent(),
                 Value<bool> pinned = const Value.absent(),
                 Value<String> role = const Value.absent(),
                 Value<String> lastText = const Value.absent(),
@@ -5688,6 +5762,7 @@ class $$ChatsTableTableManager
                 peerReadUpTo: peerReadUpTo,
                 unread: unread,
                 unreadMentions: unreadMentions,
+                pinPosition: pinPosition,
                 pinned: pinned,
                 role: role,
                 lastText: lastText,

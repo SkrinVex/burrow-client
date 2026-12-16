@@ -8,7 +8,44 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:material_ui/material_ui.dart' show Color, debugPrint;
 
 import '../desktop/tray.dart';
+import '../media/media_cache.dart';
 import 'fcm.dart';
+
+Future<File?> notificationAvatar(MediaCache? cache, String? mediaId, {String? fallback}) async {
+  if (cache == null) return null;
+  for (final id in [mediaId, fallback]) {
+    if (id == null || !RegExp(r'^[A-Za-z0-9_-]{8,64}$').hasMatch(id)) continue;
+    try {
+      final cached = await cache.cached(id, avatar: true);
+      final file =
+          cached ??
+          (id == mediaId ? await cache.get(id, avatar: true).timeout(const Duration(milliseconds: 600)) : null);
+      if (file != null && await file.length() > 0) return file;
+    } catch (_) {
+      // Ошибка чтения кеша не должна мешать показу уведомления.
+    }
+  }
+  return null;
+}
+
+String missedMessagesText(int count) {
+  final noun = count % 100 >= 11 && count % 100 <= 14
+      ? 'новых сообщений'
+      : switch (count % 10) {
+          1 => 'новое сообщение',
+          2 || 3 || 4 => 'новых сообщения',
+          _ => 'новых сообщений',
+        };
+  return '$count $noun';
+}
+
+String missedChatsText(List<String> titles) {
+  final names = titles
+      .take(3)
+      .map((name) => name.runes.length > 32 ? '${String.fromCharCodes(name.runes.take(32))}…' : name)
+      .join(', ');
+  return titles.length > 3 ? '$names и ещё ${titles.length - 3}' : names;
+}
 
 /// Убирает управляющие символы, ломающие Windows Toast XML и системные уведомления.
 String sanitizeNotifText(String s) => s.replaceAll(RegExp(r'[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]'), ' ').trim();
@@ -61,6 +98,9 @@ NotifAction? parseNotificationResponse({
   if (base == null) return null;
 
   final account = base['account'] is String ? base['account'] as String : null;
+  if (base['open'] == 'summary' && account != null) {
+    return OpenChatAction(OpenChat('', account: account, summary: true));
+  }
   if (base['open'] == 'reports') {
     final rawReportId = base['report_id'];
     final reportId = rawReportId is String && Notifications.isChatId(rawReportId) ? rawReportId : '';
@@ -102,6 +142,7 @@ class Notifications {
 
   static final _plugin = FlutterLocalNotificationsPlugin();
   static bool _ready = false;
+  static final _summaryChats = <String, Set<String>>{};
   static ReceivePort? _bgPort;
 
   /// Нажали на уведомление — открыть чат (задаётся приложением).
@@ -294,6 +335,8 @@ class Notifications {
   static String requestsKey(String chatId, String server, String userId) =>
       '${keyFor(chatId, server, userId)}/requests';
 
+  static String summaryKey(String server, String userId) => 'summary/$server/$userId';
+
   static String securityKey(String server, String userId) => 'security/$server/$userId';
 
   static String reportKey(String reportId, String server, String userId) =>
@@ -370,7 +413,11 @@ class Notifications {
     bool mention = false,
     int chatSeq = 0,
     bool canReply = true,
+    File? avatar,
+    Set<String> summaryChats = const {},
+    bool onlyAlertOnce = false,
   }) async {
+    final summary = summaryChats.isNotEmpty;
     if (!_ready) await init();
     if (!_ready) return;
     final cleanTitle = sanitizeNotifText(title);
@@ -380,7 +427,9 @@ class Notifications {
         id: idFor(key ?? chatId),
         title: cleanTitle.isEmpty ? 'Burrow' : cleanTitle,
         body: cleanBody.isEmpty ? 'Новое сообщение' : cleanBody,
-        payload: jsonEncode({'chat_id': chatId, 'account': ?account, 'chat_seq': chatSeq}),
+        payload: summary
+            ? jsonEncode({'open': 'summary', 'account': account})
+            : jsonEncode({'chat_id': chatId, 'account': ?account, 'chat_seq': chatSeq}),
         notificationDetails: NotificationDetails(
           android: AndroidNotificationDetails(
             mention ? 'mentions' : 'messages',
@@ -388,43 +437,62 @@ class Notifications {
             importance: Importance.high,
             priority: Priority.high,
             category: AndroidNotificationCategory.message,
+            onlyAlertOnce: onlyAlertOnce,
+            largeIcon: avatar == null ? null : FilePathAndroidBitmap(avatar.path),
             visibility: NotificationVisibility.private,
             color: const Color(0xFFFF8A3D),
-            actions: [
-              const AndroidNotificationAction(
-                'mark_read',
-                'Прочитано',
-                showsUserInterface: false,
-                cancelNotification: true,
-              ),
-              if (canReply)
-                const AndroidNotificationAction(
-                  'reply',
-                  'Ответить',
-                  showsUserInterface: false,
-                  cancelNotification: true,
-                  inputs: [AndroidNotificationActionInput(label: 'Ответить…')],
-                ),
-            ],
+            actions: summary
+                ? const []
+                : [
+                    const AndroidNotificationAction(
+                      'mark_read',
+                      'Прочитано',
+                      showsUserInterface: false,
+                      cancelNotification: true,
+                    ),
+                    if (canReply)
+                      const AndroidNotificationAction(
+                        'reply',
+                        'Ответить',
+                        showsUserInterface: false,
+                        cancelNotification: true,
+                        inputs: [AndroidNotificationActionInput(label: 'Ответить…')],
+                      ),
+                  ],
           ),
-          linux: const LinuxNotificationDetails(
+          linux: LinuxNotificationDetails(
+            icon: avatar == null ? null : FilePathLinuxIcon(avatar.path),
             category: LinuxNotificationCategory.imReceived,
-            actions: [LinuxNotificationAction(key: 'mark_read', label: 'Прочитано')],
+            actions: summary ? const [] : const [LinuxNotificationAction(key: 'mark_read', label: 'Прочитано')],
           ),
           windows: WindowsNotificationDetails(
-            inputs: canReply ? const [WindowsTextInput(id: 'reply', placeHolderContent: 'Ответить…')] : const [],
-            actions: [
-              if (canReply)
-                WindowsAction(
-                  content: 'Ответить',
-                  arguments: _actionArgs('reply', chatId, account, chatSeq),
-                  inputId: 'reply',
+            images: [
+              if (avatar != null)
+                WindowsImage(
+                  avatar.absolute.uri,
+                  altText: 'Аватар',
+                  placement: WindowsImagePlacement.appLogoOverride,
+                  crop: WindowsImageCrop.circle,
                 ),
-              WindowsAction(content: 'Прочитано', arguments: _actionArgs('mark_read', chatId, account, chatSeq)),
             ],
+            inputs: !summary && canReply
+                ? const [WindowsTextInput(id: 'reply', placeHolderContent: 'Ответить…')]
+                : const [],
+            actions: summary
+                ? const []
+                : [
+                    if (canReply)
+                      WindowsAction(
+                        content: 'Ответить',
+                        arguments: _actionArgs('reply', chatId, account, chatSeq),
+                        inputId: 'reply',
+                      ),
+                    WindowsAction(content: 'Прочитано', arguments: _actionArgs('mark_read', chatId, account, chatSeq)),
+                  ],
           ),
         ),
       );
+      if (summary && key != null) _summaryChats[key] = summaryChats.toSet();
     } catch (e) {
       debugPrint('notify: $e');
     }
@@ -451,8 +519,23 @@ class Notifications {
     return true;
   }
 
+  static Future<void> cancelSummary(String server, String userId) async {
+    final key = summaryKey(server, userId);
+    _summaryChats.remove(key);
+    if (!_ready) return;
+    try {
+      await _plugin.cancel(id: idFor(key));
+    } catch (_) {}
+  }
+
   /// Убрать уведомление чата: и по ключу аккаунта, и старое (от сервера без получателя).
   static Future<void> cancelChat(String chatId, {String? server, String? userId}) async {
+    if (server != null && userId != null) {
+      final remaining = _summaryChats[summaryKey(server, userId)];
+      if (remaining != null && remaining.remove(chatId) && remaining.isEmpty) {
+        await cancelSummary(server, userId);
+      }
+    }
     final keys = [chatId, if (server != null && userId != null) keyFor(chatId, server, userId)];
     for (final k in keys) {
       if (Platform.isAndroid) await Fcm.clearChat(k);
@@ -466,7 +549,14 @@ class Notifications {
 
 /// Цель перехода по нажатию на уведомление: чат, заявки или жалобы.
 class OpenChat {
-  const OpenChat(this.chatId, {this.account, this.requests = false, this.reports = false, this.reportId = ''});
+  const OpenChat(
+    this.chatId, {
+    this.account,
+    this.requests = false,
+    this.reports = false,
+    this.summary = false,
+    this.reportId = '',
+  });
 
   final String chatId;
   final String? account;
@@ -476,5 +566,6 @@ class OpenChat {
 
   /// Открыть раздел жалоб (и при наличии [reportId] — конкретную карточку).
   final bool reports;
+  final bool summary;
   final String reportId;
 }

@@ -25,7 +25,7 @@ class TrayController {
   void RemoveIcon();
   void ShowContextMenu();
   void RestoreWindow();
-  void UpdateTooltip();
+  void UpdateIcon();
   void EmitMethod(const char* name);
 
   HWND hwnd_;
@@ -37,6 +37,7 @@ class TrayController {
   bool quitting_ = false;
   bool hidden_ = false;
   int unread_count_ = 0;
+  HICON unread_icon_ = nullptr;
   std::vector<std::string> pending_share_;
 };
 

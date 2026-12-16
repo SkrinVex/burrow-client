@@ -1,11 +1,11 @@
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/api/models.dart';
 import '../../widgets/burrow_logo.dart';
 import '../../widgets/panel.dart';
+import '../update/update_actions.dart';
 
 /// Официальный сервер — подсказка на первом экране. Сборка для своего сервера:
 /// `--dart-define=BURROW_DEFAULT_SERVER=chat.example.com`; пустое значение убирает кнопку.
@@ -25,7 +25,7 @@ class _ServerScreenState extends State<ServerScreen> {
   bool _busy = false;
 
   /// Сервер требует версию новее — где её скачать.
-  String? _download;
+  ClientOutdatedException? _download;
 
   Future<void> _official() async {
     _domain.text = officialServer;
@@ -45,7 +45,7 @@ class _ServerScreenState extends State<ServerScreen> {
       if (mounted) {
         setState(() {
           _error = e.message;
-          _download = e.downloadUrl;
+          _download = e;
         });
       }
     } on ApiException catch (e) {
@@ -133,13 +133,12 @@ class _ServerScreenState extends State<ServerScreen> {
                             ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5))
                             : const Text('Дальше'),
                       ),
-                      if (_download case final url?) ...[
+                      if (_download case final update?) ...[
                         const SizedBox(height: 8),
-                        OutlinedButton.icon(
-                          onPressed: () =>
-                              launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication).catchError((_) => false),
-                          icon: const Icon(Icons.download),
-                          label: const Text('Скачать обновление'),
+                        UpdateActions(
+                          url: update.downloadUrl,
+                          version: update.minVersion,
+                          directUpdates: update.directUpdates,
                         ),
                       ],
                     ],

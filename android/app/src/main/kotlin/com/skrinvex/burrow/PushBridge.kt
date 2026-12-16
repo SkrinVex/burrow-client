@@ -18,6 +18,7 @@ import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -94,8 +95,12 @@ object PushBridge {
     }
 
     /** Сохраняет адрес API и токен аккаунта в AndroidKeyStore AES-256-GCM для фоновых ответов из уведомления. */
-    fun syncAccount(ctx: Context, server: String, user: String, apiBase: String, token: String) {
+    fun syncAccount(ctx: Context, server: String, user: String, apiBase: String, token: String, accountId: String) {
         if (server.isEmpty() || user.isEmpty() || apiBase.isEmpty() || token.isEmpty()) return
+        val folder = accountId.replace(Regex("[^A-Za-z0-9_.-]"), "_")
+        if (folder.isNotEmpty()) {
+            prefs(ctx).edit().putString("media:$server|$user", if (folder.startsWith(".")) "_$folder" else folder).apply()
+        }
         val k = credKey() ?: return
         try {
             val payload = JSONObject().put("api", apiBase).put("tok", token).toString().toByteArray(Charsets.UTF_8)
@@ -201,15 +206,20 @@ object PushBridge {
     }
 
     /** Вышли из аккаунта — его пуши больше не показываем; последний аккаунт сервера уносит и ключ. */
+    @Synchronized
     fun dropAccount(ctx: Context, server: String, user: String) {
+        bursts.remove("summary/$server/$user")
         val keys = keys(ctx)
         val acc = accounts(ctx).filter { it != "$server|$user" && it != "$server|*" }.toSet()
         if (acc.none { it.startsWith("$server|") }) keys.remove(server)
         save(ctx, keys, acc)
+        prefs(ctx).edit().remove("media:$server|$user").apply()
         credPrefs(ctx).edit().remove("c:$server|$user").apply()
     }
 
+    @Synchronized
     fun forget(ctx: Context) {
+        bursts.clear()
         prefs(ctx).edit().clear().apply()
         credPrefs(ctx).edit().clear().apply()
         if (available(ctx)) {
@@ -232,7 +242,7 @@ object PushBridge {
         val server = intent.getStringExtra(EXTRA_SERVER) ?: ""
         val open = intent.getStringExtra(EXTRA_OPEN) ?: ""
         val chat = intent.getStringExtra(EXTRA_CHAT) ?: ""
-        if (server.isEmpty() || (chat.isEmpty() && open != "reports")) return null
+        if (server.isEmpty() || (chat.isEmpty() && open != "reports" && open != "summary")) return null
         return mapOf(
             "chat" to chat,
             "server" to server,
@@ -254,6 +264,7 @@ object PushBridge {
         val sender: String = "",
         val senderId: String = "",
         val avatar: String = "",
+        val chatAvatar: String = "",
         val text: String = "",
         val type: String = "message",
         val reportId: String = "",
@@ -274,7 +285,21 @@ object PushBridge {
     private fun preview(ctx: Context) = prefs(ctx).getBoolean("preview", true)
 
     /** Чат открыли в приложении — забываем накопленные строки уведомления. */
-    fun clearChat(ctx: Context, chatId: String) = prefs(ctx).edit().remove("lines:$chatId").apply()
+    @Synchronized
+    fun clearChat(ctx: Context, chatId: String) {
+        prefs(ctx).edit().remove("lines:$chatId").apply()
+        val iterator = bursts.iterator()
+        while (iterator.hasNext()) {
+            val (key, burst) = iterator.next()
+            if (burst.titles.remove(chatId) != null && burst.titles.isEmpty()) {
+                iterator.remove()
+                if (burst.count >= 3) {
+                    val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    nm.cancel(notificationId(key))
+                }
+            }
+        }
+    }
 
     private fun decrypt(key: String, raw: ByteArray): JSONObject? = try {
         val k = Base64.decode(key, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
@@ -333,22 +358,26 @@ object PushBridge {
             sender = str("sender", 64),
             senderId = str("sender_id", 64),
             avatar = str("avatar", 64),
+            chatAvatar = str("chat_avatar", 64),
             text = str("text", 200),
             type = type.take(32),
             reportId = reportId,
         )
     }
 
-    /**
-     * Аватарка из кеша приложения (папка files/media/<аккаунт>/<id>): качать её
-     * здесь нечем — токена у нативной части нет. Если ещё не видели — без картинки.
-     */
-    private fun cachedAvatar(ctx: Context, mediaId: String): Bitmap? {
+    /** Читаем только кеш получателя. На старых версиях файлы лежали рядом с вложениями. */
+    private fun cachedAvatar(ctx: Context, p: Payload, mediaId: String): Bitmap? {
         if (!Regex("^[A-Za-z0-9_-]{8,64}$").matches(mediaId)) return null
-        val root = File(ctx.filesDir, "media")
-        val f = root.listFiles()?.asSequence()?.map { File(it, mediaId) }?.firstOrNull { it.isFile } ?: return null
+        val folder = prefs(ctx).getString("media:${p.server}|${p.to}", null) ?: return null
+        val root = File(ctx.filesDir, "media/$folder")
+        val f = File(root, "avatars/$mediaId").takeIf { it.isFile } ?: File(root, mediaId)
+        if (!f.isFile) return null
         return try {
-            val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(f.path, opts)
+            opts.inJustDecodeBounds = false
+            opts.inSampleSize = 1
+            while (maxOf(opts.outWidth, opts.outHeight) / opts.inSampleSize > 512) opts.inSampleSize *= 2
             BitmapFactory.decodeFile(f.path, opts)?.let(::circle)
         } catch (_: Throwable) {
             null
@@ -508,6 +537,56 @@ object PushBridge {
         }
     }
 
+    private class Burst {
+        val titles = linkedMapOf<String, String>()
+        var last = 0L
+        var count = 0
+    }
+
+    private val bursts = mutableMapOf<String, Burst>()
+
+    // Повторяем правило UnifiedPush. Не откладываем показ таймером:
+    // после возврата onMessageReceived Android вправе выгрузить процесс.
+    @Synchronized
+    private fun showBurst(ctx: Context, nm: NotificationManager, p: Payload, title: String, channelId: String): Boolean {
+        if (p.to.isEmpty()) return false
+        val key = "summary/${p.server}/${p.to}"
+        val now = SystemClock.elapsedRealtime()
+        val burst = bursts[key]?.takeIf { now - it.last <= 4000 } ?: Burst().also { bursts[key] = it }
+        burst.last = now
+        burst.count++
+        val changed = burst.titles.put(p.key, title) == null
+        if (burst.count < 3) return false
+        if (burst.count > 3 && (!changed || burst.titles.size > 4)) return true
+
+        val id = notificationId(key)
+        val open = Intent(ctx, MainActivity::class.java)
+            .putExtra(EXTRA_SERVER, p.server)
+            .putExtra(EXTRA_TO, p.to)
+            .putExtra(EXTRA_OPEN, "summary")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val pi = PendingIntent.getActivity(ctx, id, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val body = burst.titles.values.joinToString(limit = 3, truncated = "и другие")
+        @Suppress("DEPRECATION")
+        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(ctx, channelId) else Notification.Builder(ctx)
+        b.setSmallIcon(R.drawable.ic_stat_burrow)
+            .setContentTitle("Новые сообщения")
+            .setContentText(body)
+            .setOnlyAlertOnce(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+        try {
+            nm.notify(id, b.build())
+            if (burst.count == 3) {
+                burst.titles.keys.forEach { nm.cancel(notificationId(it)) }
+            }
+        } catch (_: SecurityException) {
+            // Пользователь не дал разрешение на уведомления.
+        }
+        return true
+    }
+
     fun show(ctx: Context, p: Payload) {
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (p.type == "read") {
@@ -529,17 +608,6 @@ object PushBridge {
                 ),
             )
         }
-        val id = notificationId(p.key)
-        val open = Intent(ctx, MainActivity::class.java)
-            .putExtra(EXTRA_CHAT, p.chatId)
-            .putExtra(EXTRA_SERVER, p.server)
-            .putExtra(EXTRA_TO, p.to)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        val pi = PendingIntent.getActivity(
-            ctx, id, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        @Suppress("DEPRECATION")
-        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(ctx, channelId) else Notification.Builder(ctx)
         // Старый сервер не присылает имён — тогда как раньше: «Burrow / Новое сообщение».
         val showText = preview(ctx) && p.text.isNotEmpty()
         val line = when {
@@ -552,7 +620,20 @@ object PushBridge {
             p.sender.isNotEmpty() -> p.sender
             else -> "Burrow"
         }
-        val avatar = if (p.avatar.isNotEmpty()) cachedAvatar(ctx, p.avatar) else null
+        if (showBurst(ctx, nm, p, title, channelId)) return
+        val id = notificationId(p.key)
+        val open = Intent(ctx, MainActivity::class.java)
+            .putExtra(EXTRA_CHAT, p.chatId)
+            .putExtra(EXTRA_SERVER, p.server)
+            .putExtra(EXTRA_TO, p.to)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val pi = PendingIntent.getActivity(
+            ctx, id, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        @Suppress("DEPRECATION")
+        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(ctx, channelId) else Notification.Builder(ctx)
+        val senderAvatar = cachedAvatar(ctx, p, p.avatar)
+        val avatar = if (p.group) cachedAvatar(ctx, p, p.chatAvatar) ?: senderAvatar else senderAvatar
         // Несколько сообщений подряд — стопкой, как в Telegram (последние 6).
         val lines = rememberLine(ctx, nm, id, p.key, p.sender, line)
         if (Build.VERSION.SDK_INT >= 28 && p.sender.isNotEmpty()) {
@@ -565,7 +646,7 @@ object PushBridge {
             for (i in 0 until lines.length()) {
                 val o = lines.getJSONObject(i)
                 val pb = android.app.Person.Builder().setName(o.optString("from").ifEmpty { title })
-                if (i == lines.length() - 1 && avatar != null) pb.setIcon(Icon.createWithBitmap(avatar))
+                if (i == lines.length() - 1 && senderAvatar != null) pb.setIcon(Icon.createWithBitmap(senderAvatar))
                 style.addMessage(o.optString("text"), o.optLong("at"), pb.build())
             }
             b.setStyle(style)

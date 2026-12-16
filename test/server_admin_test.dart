@@ -11,6 +11,7 @@ class _FakeServer extends Interceptor {
   final patches = <Object?>[];
   var registration = 'invite_only';
   var minVersion = '';
+  var directUpdates = true;
 
   Map<String, dynamic> get settings => {
     'settings': [
@@ -36,6 +37,14 @@ class _FakeServer extends Interceptor {
       },
       {'key': 'push.preview', 'type': 'bool', 'value': true, 'default': true, 'overridden': false, 'title': 'Текст'},
       {
+        'key': 'client.direct_updates',
+        'type': 'bool',
+        'value': directUpdates,
+        'default': true,
+        'overridden': !directUpdates,
+        'title': 'Скачивание обновлений в приложении',
+      },
+      {
         'key': 'client.min_version',
         'type': 'version',
         'value': minVersion,
@@ -55,6 +64,7 @@ class _FakeServer extends Interceptor {
     if (o.method == 'PATCH') {
       patches.add(o.data);
       registration = (o.data as Map)['registration'] as String? ?? registration;
+      directUpdates = (o.data as Map)['client.direct_updates'] as bool? ?? directUpdates;
       minVersion = (o.data as Map)['client.min_version'] as String? ?? minVersion;
     }
     h.resolve(Response(requestOptions: o, statusCode: 200, data: settings));
@@ -116,5 +126,10 @@ void main() {
       {'client.min_version': '0.1.60'},
     ]);
     expect(find.text('0.1.60'), findsOneWidget);
+
+    await tester.tap(find.text('Скачивание обновлений в приложении'));
+    await tester.pumpAndSettle();
+    expect(server.patches.last, {'client.direct_updates': false});
+    expect(server.directUpdates, isFalse);
   });
 }

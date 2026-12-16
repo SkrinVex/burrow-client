@@ -11,6 +11,7 @@ class DesktopTray {
 
   static bool _initialized = false;
   static bool _available = false;
+  static int _unreadCount = 0;
   static bool _hidden = false;
   static final ValueNotifier<bool> hiddenNotifier = ValueNotifier<bool>(false);
   static void Function(bool hidden)? _onHiddenChanged;
@@ -30,6 +31,7 @@ class DesktopTray {
     try {
       final ok = await _channel.invokeMethod<bool>('init', {'minimizeToTray': minimizeToTray});
       _available = ok ?? false;
+      await setUnreadCount(_unreadCount);
     } on MissingPluginException {
       _available = false;
     } on PlatformException {
@@ -64,11 +66,12 @@ class DesktopTray {
     } catch (_) {}
   }
 
-  /// Обновляет счётчик непрочитанных сообщений в подсказке трея.
+  /// Обновляет точку и счётчик. Список чатов может загрузиться раньше инициализации трея.
   static Future<void> setUnreadCount(int count) async {
+    _unreadCount = count < 0 ? 0 : count;
     if (!isSupported || !_initialized) return;
     try {
-      await _channel.invokeMethod<void>('setUnreadCount', {'count': count < 0 ? 0 : count});
+      await _channel.invokeMethod<void>('setUnreadCount', {'count': _unreadCount});
     } catch (_) {}
   }
 

@@ -11,7 +11,13 @@ import 'dart:convert' show jsonDecode;
 import 'package:dio/dio.dart';
 
 class ServerFeatures {
-  const ServerFeatures([this.names = const {}, this.minClientVersion, this.latestClientVersion, this.downloadUrl]);
+  const ServerFeatures([
+    this.names = const {},
+    this.minClientVersion,
+    this.latestClientVersion,
+    this.downloadUrl,
+    this.directUpdates = true,
+  ]);
 
   /// Ответ `/.well-known/burrow` (JSON-объект или его текст). Чужое — пустой список.
   factory ServerFeatures.fromWellKnown(Object? json) {
@@ -31,6 +37,7 @@ class ServerFeatures {
       str('min_version'),
       str('latest_version'),
       str('download_url'),
+      client['direct_updates'] != false,
     );
   }
 
@@ -100,6 +107,7 @@ class ServerFeatures {
   final String? minClientVersion;
   final String? latestClientVersion;
   final String? downloadUrl;
+  final bool directUpdates;
 
   bool has(String feature) => names.contains(feature);
 

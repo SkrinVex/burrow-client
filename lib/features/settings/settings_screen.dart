@@ -221,11 +221,15 @@ class _NotifySettings extends StatefulWidget {
 
 class _NotifySettingsState extends State<_NotifySettings> {
   bool? _preview;
+  bool? _chatSound;
   bool? _minimizeToTray;
 
   @override
   void initState() {
     super.initState();
+    PushPrefs.chatSound().then((v) {
+      if (mounted) setState(() => _chatSound = v);
+    });
     PushPrefs.preview().then((v) {
       if (mounted) setState(() => _preview = v);
     });
@@ -282,6 +286,18 @@ class _NotifySettingsState extends State<_NotifySettings> {
             title: const Text('Показывать текст'),
             subtitle: const Text('Иначе — только «Новое сообщение» и от кого'),
           ),
+          SwitchListTile(
+            value: _chatSound ?? true,
+            onChanged: _chatSound == null
+                ? null
+                : (v) async {
+                    setState(() => _chatSound = v);
+                    await PushPrefs.setChatSound(v);
+                  },
+            secondary: const Icon(Icons.volume_up_outlined),
+            title: const Text('Звук в открытом чате'),
+            subtitle: const Text('Короткий сигнал при новом сообщении, если чат не заглушён'),
+          ),
           if (DesktopTray.isSupported)
             SwitchListTile(
               value: _minimizeToTray ?? true,
@@ -326,7 +342,7 @@ class _CacheTileState extends ConsumerState<_CacheTile> {
       final dir = await MediaCache.dirFor(s.id);
       if (await dir.exists()) {
         await for (final f in dir.list(recursive: true, followLinks: false)) {
-          if (f is File && !MediaCache.isAvatar(f.path)) total += await f.length();
+          if (f is File && !MediaCache.isAvatar(f.path) && !MediaCache.isRecording(f.path)) total += await f.length();
         }
       }
     } catch (_) {}

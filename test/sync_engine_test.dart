@@ -50,15 +50,16 @@ class FakeApi implements BurrowApi {
     return e;
   }
 
+  int syncPageSize = 1000;
   Object? syncError; // ответ на /sync и /chats
 
   @override
   Future<SyncPage> sync(int since) async {
     if (syncError != null) throw syncError!;
     return SyncPage(
-      events: log.where((e) => e.seq > since).toList(),
-      nextSince: log.length,
-      hasMore: false,
+      events: log.where((e) => e.seq > since).take(syncPageSize).toList(),
+      nextSince: (since + syncPageSize).clamp(0, log.length),
+      hasMore: log.length > since + syncPageSize,
       reset: false,
     );
   }
@@ -458,6 +459,32 @@ void main() {
     expect((await db.select(db.messages).getSingle()).deleted, isTrue);
   });
 
+  test('Догрузка нескольких страниц даёт одну сводку с последним сообщением каждого чата', () async {
+    final live = <Message>[];
+    final batches = <List<MissedChat>>[];
+    final liveSub = engine.incoming.listen(live.add);
+    final missedSub = engine.missed.listen(batches.add);
+    addTearDown(liveSub.cancel);
+    addTearDown(missedSub.cancel);
+
+    api.syncPageSize = 2;
+    for (var i = 1; i <= 5; i++) {
+      api.push('message.new', api.msgJson('missed-$i', peer, 'Пропущено $i'));
+    }
+    api.push('message.new', {...api.msgJson('another', peer, 'Другой чат'), 'chat_id': 'chat-2'});
+    await engine.catchUp();
+    await engine.catchUp();
+    await pumpEventQueue();
+    expect(live, isEmpty);
+    expect(batches.single.map((item) => item.count), [5, 1]);
+    expect(batches.single.first.latest.content.text, 'Пропущено 5');
+
+    await engine.handleLive(api.push('message.new', api.msgJson('after', peer, 'Онлайн')));
+    await pumpEventQueue();
+    expect(live.single.content.text, 'Онлайн');
+    expect(batches, hasLength(1));
+  });
+
   test('уведомления: новое чужое сообщение — один раз, своё и повтор — нет', () async {
     final got = <Message>[];
     final sub = engine.incoming.listen(got.add);
@@ -575,6 +602,41 @@ void main() {
     final chat = await db.select(db.chats).getSingle();
     expect(chat.pinned, isTrue);
     expect(chat.mutedUntil, 99);
+  });
+
+  test('Позиции закреплений приходят из снимка и меняются атомарно через chat.prefs', () async {
+    await engine.ensureChatCached(
+      Chat.fromJson({
+        'id': chatId,
+        'type': 'direct',
+        'me': {'pinned': true, 'pin_position': 1},
+      }),
+    );
+    await engine.ensureChatCached(
+      Chat.fromJson({
+        'id': 'other',
+        'type': 'group',
+        'me': {'pinned': true, 'pin_position': 2},
+      }),
+    );
+    await (db.update(db.chats)..where((c) => c.id.equals('other'))).write(const ChatsCompanion(lastAt: Value(100)));
+    Future<List<String>> ids() async => (await db.watchChats(acc).first).map((c) => c.id).toList();
+    expect(await ids(), [chatId, 'other']);
+    await engine.applyEvents([
+      api.push('chat.prefs', {
+        'chat_id': chatId,
+        'pinned': true,
+        'pin_position': 2,
+        'pin_order': ['other', chatId],
+      }),
+    ]);
+    expect(await ids(), ['other', chatId]);
+    await (db.update(db.chats)..where((c) => c.id.equals(chatId))).write(const ChatsCompanion(lastAt: Value(200)));
+    expect(await ids(), ['other', chatId]);
+    await engine.applyEvents([
+      api.push('chat.prefs', {'chat_id': 'other', 'pinned': false, 'pin_position': 0}),
+    ]);
+    expect(await ids(), [chatId, 'other']);
   });
 
   test('presence: статус собеседника хранится в памяти движка', () async {

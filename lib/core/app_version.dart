@@ -74,13 +74,14 @@ final String clientHeader = '${kIsWeb ? 'web' : Platform.operatingSystem}/${curr
 /// Сервер не пускает эту версию: что показать человеку.
 @immutable
 class OutdatedInfo {
-  const OutdatedInfo({required this.minVersion, this.downloadUrl, this.message = ''});
+  const OutdatedInfo({required this.minVersion, this.downloadUrl, this.directUpdates = true, this.message = ''});
 
   /// Тело ошибки `client_outdated` (`{"code", "message", "min_version", "download_url"}`).
   factory OutdatedInfo.fromError(Map<dynamic, dynamic> err) {
     final url = err['download_url'];
     return OutdatedInfo(
       minVersion: err['min_version'] is String ? err['min_version'] as String : '',
+      directUpdates: err['direct_updates'] != false,
       downloadUrl: url is String && safeDownloadUrl(url) ? url : null,
       message: err['message'] is String ? err['message'] as String : '',
     );
@@ -88,6 +89,7 @@ class OutdatedInfo {
 
   final String minVersion;
   final String? downloadUrl;
+  final bool directUpdates;
   final String message;
 
   String get url => downloadUrl ?? defaultDownloadUrl;
@@ -98,10 +100,11 @@ class OutdatedInfo {
       other is OutdatedInfo &&
       other.minVersion == minVersion &&
       other.downloadUrl == downloadUrl &&
+      other.directUpdates == directUpdates &&
       other.message == message;
 
   @override
-  int get hashCode => Object.hash(minVersion, downloadUrl, message);
+  int get hashCode => Object.hash(minVersion, downloadUrl, directUpdates, message);
 }
 
 /// Ссылку на скачивание открываем только по https: сервер не подсунет `intent:` или `file:`.

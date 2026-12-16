@@ -16,6 +16,7 @@ import '../core/auth/session_store.dart';
 import '../core/db/database.dart';
 import '../core/desktop/tray.dart';
 import '../core/media/media_cache.dart';
+import '../core/push/chat_sound.dart';
 import '../core/push/notifications.dart';
 import '../core/push/push_prefs.dart';
 import '../core/push/push_service.dart';
@@ -159,6 +160,7 @@ class SessionNotifier extends AsyncNotifier<Sessions> {
     final s = id == null ? now.active : now.byId(id);
     if (s == null) return;
     _cancelAccountNotifs(s.id);
+    await Notifications.cancelSummary(s.domain, s.userId);
     // Движок остановить до очистки базы, иначе он допишет туда свежие события,
     // и убрать из реестра, чтобы разворот приложения его не запустил.
     await _engines.remove(s.id)?.stop();
@@ -280,7 +282,25 @@ final engineForProvider = Provider.family<SyncEngine?, String>((ref, id) {
   // И Google, и UnifiedPush советуют регистрироваться при каждом запуске; заодно спрашиваем
   // разрешение на уведомления (Android 13+).
   unawaited(Notifications.requestPermission().then((_) => PushService.enable(s), onError: (_) {}));
+  // FCM рисует уведомление без Flutter. Подготовим аватары недавних чатов
+  // после синхронизации, последовательно и только при отсутствии в кеше.
+  final warmup = Platform.isAndroid
+      ? engine.states
+            .where((state) => state == ConnState.live)
+            .asyncMap((_) async {
+              if (!ref.mounted || await PushPrefs.mode() == PushMode.off || !ref.mounted) return;
+              final cache = ref.read(mediaCacheForProvider(s.id));
+              final chats = await engine.db.watchChats(s.id).first;
+              for (final chat in chats.take(40)) {
+                if (!ref.mounted || engine.state != ConnState.live) return;
+                if (isChatMuted(chat.mutedUntil, DateTime.now().millisecondsSinceEpoch)) continue;
+                await notificationAvatar(cache, chat.avatarMedia ?? chat.peerAvatar);
+              }
+            })
+            .listen((_) {}, onError: (Object _) {})
+      : null;
   final incoming = engine.incoming.listen((m) => _notify(ref, s, m));
+  final missed = engine.missed.listen((items) => _notifyMissed(ref, s, items));
   final readChats = engine.readChats.listen((chatId) {
     _cancelPendingNotif(s.id, chatId);
     unawaited(Notifications.cancelChat(chatId, server: s.domain, userId: s.userId));
@@ -302,7 +322,9 @@ final engineForProvider = Provider.family<SyncEngine?, String>((ref, id) {
   ref.onDispose(() {
     ClientOutdated.notifier.removeListener(resume);
     sub.cancel();
+    warmup?.cancel();
     incoming.cancel();
+    missed.cancel();
     readChats.cancel();
     joins.cancel();
     security.cancel();
@@ -357,12 +379,75 @@ bool shouldShowChatNotification(ChatRow? chat, int chatSeq, {required bool menti
   return true;
 }
 
+String _notificationTitle(ChatRow chat) {
+  final title = cleanName(chat.peerName?.isNotEmpty == true ? chat.peerName! : chat.title);
+  return title.isEmpty ? 'Burrow' : title;
+}
+
+/// После /sync проверяем итоговое состояние: chat.read мог прийти на следующей странице.
+Future<void> _notifyMissed(Ref ref, AccountInfo s, List<MissedChat> items) async {
+  if (items.length == 1 && items.single.count == 1) return _notify(ref, s, items.single.latest);
+  if (ref.read(sessionProvider).value?.id != s.id) {
+    await Future<void>.delayed(const Duration(milliseconds: 1500));
+    if (!ref.mounted) return;
+  }
+  final chats = await ref.read(databaseProvider).watchChats(s.id).first;
+  if (!ref.mounted) return;
+  final active = appInForeground() && ref.read(sessionProvider).value?.id == s.id ? engineById(s.id)?.activeChat : null;
+  final now = DateTime.now().millisecondsSinceEpoch;
+  final byId = {for (final item in items) item.latest.chatId: item};
+  final visible = <ChatRow>[];
+  var count = 0;
+  var mention = false;
+  for (final chat in chats) {
+    final item = byId[chat.id];
+    if (item == null || chat.id == active || chat.unread == 0) continue;
+    final mentioned = item.mentionSeq > chat.readUpTo;
+    if (!shouldShowChatNotification(chat, item.latest.chatSeq, mention: mentioned, nowMs: now)) continue;
+    visible.add(chat);
+    mention |= mentioned;
+    count += item.count.clamp(1, chat.unread);
+  }
+  if (visible.isEmpty) return;
+  final chat = visible.first;
+  final latest = byId[chat.id]!.latest;
+  final summary = visible.length > 1;
+  final avatar = summary
+      ? null
+      : await notificationAvatar(ref.read(mediaCacheForProvider(s.id)), chat.avatarMedia ?? chat.peerAvatar);
+  if (!ref.mounted) return;
+  await Notifications.show(
+    chatId: chat.id,
+    account: s.id,
+    key: summary ? Notifications.summaryKey(s.domain, s.userId) : Notifications.keyFor(chat.id, s.domain, s.userId),
+    title: summary ? missedMessagesText(count) : _notificationTitle(chat),
+    body: summary ? missedChatsText(visible.map(_notificationTitle).toList()) : missedMessagesText(count),
+    summaryChats: summary ? {for (final c in visible) c.id} : const {},
+    mention: mention,
+    avatar: avatar,
+    chatSeq: latest.chatSeq,
+    canReply: chat.type != 'channel' || chat.role == 'owner' || chat.role == 'admin',
+  );
+}
+
 /// Уведомление о новом сообщении, пока приложение свёрнуто, окно не в фокусе, открыт другой чат или пишет второй аккаунт.
 Future<void> _notify(Ref ref, AccountInfo s, Message m) async {
   // Подавляем уведомление только когда окно открыто на этом же аккаунте и в этом же чате.
   final other = ref.read(sessionProvider).value?.id != s.id;
   final activeEngine = engineById(s.id);
-  if (!other && appInForeground() && activeEngine?.activeChat == m.chatId) return;
+  if (!other && appInForeground() && activeEngine?.activeChat == m.chatId) {
+    final chat = await ref.read(databaseProvider).chatById(s.id, m.chatId);
+    if (chat == null || !ref.mounted) return;
+    await ChatSound.instance.incoming(
+      muted: isChatMuted(chat.mutedUntil, DateTime.now().millisecondsSinceEpoch),
+      stillActive: () =>
+          ref.mounted &&
+          appInForeground() &&
+          ref.read(sessionProvider).value?.id == s.id &&
+          engineById(s.id)?.activeChat == m.chatId,
+    );
+    return;
+  }
   final db = ref.read(databaseProvider);
   final chat = await db.chatById(s.id, m.chatId);
   if (!ref.mounted) return;
@@ -376,22 +461,35 @@ Future<void> _notify(Ref ref, AccountInfo s, Message m) async {
     if (!ref.mounted || fresh == null) return;
     if (fresh.readUpTo >= msg.chatSeq) return;
     if (isChatMuted(fresh.mutedUntil, DateTime.now().millisecondsSinceEpoch) && !hasMention) return;
-    final title = cleanName(fresh.peerName?.isNotEmpty == true ? fresh.peerName! : fresh.title);
+    final title = _notificationTitle(fresh);
     final preview = await PushPrefs.preview();
     final text = preview ? SyncEngine.previewOf(msg.content, msg.attachments) : 'Новое сообщение';
     // В канале пишет сам канал: имя автора не нужно.
     final group = fresh.type == 'group';
+    String? senderAvatar;
     var who = msg.sender.split(':').first.replaceFirst('@', '');
     if (group) {
       for (final member in await db.knownMembers(s.id, msg.chatId)) {
-        if (member.user.id == msg.senderId) who = member.user.title;
+        if (member.user.id == msg.senderId) {
+          who = member.user.title;
+          senderAvatar = member.user.avatarMedia;
+          break;
+        }
       }
     }
+    if (!ref.mounted) return;
+    final avatar = await notificationAvatar(
+      ref.read(mediaCacheForProvider(s.id)),
+      group ? fresh.avatarMedia : fresh.peerAvatar ?? fresh.avatarMedia,
+      fallback: senderAvatar,
+    );
+    if (!ref.mounted) return;
     await Notifications.show(
+      avatar: avatar,
       chatId: msg.chatId,
       account: s.id,
       key: Notifications.keyFor(msg.chatId, s.domain, s.userId),
-      title: title.isEmpty ? 'Burrow' : title,
+      title: title,
       body: group && preview ? '$who: $text' : text,
       mention: hasMention,
       chatSeq: msg.chatSeq,

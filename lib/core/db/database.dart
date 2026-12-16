@@ -45,6 +45,7 @@ class Chats extends Table {
   IntColumn get peerReadUpTo => integer().withDefault(const Constant(0))();
   IntColumn get unread => integer().withDefault(const Constant(0))();
   IntColumn get unreadMentions => integer().withDefault(const Constant(0))();
+  IntColumn get pinPosition => integer().nullable()();
   BoolColumn get pinned => boolean().withDefault(const Constant(false))();
   TextColumn get role => text().withDefault(const Constant('member'))();
   TextColumn get lastText => text().withDefault(const Constant(''))();
@@ -180,7 +181,7 @@ class AppDatabase extends _$AppDatabase {
       );
 
   @override
-  int get schemaVersion => 11;
+  int get schemaVersion => 12;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -241,6 +242,7 @@ class AppDatabase extends _$AppDatabase {
           "UPDATE chats SET last_text = '', last_sender_id = NULL WHERE last_text = 'Сообщение удалено'",
         );
       }
+      if (from < 12) await m.addColumn(chats, chats.pinPosition);
       if (from < 11) {
         await customStatement('CREATE INDEX IF NOT EXISTS messages_id ON messages(account_id, id)');
       }
@@ -263,7 +265,11 @@ class AppDatabase extends _$AppDatabase {
   Stream<List<ChatRow>> watchChats(String accountId) =>
       (select(chats)
             ..where((c) => c.accountId.equals(accountId))
-            ..orderBy([(c) => OrderingTerm.desc(c.pinned), (c) => OrderingTerm.desc(c.lastAt)]))
+            ..orderBy([
+              (c) => OrderingTerm.desc(c.pinned),
+              (c) => OrderingTerm.asc(c.pinPosition),
+              (c) => OrderingTerm.desc(c.lastAt),
+            ]))
           .watch();
 
   Stream<ChatRow?> watchChat(String accountId, String chatId) =>
@@ -414,12 +420,20 @@ class AppDatabase extends _$AppDatabase {
                         c.type.equals('group') |
                         (c.type.equals('channel') & c.role.isIn(['owner', 'admin']))),
               )
-              ..orderBy([(c) => OrderingTerm.desc(c.pinned), (c) => OrderingTerm.desc(c.lastAt)]))
+              ..orderBy([
+                (c) => OrderingTerm.desc(c.pinned),
+                (c) => OrderingTerm.asc(c.pinPosition),
+                (c) => OrderingTerm.desc(c.lastAt),
+              ]))
             .get();
     rows.sort((a, b) {
       if (a.type == 'saved' && b.type != 'saved') return -1;
       if (b.type == 'saved' && a.type != 'saved') return 1;
       if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
+      if (a.pinned) {
+        final rank = (a.pinPosition ?? 0).compareTo(b.pinPosition ?? 0);
+        if (rank != 0) return rank;
+      }
       return b.lastAt.compareTo(a.lastAt);
     });
     return rows;

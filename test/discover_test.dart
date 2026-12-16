@@ -108,12 +108,16 @@ void main() {
     try {
       await ApiClient.discover(
         'nora.su',
-        dio: _dio(_Adapter(wk({'min_version': '0.1.60', 'download_url': 'https://nora.su/get'}))),
+        dio: _dio(
+          _Adapter(wk({'min_version': '0.1.60', 'download_url': 'https://nora.su/get', 'direct_updates': false})),
+        ),
         mine: mine,
       );
       fail('должна быть ошибка');
     } on ClientOutdatedException catch (e) {
       expect(e.code, 'client_outdated');
+      expect(e.minVersion, '0.1.60');
+      expect(e.directUpdates, isFalse);
       expect(e.message, contains('0.1.60'));
       expect(e.message, contains('0.1.54'));
       expect(e.downloadUrl, 'https://nora.su/get');

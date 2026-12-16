@@ -19,7 +19,6 @@ import '../../core/db/shared_media.dart';
 import '../../core/desktop/tray.dart';
 import '../../core/links/burrow_links.dart';
 import '../../core/links/link_previewer.dart';
-import '../../core/media/camera_bridge.dart' show VideoNoteResult;
 import '../../core/sync/sync_engine.dart' show AccountInfo, ConnState, SyncEngine;
 import '../../core/text/last_seen.dart';
 import '../../core/text/links.dart' show containsWholeLink;
@@ -37,7 +36,6 @@ import 'attachments.dart' show AttachmentSaveMenuSection, saveAllAttachments, sa
 import 'chat_menu.dart';
 import 'composer.dart';
 import 'message_info_sheet.dart';
-import '../voice/recorder.dart' show VoiceRecording;
 import 'message_bubble.dart';
 import 'reactions.dart';
 
@@ -260,69 +258,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         });
       }
     }());
-  }
-
-  /// Загрузить запись и отправить голосовое. Три попытки при обрыве связи.
-  Future<String?> _sendVoice(VoiceRecording r) async {
-    final api = ref.read(apiProvider);
-    final engine = ref.read(engineProvider);
-    if (api == null || engine == null) return 'нет связи с сервером';
-    final replyTo = _replyTo?.id;
-    for (var attempt = 1; ; attempt++) {
-      try {
-        final att = await api.upload(r.file, name: r.name, mime: r.mime);
-        await engine.sendVoice(widget.chatId, att, durationMs: r.durationMs, waveform: r.waveform, replyTo: replyTo);
-        if (mounted) {
-          setState(() {
-            if (_replyTo?.id == replyTo) _replyTo = null;
-          });
-          _toBottom();
-        }
-        return null;
-      } on ApiException catch (e) {
-        final transient = e.status == 0 || e.status == 429 || e.status >= 500;
-        if (!transient || attempt >= 3) return e.status == 0 ? 'нет связи' : e.message;
-        await Future<void>.delayed(Duration(seconds: 2 * attempt));
-      }
-    }
-  }
-
-  /// Загрузить видеокружок (и обложку) и отправить в чат.
-  Future<String?> _sendVideoNote(VideoNoteResult r) async {
-    final api = ref.read(apiProvider);
-    final engine = ref.read(engineProvider);
-    if (api == null || engine == null) return 'нет связи с сервером';
-    final replyTo = _replyTo?.id;
-    final stamp = DateTime.now().millisecondsSinceEpoch;
-    for (var attempt = 1; ; attempt++) {
-      try {
-        final videoAtt = await api.upload(r.videoFile, name: 'videonote-$stamp.mp4', mime: 'video/mp4');
-        Attachment? thumbAtt;
-        if (r.thumbFile != null && await r.thumbFile!.exists()) {
-          try {
-            thumbAtt = await api.upload(r.thumbFile!, name: 'videonote-thumb-$stamp.jpg', mime: 'image/jpeg');
-          } catch (_) {}
-        }
-        await engine.sendVideoNote(
-          widget.chatId,
-          videoAtt,
-          thumbnail: thumbAtt,
-          durationMs: r.durationMs,
-          replyTo: replyTo,
-        );
-        if (mounted) {
-          setState(() {
-            if (_replyTo?.id == replyTo) _replyTo = null;
-          });
-          _toBottom();
-        }
-        return null;
-      } on ApiException catch (e) {
-        final transient = e.status == 0 || e.status == 429 || e.status >= 500;
-        if (!transient || attempt >= 3) return e.status == 0 ? 'нет связи' : e.message;
-        await Future<void>.delayed(Duration(seconds: 2 * attempt));
-      }
-    }
   }
 
   @override
@@ -1315,6 +1250,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final myId = session?.userId ?? '';
     final domain = session?.domain ?? '';
     final replyTo = _replyTo;
+    // Фиксируем получателя до остановки микрофона/камеры. К моменту получения
+    // файла экран уже может быть закрыт или показывать другой чат.
+    final recordingChat = widget.chatId;
+    Future<String?> queueRecording(Future<String> Function(SyncEngine) enqueue) async {
+      if (engine == null) return 'аккаунт недоступен';
+      try {
+        await enqueue(engine);
+      } catch (_) {
+        return 'не удалось сохранить запись';
+      }
+      if (mounted && widget.chatId == recordingChat) {
+        if (_replyTo?.id == replyTo?.id) setState(() => _replyTo = null);
+        _toBottom();
+      }
+      return null;
+    }
+
     final firstUnread = _firstUnread(msgs, myId);
     final selectedMsgs = _selecting
         ? [
@@ -1709,9 +1661,29 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                   },
                   onRecording: () => engine?.sendTyping(widget.chatId, kind: 'voice'),
                   onUploading: () => engine?.sendTyping(widget.chatId, kind: 'upload'),
-                  onSendVoice: (r) => _sendVoice(r),
+                  onSendVoice: (r) => queueRecording(
+                    (e) => e.queueRecording(
+                      recordingChat,
+                      r.file,
+                      name: r.name,
+                      mime: r.mime,
+                      durationMs: r.durationMs,
+                      waveform: r.waveform,
+                      replyTo: replyTo?.id,
+                    ),
+                  ),
                   supportsVideoNotes: supportsVideoNotes,
-                  onSendVideoNote: _sendVideoNote,
+                  onSendVideoNote: (r) => queueRecording(
+                    (e) => e.queueRecording(
+                      recordingChat,
+                      r.videoFile,
+                      name: 'videonote-${DateTime.now().millisecondsSinceEpoch}.mp4',
+                      mime: 'video/mp4',
+                      durationMs: r.durationMs,
+                      thumbnail: r.thumbFile,
+                      replyTo: replyTo?.id,
+                    ),
+                  ),
                   onRecordingVideoNote: () => engine?.sendTyping(widget.chatId, kind: 'video_note'),
                 )
               else if (!gone && chat?.type == 'channel')

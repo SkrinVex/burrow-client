@@ -50,34 +50,35 @@ class PushPrefs {
   }
 
   /// Показывать текст сообщения в уведомлениях (иначе — «Новое сообщение»).
-  static Future<bool> preview() async {
+  static Future<bool> preview() => _enabled('notify_no_preview');
+
+  static Future<void> setPreview(bool on) => _setEnabled('notify_no_preview', on);
+
+  static Future<bool> chatSound() => _enabled('no_chat_sound');
+
+  static Future<void> setChatSound(bool on) => _setEnabled('no_chat_sound', on);
+
+  static Future<bool> _enabled(String flag) async {
     try {
-      return !await (await _file('notify_no_preview')).exists();
+      return !await (await _file(flag)).exists();
     } catch (_) {
       return true;
     }
   }
 
-  static Future<void> setPreview(bool on) async {
+  static Future<void> _setEnabled(String flag, bool on) async {
     try {
-      final f = await _file('notify_no_preview');
-      on ? (await f.exists() ? await f.delete() : null) : await f.writeAsString('1');
+      final f = await _file(flag);
+      if (!on) {
+        await f.writeAsString('1');
+      } else if (await f.exists()) {
+        await f.delete();
+      }
     } catch (_) {}
   }
 
   /// Сворачивать окно в системный трей при закрытии (по умолчанию включено на ПК).
-  static Future<bool> minimizeToTray() async {
-    try {
-      return !await (await _file('no_minimize_to_tray')).exists();
-    } catch (_) {
-      return true;
-    }
-  }
+  static Future<bool> minimizeToTray() => _enabled('no_minimize_to_tray');
 
-  static Future<void> setMinimizeToTray(bool on) async {
-    try {
-      final f = await _file('no_minimize_to_tray');
-      on ? (await f.exists() ? await f.delete() : null) : await f.writeAsString('1');
-    } catch (_) {}
-  }
+  static Future<void> setMinimizeToTray(bool on) => _setEnabled('no_minimize_to_tray', on);
 }

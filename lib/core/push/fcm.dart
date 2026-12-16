@@ -69,11 +69,18 @@ class Fcm {
 
   /// Сохранить токен и адрес API аккаунта в шифрованном хранилище для фонового «Ответить»/«Прочитано».
   static Future<void> syncAccount({
+    required String accountId,
     required String server,
     required String userId,
     required String apiBase,
     required String token,
-  }) => _call<void>('syncAccount', {'server': server, 'user': userId, 'apiBase': apiBase, 'token': token});
+  }) => _call<void>('syncAccount', {
+    'accountId': accountId,
+    'server': server,
+    'user': userId,
+    'apiBase': apiBase,
+    'token': token,
+  });
 }
 
 /// Куда ведёт нажатое уведомление: чат и (если известно) чей аккаунт.

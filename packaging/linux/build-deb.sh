@@ -19,6 +19,8 @@ install -m644 "$BUNDLE/data/flutter_assets/assets/brand/icon-256.png" \
   "$ROOT/usr/share/icons/hicolor/256x256/apps/com.skrinvex.burrow.png"
 
 SIZE=$(du -sk "$ROOT" --exclude=DEBIAN | cut -f1)
+# Не устанавливаем пакет поверх рабочей версии, если системная glibc слишком старая.
+GLIBC=$(readelf -V "$BUNDLE/burrow" "$BUNDLE"/lib/*.so | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)
 cat > "$ROOT/DEBIAN/control" <<CONTROL
 Package: burrow
 Version: $VERSION
@@ -28,7 +30,7 @@ Installed-Size: $SIZE
 Section: net
 Priority: optional
 Homepage: https://github.com/SkrinVex
-Depends: libgtk-3-0 | libgtk-3-0t64, libsecret-1-0, libgstreamer1.0-0, libgstreamer-plugins-base1.0-0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-libav, ffmpeg, pulseaudio-utils
+Depends: libc6 (>= ${GLIBC#GLIBC_}), desktop-file-utils, xdg-utils, libgtk-3-0 | libgtk-3-0t64, libsecret-1-0, libgstreamer1.0-0, libgstreamer-plugins-base1.0-0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-libav, ffmpeg, pulseaudio-utils
 Recommends: gnome-keyring | kwalletmanager, gstreamer1.0-pulseaudio | gstreamer1.0-pipewire
 Description: Burrow — мессенджер для своего сервера
  Клиент Burrow: чаты, группы, файлы, голосовые сообщения и уведомления.

@@ -26,7 +26,7 @@ release_id() {
 }
 id=$(release_id)
 if [ -z "$id" ]; then
-  body=$(python3 -c 'import json,os; print(json.dumps({"tag_name":"v"+os.environ["VERSION"],"target_commitish":os.environ["GITHUB_SHA"],"name":"Burrow "+os.environ["VERSION"],"body":"Сборка из коммита "+os.environ["GITHUB_SHA"]+". Android: Burrow-"+os.environ["VERSION"]+".apk (для старых 32-битных — -armv7.apk). Linux: .deb (Ubuntu, Debian, Mint) или .tar.gz."}))')
+  body=$(python3 -c 'import json,os; print(json.dumps({"tag_name":"v"+os.environ["VERSION"],"target_commitish":os.environ["GITHUB_SHA"],"name":"Burrow "+os.environ["VERSION"],"body":"Сборка из коммита "+os.environ["GITHUB_SHA"]+". Android: Burrow-"+os.environ["VERSION"]+".apk (для старых 32-битных — -armv7.apk). Linux: bash Burrow-"+os.environ["VERSION"]+"-linux-x64.run, .deb или .tar.gz."}))')
   curl -sS -o /dev/null -X POST -H "$AUTH" -H "Content-Type: application/json" -d "$body" \
     "$API/v1/repos/$GITHUB_REPOSITORY/releases" || true
   # Параллельная сборка могла создать релиз одновременно — берём тот, что есть.

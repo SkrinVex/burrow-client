@@ -64,7 +64,14 @@ class _ServerScreenState extends ConsumerState<ServerAdminScreen> {
     setState(() => _saving.add(key));
     try {
       final items = await run();
-      if (mounted) setState(() => _items = items);
+      if (!mounted) return;
+      setState(() => _items = items);
+      if (key.startsWith('client.')) {
+        final api = ref.read(apiProvider);
+        final id = ref.read(sessionProvider).value?.id;
+        if (api != null) ServerFeatures.forget(api.origin);
+        if (id != null) ref.invalidate(serverFeaturesProvider(id));
+      }
     } on ApiException catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_explain(e))));
     } finally {
@@ -121,7 +128,7 @@ class _ServerScreenState extends ConsumerState<ServerAdminScreen> {
     ),
     ('Устройства', ['limits.max_sessions', 'limits.session_idle_days']),
     ('Хранение', ['retention.messages_days', 'retention.events_days', 'retention.unsent_file_hours']),
-    ('Приложение', ['client.min_version', 'client.latest_version', 'client.download_url']),
+    ('Приложение', ['client.min_version', 'client.latest_version', 'client.download_url', 'client.direct_updates']),
   ];
 
   @override
@@ -234,7 +241,16 @@ class _ServerScreenState extends ConsumerState<ServerAdminScreen> {
                     child: Column(
                       children: [
                         for (final k in keys)
-                          if (_find(k) case final s?) _NumberTile(s, busy: _saving.contains(k), onTap: () => _edit(s)),
+                          if (_find(k) case final s?)
+                            if (s.type == 'bool')
+                              SwitchListTile(
+                                title: Text(s.title),
+                                subtitle: s.help.isEmpty ? null : Text(s.help),
+                                value: s.value == true,
+                                onChanged: _saving.contains(k) ? null : (value) => _set(s, value),
+                              )
+                            else
+                              _NumberTile(s, busy: _saving.contains(k), onTap: () => _edit(s)),
                       ],
                     ),
                   ),

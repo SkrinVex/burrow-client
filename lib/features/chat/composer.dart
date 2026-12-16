@@ -13,6 +13,7 @@ import '../../core/links/burrow_links.dart';
 import '../../core/links/link_previewer.dart';
 import '../../core/media/camera_bridge.dart';
 import '../../core/media/clipboard_files.dart';
+import '../../core/push/chat_sound.dart';
 import '../../core/text/links.dart';
 import '../../core/text/mentions.dart';
 import '../../widgets/avatar.dart';
@@ -602,7 +603,15 @@ class _ComposerState extends State<Composer> {
     if (_desktop) _focus.requestFocus();
   }
 
+  void _syncRecording() {
+    ChatSound.instance.setRecording(
+      this,
+      mounted && (_recorder.recording || _vnSession != null || _vnStarting || _voiceStarting),
+    );
+  }
+
   void _onRecorder() {
+    _syncRecording();
     if (_recorder.recording != _recWasOn) {
       _recWasOn = _recorder.recording;
       _recTyping?.cancel();
@@ -822,6 +831,7 @@ class _ComposerState extends State<Composer> {
   Future<void> _startVoice() async {
     if (_voiceFailed != null || _voiceStarting) return;
     _voiceStarting = true;
+    _syncRecording();
     try {
       // Лимит длины — с сервера, но запись не ждёт ответа: без сети он придёт через
       // десяток секунд или не придёт вовсе (тогда 15 минут, как по умолчанию).
@@ -851,28 +861,31 @@ class _ComposerState extends State<Composer> {
       }
     } finally {
       _voiceStarting = false;
+      _syncRecording();
     }
   }
 
   Future<void> _sendVoice() async {
+    final send = widget.onSendVoice;
     final r = await _recorder.finish();
     if (r == null) return;
-    await _deliverVoice(r);
+    await _deliverVoice(r, send);
   }
 
   bool _limitAsked = false;
 
-  Future<void> _deliverVoice(VoiceRecording r) async {
-    final send = widget.onSendVoice;
-    if (!mounted || send == null) {
+  Future<void> _deliverVoice(VoiceRecording r, Future<String?> Function(VoiceRecording r)? send) async {
+    if (send == null) {
       unawaited(r.file.delete().then((_) {}, onError: (_) {}));
       return;
     }
-    setState(() {
-      _voiceSending = true;
-      _voiceError = null;
-      _voiceFailed = null;
-    });
+    if (mounted) {
+      setState(() {
+        _voiceSending = true;
+        _voiceError = null;
+        _voiceFailed = null;
+      });
+    }
     final err = await send(r);
     if (!mounted) {
       // Повторить уже некому — файл не храним.
@@ -921,6 +934,7 @@ class _ComposerState extends State<Composer> {
       return;
     }
     _vnStarting = true;
+    _syncRecording();
     _vnCanceledDuringStart = false;
     CameraBridge.onPreviewLayout = _onVnPreviewLayout;
     try {
@@ -983,6 +997,7 @@ class _ComposerState extends State<Composer> {
       }
     } finally {
       _vnStarting = false;
+      _syncRecording();
     }
   }
 
@@ -1024,6 +1039,7 @@ class _ComposerState extends State<Composer> {
       _vnHolding = false;
       _vnLocked = false;
     }
+    _syncRecording();
     if (hadSession) {
       await CameraBridge.cancelVideoNote();
     }
@@ -1046,10 +1062,11 @@ class _ComposerState extends State<Composer> {
       _vnHolding = false;
       _vnLocked = false;
     });
+    final send = widget.onSendVideoNote;
     try {
-      final res = await CameraBridge.stopVideoNote();
+      final res = await CameraBridge.stopVideoNote().whenComplete(_syncRecording);
       if (res != null) {
-        await _deliverVideoNote(res);
+        await _deliverVideoNote(res, send);
       } else if (mounted) {
         setState(() => _vnSending = false);
       }
@@ -1066,18 +1083,19 @@ class _ComposerState extends State<Composer> {
     }
   }
 
-  Future<void> _deliverVideoNote(VideoNoteResult r) async {
-    final send = widget.onSendVideoNote;
-    if (!mounted || send == null) {
+  Future<void> _deliverVideoNote(VideoNoteResult r, Future<String?> Function(VideoNoteResult r)? send) async {
+    if (send == null) {
       unawaited(r.videoFile.delete().then((_) {}, onError: (_) {}));
       unawaited(r.thumbFile?.delete().then((_) {}, onError: (_) {}));
       return;
     }
-    setState(() {
-      _vnSending = true;
-      _voiceError = null;
-      _vnFailed = null;
-    });
+    if (mounted) {
+      setState(() {
+        _vnSending = true;
+        _voiceError = null;
+        _vnFailed = null;
+      });
+    }
     final err = await send(r);
     if (!mounted) {
       unawaited(r.videoFile.delete().then((_) {}, onError: (_) {}));
@@ -1223,6 +1241,7 @@ class _ComposerState extends State<Composer> {
 
   @override
   void dispose() {
+    ChatSound.instance.setRecording(this, false);
     _holdTimer?.cancel();
     _vnTimer?.cancel();
     if (_vnStarting) _vnCanceledDuringStart = true;
@@ -1334,8 +1353,8 @@ class _ComposerState extends State<Composer> {
                     videoNote: _vnSending || (_vnFailed != null && _voiceFailed == null),
                     error: _voiceError,
                     onRetry: _voiceFailed != null
-                        ? () => _deliverVoice(_voiceFailed!)
-                        : (_vnFailed != null ? () => _deliverVideoNote(_vnFailed!) : null),
+                        ? () => _deliverVoice(_voiceFailed!, widget.onSendVoice)
+                        : (_vnFailed != null ? () => _deliverVideoNote(_vnFailed!, widget.onSendVideoNote) : null),
                     onDrop: (_voiceFailed != null || _vnFailed != null) ? _dropFailedVoice : null,
                   )
                 : const SizedBox(width: double.infinity),

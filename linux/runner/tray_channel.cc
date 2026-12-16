@@ -1,4 +1,5 @@
 #include "tray_channel.h"
+#include "../../desktop/tray_badge.h"
 
 #include <gio/gio.h>
 #include <gdk-pixbuf/gdk-pixbuf.h>
@@ -311,6 +312,13 @@ GVariant* build_icon_pixmap_variant(TrayState* state) {
     gsize len = 0;
     const guint8* data =
         static_cast<const guint8*>(g_bytes_get_data(state->icon_argb, &len));
+    std::vector<guint8> badged;
+    if (state->unread_count > 0) {
+      badged.assign(data, data + len);
+      burrow::DrawUnreadDot(badged.data(), state->icon_w, state->icon_h,
+                            burrow::PixelOrder::Argb);
+      data = badged.data();
+    }
     GVariant* bytes_var =
         g_variant_new_fixed_array(G_VARIANT_TYPE_BYTE, data, len, 1);
     g_variant_builder_add(&builder, "(ii@ay)", static_cast<gint32>(state->icon_w),
@@ -397,7 +405,9 @@ GVariant* sni_get_property(GDBusConnection* connection,
     return g_variant_new_uint32(0);
   }
   if (std::strcmp(property_name, "IconName") == 0) {
-    return g_variant_new_string("com.skrinvex.burrow");
+    // A theme name takes precedence over the supplied pixmap on KDE.
+    return g_variant_new_string(state->unread_count > 0 && state->icon_argb
+                                    ? "" : "com.skrinvex.burrow");
   }
   if (std::strcmp(property_name, "IconPixmap") == 0) {
     return build_icon_pixmap_variant(state.get());
@@ -821,8 +831,14 @@ void tray_method_call_cb(FlMethodChannel* channel,
       FlValue* v = fl_value_lookup_string(args, "count");
       if (v != nullptr && fl_value_get_type(v) == FL_VALUE_TYPE_INT) {
         const int64_t n = fl_value_get_int(v);
+        const bool changed = (state->unread_count > 0) != (n > 0);
         state->unread_count = n > 0 ? static_cast<int>(n) : 0;
         if (state->bus != nullptr && state->sni_reg_id != 0) {
+          if (changed) {
+            g_dbus_connection_emit_signal(
+                state->bus, nullptr, "/StatusNotifierItem",
+                "org.kde.StatusNotifierItem", "NewIcon", nullptr, nullptr);
+          }
           g_dbus_connection_emit_signal(
               state->bus, nullptr, "/StatusNotifierItem",
               "org.kde.StatusNotifierItem", "NewToolTip", nullptr, nullptr);

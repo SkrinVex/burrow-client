@@ -122,7 +122,7 @@ void main() {
     test('индекс messages_id, messageById и messagesByIds работают и исключают удалённые', () async {
       final db = AppDatabase(NativeDatabase.memory());
       addTearDown(db.close);
-      expect(db.schemaVersion, 11);
+      expect(db.schemaVersion, greaterThanOrEqualTo(11));
 
       final indexes = await db.customSelect("PRAGMA index_list('messages')").get();
       expect(indexes.map((r) => r.read<String>('name')), contains('messages_id'));

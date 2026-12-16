@@ -165,7 +165,9 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
         _links.onSessions(s);
         if (Platform.isAndroid) {
           for (final a in s.all) {
-            unawaited(Fcm.syncAccount(server: a.domain, userId: a.userId, apiBase: a.apiBase, token: a.token));
+            unawaited(
+              Fcm.syncAccount(accountId: a.id, server: a.domain, userId: a.userId, apiBase: a.apiBase, token: a.token),
+            );
           }
         }
       }
@@ -245,6 +247,7 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
         account: acc?.id,
         requests: t.open == 'requests',
         reports: t.open == 'reports',
+        summary: t.open == 'summary',
         reportId: t.reportId,
       ),
     );
@@ -252,7 +255,7 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
 
   Future<void> _openChat(OpenChat c) async {
     if (!mounted) return;
-    if (!c.reports && !Notifications.isChatId(c.chatId)) return;
+    if (!c.summary && !c.reports && !Notifications.isChatId(c.chatId)) return;
     final reportId = c.reports && Notifications.isChatId(c.reportId) ? c.reportId : '';
     final sessions = await ref.read(sessionsProvider.future);
     if (c.account != null) {
@@ -262,6 +265,10 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
     }
     if (!mounted) return;
     final router = ref.read(routerProvider);
+    if (c.summary) {
+      router.go('/');
+      return;
+    }
     if (c.reports) {
       router.go(reportId.isEmpty ? '/settings/reports' : '/settings/reports/$reportId');
       return;

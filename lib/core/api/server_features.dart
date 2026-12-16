@@ -69,6 +69,7 @@ class ServerFeatures {
   static const chatSearch = 'chat_search';
 
   /// Подсказки людей и обзор публичных каналов без запроса.
+  static const personalPrivacy = 'personal_privacy';
   static const publicSearch = 'public_search';
 
   /// Удаление группы или канала целиком (создатель, админ сервера) и модерация сообщений админом сервера.

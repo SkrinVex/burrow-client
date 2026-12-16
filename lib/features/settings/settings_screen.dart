@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../profile/personal.dart';
 import '../../core/api/server_features.dart';
 import '../../app/server_features.dart';
 import '../../core/app_version.dart';
@@ -77,6 +78,10 @@ class SettingsScreen extends ConsumerWidget {
                 onChanged: ref.read(themeModeProvider.notifier).set,
               ),
             ),
+            if (ref.watch(activeSupportsProvider(ServerFeatures.personalPrivacy))) ...[
+              const SectionLabel('Приватность'),
+              const PrivacyPanel(),
+            ],
             const PushSettings(),
             const SectionLabel('Уведомления'),
             const _NotifySettings(),

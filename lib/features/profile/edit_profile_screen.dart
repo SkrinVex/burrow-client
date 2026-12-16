@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import 'personal.dart';
 import '../../app/server_features.dart';
 import '../../core/api/models.dart';
 import '../../core/api/server_features.dart';
@@ -218,44 +219,49 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                     ),
                   ),
                 ],
-                const SectionLabel('Кто видит, когда я был в сети'),
-                Panel(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      PillSwitch<String>(
-                        options: const [('everyone', 'Все'), ('nobody', 'Никто')],
-                        value: privacy.lastSeen,
-                        onChanged: (v) => _privacy(me, Privacy(lastSeen: v, groups: privacy.groups)),
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        privacy.lastSeen == 'nobody'
-                            ? 'Собеседники увидят «был(а) недавно» вместо точного времени и не узнают, что вы в сети.'
-                            : 'Собеседники видят «в сети» и когда вы заходили.',
-                        style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
-                      ),
-                    ],
+                if (ref.watch(activeSupportsProvider(ServerFeatures.personalPrivacy))) ...[
+                  const SectionLabel('Приватность'),
+                  const PrivacyPanel(),
+                ] else ...[
+                  const SectionLabel('Кто видит, когда я был в сети'),
+                  Panel(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        PillSwitch<String>(
+                          options: const [('everyone', 'Все'), ('nobody', 'Никто')],
+                          value: privacy.lastSeen,
+                          onChanged: (v) => _privacy(me, Privacy(lastSeen: v, groups: privacy.groups)),
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          privacy.lastSeen == 'nobody'
+                              ? 'Собеседники увидят «был(а) недавно» вместо точного времени и не узнают, что вы в сети.'
+                              : 'Собеседники видят «в сети» и когда вы заходили.',
+                          style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                const SectionLabel('Кто может добавлять меня в группы'),
-                Panel(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      PillSwitch<String>(
-                        options: const [('everyone', 'Все'), ('contacts', 'Знакомые')],
-                        value: privacy.groups,
-                        onChanged: (v) => _privacy(me, Privacy(lastSeen: privacy.lastSeen, groups: v)),
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        'Знакомые — те, с кем у вас есть личный чат. Из любой группы можно выйти.',
-                        style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
-                      ),
-                    ],
+                  const SectionLabel('Кто может добавлять меня в группы'),
+                  Panel(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        PillSwitch<String>(
+                          options: const [('everyone', 'Все'), ('contacts', 'Знакомые')],
+                          value: privacy.groups,
+                          onChanged: (v) => _privacy(me, Privacy(lastSeen: privacy.lastSeen, groups: v)),
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          'Знакомые — те, с кем у вас есть личный чат. Из любой группы можно выйти.',
+                          style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
+                ],
                 const SectionLabel('Безопасность'),
                 Panel(
                   padding: const EdgeInsets.symmetric(vertical: 4),

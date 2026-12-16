@@ -9,6 +9,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../profile/personal.dart';
 import '../../app/server_features.dart';
 import '../../app/theme.dart';
 import '../../core/push/notifications.dart';
@@ -1201,7 +1202,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final members = group
         ? ref.watch(membersProvider(widget.chatId)).value ?? const <String, Member>{}
         : const <String, Member>{};
-    final names = {for (final e in members.entries) e.key: e.value.user.title};
+    final people = ref.watch(personalProvider);
+    final blocked = chat?.type == 'direct' && people[chat?.peerId]?.blocked == true;
+    final names = {
+      for (final e in members.entries)
+        e.key: people[e.key]?.nickname.isNotEmpty == true ? people[e.key]!.nickname : e.value.user.title,
+    };
     final peerLive = chat?.type == 'direct' && chat?.peerId != null
         ? ref.watch(presenceProvider(chat!.peerId!)).value
         : null;
@@ -1236,7 +1242,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final supportsVideoNotes = ref.watch(activeSupportsProvider(ServerFeatures.videoNotes));
     final peerOnline = conn == null && (peerLive?.online ?? false);
     final muted = isChatMuted(chat?.mutedUntil ?? 0, DateTime.now().millisecondsSinceEpoch);
-    final canPost = !gone && chat != null && (chat.type != 'channel' || chat.role == 'owner' || chat.role == 'admin');
+    final canPost =
+        !blocked && !gone && chat != null && (chat.type != 'channel' || chat.role == 'owner' || chat.role == 'admin');
     final byId = {for (final m in msgs) ?m.id: m};
     final deletedIds = ref.watch(deletedMessageIdsProvider(widget.chatId)).value ?? const <String>{};
     _ensureRepliesLoaded(msgs, deletedIds, byId);
@@ -1570,7 +1577,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                               ),
                               myUserId: myId,
                               people: {
-                                for (final e in members.entries) e.key: (e.value.user.title, e.value.user.avatarMedia),
+                                for (final e in members.entries) e.key: (names[e.key]!, e.value.user.avatarMedia),
                                 if (me != null) me.id: (me.title, me.avatarMedia),
                                 if (chat?.type == 'direct' && chat?.peerId != null)
                                   chat!.peerId!: (chat.peerName ?? '', chat.peerAvatar),
@@ -1685,6 +1692,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                     ),
                   ),
                   onRecordingVideoNote: () => engine?.sendTyping(widget.chatId, kind: 'video_note'),
+                )
+              else if (blocked)
+                SafeArea(
+                  top: false,
+                  child: Center(
+                    child: TextButton.icon(
+                      onPressed: () => toggleBlock(context, ref, chat!.peerId!, title, true),
+                      icon: const Icon(Icons.lock_open_rounded),
+                      label: const Text('Разблокировать'),
+                    ),
+                  ),
                 )
               else if (!gone && chat?.type == 'channel')
                 // Подписчик писать не может: внизу — звук канала, как в Telegram.

@@ -75,6 +75,7 @@ class SyncEngine {
     WsConnect? connect,
     Random? random,
     this.onSessionRevoked,
+    this.onPersonalUpdated,
   }) : _recordingCache = recordingCache ?? (api is ApiClient ? MediaCache(api, account.id) : null),
        _connect = connect ?? _defaultConnect,
        _random = random ?? Random();
@@ -85,7 +86,7 @@ class SyncEngine {
   final AccountInfo account;
   final WsConnect _connect;
   final Random _random;
-  final void Function()? onSessionRevoked;
+  final void Function()? onSessionRevoked, onPersonalUpdated;
 
   final _lock = Lock();
   final _uuid = const Uuid();
@@ -772,6 +773,9 @@ class SyncEngine {
         await _myRead(e.data['chat_id'] as String, (e.data['up_to'] as num).toInt());
       case 'chat.read_receipt':
         await _peerRead(e.data['chat_id'] as String, (e.data['up_to'] as num).toInt());
+      case 'personal.updated':
+        onPersonalUpdated?.call();
+        break;
       case 'user.updated':
         final u = User.fromJson(e.data);
         await db.saveUsers(_acc, [u]);

@@ -249,16 +249,57 @@ class ResetCode {
   final int expiresAt;
 }
 
-class Privacy {
-  const Privacy({this.lastSeen = 'everyone', this.groups = 'everyone'});
+class PersonalUser {
+  const PersonalUser({
+    required this.id,
+    required this.username,
+    required this.displayName,
+    required this.nickname,
+    required this.blocked,
+  });
+  final String id, username, displayName, nickname;
+  final bool blocked;
+  String get title => nickname.isNotEmpty
+      ? nickname
+      : displayName.isNotEmpty
+      ? displayName
+      : username;
 
-  factory Privacy.fromJson(Map<String, dynamic> j) =>
-      Privacy(lastSeen: j['last_seen'] as String? ?? 'everyone', groups: j['groups'] as String? ?? 'everyone');
+  factory PersonalUser.fromJson(Map<String, dynamic> j) => PersonalUser(
+    id: j['id'] as String,
+    username: j['username'] as String,
+    displayName: cleanName(j['display_name'] as String),
+    nickname: cleanName(j['nickname'] as String),
+    blocked: j['blocked'] == true,
+  );
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'username': username,
+    'display_name': displayName,
+    'nickname': nickname,
+    'blocked': blocked,
+  };
+}
+
+class Privacy {
+  const Privacy({
+    this.lastSeen = 'everyone',
+    this.groups = 'everyone',
+    this.messages = 'everyone',
+    this.search = 'everyone',
+  });
+
+  factory Privacy.fromJson(Map<String, dynamic> j) => Privacy(
+    messages: j['messages'] as String? ?? 'everyone',
+    search: j['search'] as String? ?? 'everyone',
+    lastSeen: j['last_seen'] as String? ?? 'everyone',
+    groups: j['groups'] as String? ?? 'everyone',
+  );
 
   final String lastSeen; // everyone | nobody
-  final String groups; // everyone | contacts
+  final String groups, messages, search;
 
-  Map<String, dynamic> toJson() => {'last_seen': lastSeen, 'groups': groups};
+  Map<String, dynamic> toJson() => {'last_seen': lastSeen, 'groups': groups, 'messages': messages, 'search': search};
 }
 
 /// Допустимые права участника группы (выдаются через ссылку или настройки).

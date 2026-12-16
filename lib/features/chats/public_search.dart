@@ -74,8 +74,16 @@ class PublicSearchResults extends ConsumerWidget {
       for (final c in remote?.value ?? const <LinkChatPreview>[])
         if (!localIds.contains(c.id)) c,
     ];
+    final personal = ref.watch(personalProvider);
+    final domain = ref.watch(sessionProvider).value?.domain;
+    final remoteUsers = people?.value ?? const <User>[];
+    final known = {...peers, for (final u in remoteUsers) u.id};
     final users = [
-      for (final u in people?.value ?? const <User>[])
+      if (domain != null && name.isNotEmpty && !q.startsWith('@') && !link && !address)
+        for (final p in personal.values)
+          if (!known.contains(p.id) && p.nickname.toLowerCase().contains(name))
+            User(id: p.id, displayName: p.displayName, username: p.username, address: '@${p.username}:$domain'),
+      for (final u in remoteUsers)
         if (!peers.contains(u.id)) u,
     ];
     final loading = (remote?.isLoading ?? false) || (people?.isLoading ?? false);
@@ -123,11 +131,19 @@ class PublicSearchResults extends ConsumerWidget {
             query: q,
             tile: (i) {
               final user = users[i];
+              final nick = personal[user.id]?.nickname ?? "";
               return ListTile(
                 leading: Avatar(title: user.title, seed: user.id, mediaId: user.avatarMedia, size: 40),
-                title: Text(user.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                title: Text(nick.isEmpty ? user.title : nick, maxLines: 1, overflow: TextOverflow.ellipsis),
                 subtitle: Text('@${user.username}', maxLines: 1, overflow: TextOverflow.ellipsis),
-                onTap: () => onPerson(user),
+                trailing: IconButton(
+                  tooltip: 'Профиль',
+                  icon: const Icon(Icons.person_outline_rounded),
+                  onPressed: () => context.push('/user/${Uri.encodeComponent(user.address)}'),
+                ),
+                onTap: () => personal[user.id]?.blocked == true
+                    ? context.push('/user/${Uri.encodeComponent(user.address)}')
+                    : onPerson(user),
               );
             },
           ),

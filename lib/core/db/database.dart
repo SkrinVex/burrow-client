@@ -181,12 +181,34 @@ class AppDatabase extends _$AppDatabase {
       );
 
   @override
-  int get schemaVersion => 12;
+  int get schemaVersion => 13;
+
+  Future<void> _createPersonalCache() => customStatement(
+    'CREATE TABLE IF NOT EXISTS personal_cache(account_id TEXT PRIMARY KEY, owner TEXT NOT NULL, data TEXT NOT NULL)',
+  );
+
+  Future<List<PersonalUser>?> personalCache(String account, String owner) async {
+    final row = await customSelect(
+      'SELECT data FROM personal_cache WHERE account_id=? AND owner=?',
+      variables: [Variable.withString(account), Variable.withString(owner)],
+    ).getSingleOrNull();
+    if (row == null) return null;
+    return [
+      for (final item in jsonDecode(row.read<String>('data')) as List)
+        PersonalUser.fromJson(item as Map<String, dynamic>),
+    ];
+  }
+
+  Future<void> cachePersonal(String account, String owner, List<PersonalUser> people) => customStatement(
+    'INSERT OR REPLACE INTO personal_cache(account_id,owner,data) SELECT id,user_id,? FROM accounts WHERE id=? AND user_id=?',
+    [jsonEncode(people), account, owner],
+  );
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (m) async {
       await m.createAll();
+      await _createPersonalCache();
       await customStatement('CREATE INDEX IF NOT EXISTS messages_chat ON messages(account_id, chat_id, chat_seq)');
       await customStatement('CREATE INDEX IF NOT EXISTS messages_id ON messages(account_id, id)');
     },
@@ -242,6 +264,7 @@ class AppDatabase extends _$AppDatabase {
           "UPDATE chats SET last_text = '', last_sender_id = NULL WHERE last_text = 'Сообщение удалено'",
         );
       }
+      if (from < 13) await _createPersonalCache();
       if (from < 12) await m.addColumn(chats, chats.pinPosition);
       if (from < 11) {
         await customStatement('CREATE INDEX IF NOT EXISTS messages_id ON messages(account_id, id)');
@@ -258,6 +281,7 @@ class AppDatabase extends _$AppDatabase {
     await (delete(drafts)..where((d) => d.accountId.equals(accountId))).go();
     await (delete(knownUsers)..where((u) => u.accountId.equals(accountId))).go();
     await (delete(chatMembers)..where((m) => m.accountId.equals(accountId))).go();
+    await customStatement('DELETE FROM personal_cache WHERE account_id=?', [accountId]);
     await (delete(accounts)..where((a) => a.id.equals(accountId))).go();
   });
 

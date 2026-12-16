@@ -329,10 +329,31 @@ class ApiClient implements BurrowApi {
         return Chat.fromJson(r.data!);
       });
 
+  Future<List<PersonalUser>> personalUsers() => _call(() async {
+    final r = await _dio.get<Map<String, dynamic>>('/me/personal');
+    return [for (final row in r.data!['users'] as List) PersonalUser.fromJson(row as Map<String, dynamic>)];
+  });
+  Future<void> setPersonal(String id, {String? nickname, bool? blocked}) => _call(() async {
+    await _dio.patch<void>('/me/personal/${_seg(id)}', data: {'nickname': ?nickname, 'blocked': ?blocked});
+  });
+  Future<void> setPrivacy(String key, String value) => _call(() async {
+    await _dio.patch<void>(
+      '/me',
+      data: {
+        'privacy': {key: value},
+      },
+    );
+  });
+
   Future<User> updateMe({String? displayName, String? bio, String? avatarMedia, Privacy? privacy}) => _call(() async {
     final r = await _dio.patch<Map<String, dynamic>>(
       '/me',
-      data: {'display_name': ?displayName, 'bio': ?bio, 'avatar_media': ?avatarMedia, 'privacy': ?privacy?.toJson()},
+      data: {
+        'display_name': ?displayName,
+        'bio': ?bio,
+        'avatar_media': ?avatarMedia,
+        if (privacy != null) 'privacy': {'groups': privacy.groups, 'last_seen': privacy.lastSeen},
+      },
     );
     return User.fromJson(r.data!);
   });

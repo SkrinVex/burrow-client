@@ -268,6 +268,9 @@ final engineForProvider = Provider.family<SyncEngine?, String>((ref, id) {
     db: ref.watch(databaseProvider),
     api: api,
     account: s,
+    onPersonalUpdated: () {
+      if (ref.mounted) ref.invalidate(personalForProvider(s.id));
+    },
     onSessionRevoked: () => ref.read(sessionsProvider.notifier).forget(s.id),
   );
   // «В сети» — только открытый аккаунт; остальные на этом устройстве слушают в фоне.
@@ -461,7 +464,7 @@ Future<void> _notify(Ref ref, AccountInfo s, Message m) async {
     if (!ref.mounted || fresh == null) return;
     if (fresh.readUpTo >= msg.chatSeq) return;
     if (isChatMuted(fresh.mutedUntil, DateTime.now().millisecondsSinceEpoch) && !hasMention) return;
-    final title = _notificationTitle(fresh);
+    final title = _notificationTitle(personalChat(fresh, ref.read(personalForProvider(s.id)).value ?? const {}));
     final preview = await PushPrefs.preview();
     final text = preview ? SyncEngine.previewOf(msg.content, msg.attachments) : 'Новое сообщение';
     // В канале пишет сам канал: имя автора не нужно.
@@ -657,10 +660,41 @@ final connStateProvider = StreamProvider<ConnState>((ref) {
   return e.states;
 });
 
+typedef PersonalMap = Map<String, PersonalUser>;
+
+final personalForProvider = StreamProvider.family<PersonalMap, String>((ref, id) async* {
+  final account = ref.watch(accountProvider(id));
+  final api = ref.watch(apiForProvider(id));
+  if (account == null || api == null) {
+    yield const {};
+    return;
+  }
+  final features = ref.watch(serverFeaturesProvider(id));
+  final db = ref.watch(databaseProvider);
+  final cached = await db.personalCache(id, account.userId);
+  if (!ref.mounted) return;
+  if (cached != null) yield {for (final p in cached) p.id: p};
+  if (features.value?.has(ServerFeatures.personalPrivacy) != true) return;
+  final people = await api.personalUsers();
+  if (!ref.mounted) return;
+  await db.cachePersonal(id, account.userId, people);
+  yield {for (final p in people) p.id: p};
+});
+
+final personalProvider = Provider<PersonalMap>((ref) {
+  final id = ref.watch(sessionProvider).value?.id;
+  return id == null ? const {} : ref.watch(personalForProvider(id)).value ?? const {};
+});
+ChatRow personalChat(ChatRow c, PersonalMap people) {
+  final name = people[c.peerId]?.nickname;
+  return c.type == 'direct' && name != null && name.isNotEmpty ? c.copyWith(peerName: Value(name)) : c;
+}
+
 final chatsProvider = StreamProvider<List<ChatRow>>((ref) {
   final s = ref.watch(sessionProvider).value;
   if (s == null) return Stream.value(const []);
-  return ref.watch(databaseProvider).watchChats(s.id);
+  final people = ref.watch(personalProvider);
+  return ref.watch(databaseProvider).watchChats(s.id).map((rows) => [for (final c in rows) personalChat(c, people)]);
 });
 
 /// Черновики: чат → недописанный текст.
@@ -673,7 +707,8 @@ final draftsProvider = StreamProvider<Map<String, String>>((ref) {
 final chatProvider = StreamProvider.family<ChatRow?, String>((ref, chatId) {
   final s = ref.watch(sessionProvider).value;
   if (s == null) return Stream.value(null);
-  return ref.watch(databaseProvider).watchChat(s.id, chatId);
+  final people = ref.watch(personalProvider);
+  return ref.watch(databaseProvider).watchChat(s.id, chatId).map((c) => c == null ? null : personalChat(c, people));
 });
 
 /// Последние [limit] сообщений чата: лента не читается целиком, а растёт при прокрутке вверх.
@@ -750,7 +785,11 @@ final membersProvider = StreamProvider.autoDispose.family<Map<String, Member>, S
 /// Имена участников группы (user_id → имя) для подписи над чужими сообщениями.
 final memberNamesProvider = Provider.autoDispose.family<Map<String, String>, String>((ref, chatId) {
   final m = ref.watch(membersProvider(chatId)).value ?? const {};
-  return {for (final e in m.entries) e.key: e.value.user.title};
+  final people = ref.watch(personalProvider);
+  return {
+    for (final e in m.entries)
+      e.key: people[e.key]?.nickname.isNotEmpty == true ? people[e.key]!.nickname : e.value.user.title,
+  };
 });
 
 // ───────────── Доступ к чатам, заявки на вступление ─────────────

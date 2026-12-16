@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import 'personal.dart';
 import '../../app/server_features.dart';
 import '../../core/api/models.dart';
 import '../../core/api/server_features.dart';
@@ -76,6 +77,11 @@ class UserScreen extends ConsumerWidget {
         ),
         data: (u) {
           final me = u.id == session?.userId;
+          final personal = !me && !u.deleted && ref.watch(activeSupportsProvider(ServerFeatures.personalPrivacy));
+          final entry = personal ? ref.watch(personalProvider)[u.id] : null;
+          final nickname = entry?.nickname ?? '';
+          final blocked = entry?.blocked ?? false;
+          final name = nickname.isEmpty ? u.title : nickname;
           final live = ref.watch(presenceProvider(u.id)).value;
           final status = me
               ? 'это вы'
@@ -98,7 +104,7 @@ class UserScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 14),
               Text(
-                u.title,
+                name,
                 textAlign: TextAlign.center,
                 style: t.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
               ),
@@ -115,7 +121,7 @@ class UserScreen extends ConsumerWidget {
                 SocialLinksRow(links: u.links),
               ],
               const SizedBox(height: 20),
-              if (!u.deleted)
+              if (!u.deleted && !blocked)
                 Row(
                   children: [
                     Expanded(
@@ -165,6 +171,22 @@ class UserScreen extends ConsumerWidget {
                         title: SelectableText(u.bio),
                         subtitle: const Text('О себе'),
                       ),
+                    if (personal) ...[
+                      ListTile(
+                        leading: const Icon(Icons.edit_outlined),
+                        title: const Text('Имя для меня'),
+                        subtitle: Text(nickname.isEmpty ? 'Задать своё имя' : 'В профиле — ${u.title}'),
+                        onTap: () => editNickname(context, ref, u, nickname),
+                      ),
+                      ListTile(
+                        leading: Icon(blocked ? Icons.lock_open_rounded : Icons.block_rounded),
+                        title: Text(
+                          blocked ? 'Разблокировать' : 'Заблокировать',
+                          style: TextStyle(color: blocked ? t.colorScheme.primary : t.colorScheme.error),
+                        ),
+                        onTap: () => toggleBlock(context, ref, u.id, name, blocked),
+                      ),
+                    ],
                     if (!me && !u.deleted && ref.watch(activeSupportsProvider(ServerFeatures.reports)))
                       ListTile(
                         leading: Icon(Icons.flag_outlined, color: t.colorScheme.error),

@@ -68,6 +68,9 @@ class ServerFeatures {
   /// Поиск публичных групп и каналов: `GET /public/chats?q=`.
   static const chatSearch = 'chat_search';
 
+  /// Подсказки людей и обзор публичных каналов без запроса.
+  static const publicSearch = 'public_search';
+
   /// Удаление группы или канала целиком (создатель, админ сервера) и модерация сообщений админом сервера.
   static const chatDelete = 'chat_delete';
 

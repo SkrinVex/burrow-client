@@ -56,13 +56,20 @@ class _ChatsScreenState extends ConsumerState<ChatsScreen> {
           children: [
             const BurrowLogo(size: 30),
             const SizedBox(width: 12),
-            AnimatedSwitcher(
-              duration: const Duration(milliseconds: 200),
-              child: Text(conn ?? 'Burrow', key: ValueKey(conn)),
+            Flexible(
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 200),
+                child: Text(conn ?? 'Burrow', key: ValueKey(conn), maxLines: 1, overflow: TextOverflow.ellipsis),
+              ),
             ),
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'Поиск',
+            icon: const Icon(Icons.search_rounded),
+            onPressed: () => context.push('/search'),
+          ),
           const _AccountButton(),
           // Долгое нажатие — переключатель аккаунтов, как в Telegram.
           GestureDetector(

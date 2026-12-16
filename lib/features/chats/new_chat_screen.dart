@@ -10,7 +10,7 @@ import '../../core/api/api_client.dart';
 import '../../core/api/models.dart';
 import '../../core/api/server_features.dart';
 import '../../core/links/burrow_links.dart';
-import '../../core/text/last_seen.dart';
+import 'public_search.dart';
 import '../../widgets/avatar.dart';
 import '../../widgets/panel.dart';
 import '../links/join_chat_sheet.dart';
@@ -18,9 +18,11 @@ import '../links/qr_scanner_screen.dart';
 import '../settings/about.dart' show originOf;
 
 /// Новый личный чат: @имя — на этом сервере, @имя:домен — на другом.
-/// Пока вводят, ниже ищутся публичные группы и каналы сервера.
+/// Основной поиск и создание чата используют общую выдачу.
 class NewChatScreen extends ConsumerStatefulWidget {
-  const NewChatScreen({super.key});
+  const NewChatScreen({super.key, this.searchOnly = false});
+
+  final bool searchOnly;
 
   @override
   ConsumerState<NewChatScreen> createState() => _NewChatScreenState();
@@ -30,53 +32,7 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
   final _peer = TextEditingController();
   String? _error;
   bool _busy = false;
-  Timer? _debounce;
-  List<LinkChatPreview> _found = const [];
-  String _foundFor = '';
-  bool _searching = false;
-
-  /// Что искать среди публичных чатов: не ссылка, не адрес другого сервера, от двух букв.
-  String? _query(String text) {
-    final q = text.trim();
-    if (parseBurrowLinkText(q) != null || q.contains(':')) return null;
-    return q.replaceFirst('@', '').length >= 2 ? q : null;
-  }
-
-  void _changed(String text) {
-    _debounce?.cancel();
-    if (_error != null) setState(() => _error = null);
-    final q = _query(text);
-    if (q == null) {
-      if (_found.isNotEmpty || _searching) {
-        setState(() {
-          _found = const [];
-          _foundFor = '';
-          _searching = false;
-        });
-      }
-      return;
-    }
-    _debounce = Timer(const Duration(milliseconds: 350), () => _search(q));
-  }
-
-  Future<void> _search(String q) async {
-    final api = ref.read(apiProvider);
-    if (api == null || !ref.read(activeSupportsProvider(ServerFeatures.chatSearch))) return;
-    setState(() => _searching = true);
-    try {
-      final list = await api.searchPublicChats(q);
-      // Пока ждали ответ, текст поменяли — этот ответ уже не нужен.
-      if (!mounted || _query(_peer.text) != q) return;
-      setState(() {
-        _found = list;
-        _foundFor = q;
-      });
-    } catch (_) {
-      // Поиск — подсказка: без сети или при лимите просто ничего не показываем.
-    } finally {
-      if (mounted) setState(() => _searching = false);
-    }
-  }
+  void _changed(String text) => setState(() => _error = null);
 
   /// Свой чат — сразу открыть, чужой — карточка со «Вступить».
   Future<void> _openFound(LinkChatPreview c) async {
@@ -108,17 +64,20 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
         canReport: canReport,
       ),
     );
-    if (chatId != null && chatId.isNotEmpty && mounted) {
+    if (!mounted || ref.read(apiProvider) != api) return;
+    if (chatId != null && chatId.isNotEmpty) {
       context.pushReplacement('/chat/${Uri.encodeComponent(chatId)}');
-    } else if (mounted && _foundFor.isNotEmpty) {
+    } else {
       // Чат могли удалить из карточки (администратор сервера) — выдача устарела.
-      unawaited(_search(_foundFor));
+      ref.invalidate(publicChatsProvider);
     }
   }
 
-  Future<void> _open() async {
+  Future<void> _open([String? address]) async {
+    if (_busy) return;
+    final input = address ?? _peer.text.trim();
     // Вставили ссылку на профиль, группу или приглашение — открываем её, а не ищем такое имя.
-    final link = parseBurrowLinkText(_peer.text);
+    final link = parseBurrowLinkText(input);
     if (link != null) {
       Navigator.of(context).pop();
       unawaited(openBurrowLink(Uri.parse(link.toString())));
@@ -131,11 +90,12 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
       _error = null;
     });
     try {
-      final chat = await api.openDirect(_peer.text.trim());
+      final chat = await api.openDirect(input);
       // Сам чат придёт в базу событием chat.new; экран чата подхватит его из базы.
-      if (mounted) context.pushReplacement('/chat/${chat.id}');
+      if (mounted && ref.read(apiProvider) == api) context.pushReplacement('/chat/${chat.id}');
     } on ApiException catch (e) {
-      if (e.code == 'not_found' && await _openPublicByName(api)) return;
+      if (!mounted || ref.read(apiProvider) != api) return;
+      if (address == null && e.code == 'not_found' && await _openPublicByName(api, input)) return;
       if (mounted) setState(() => _error = e.code == 'not_found' ? 'Такого пользователя или чата нет' : e.message);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -143,8 +103,7 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
   }
 
   /// Человека с таким именем нет — может, это публичная группа или канал.
-  Future<bool> _openPublicByName(ApiClient api) async {
-    final name = _peer.text.trim();
+  Future<bool> _openPublicByName(ApiClient api, String name) async {
     if (name.contains(':') || !ref.read(activeSupportsProvider(ServerFeatures.chatLinks))) return false;
     try {
       await api.publicChat(name);
@@ -159,7 +118,6 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
 
   @override
   void dispose() {
-    _debounce?.cancel();
     _peer.dispose();
     super.dispose();
   }
@@ -167,6 +125,55 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
   @override
   Widget build(BuildContext context) {
     final domain = ref.watch(sessionProvider).value?.domain ?? '';
+    final results = PublicSearchResults(
+      input: _peer.text,
+      browse: widget.searchOnly,
+      onChat: _openFound,
+      onPerson: (user) => _open(user.address),
+      onExact: () => _open(),
+    );
+    if (widget.searchOnly) {
+      return Scaffold(
+        appBar: AppBar(
+          titleSpacing: 0,
+          title: TextField(
+            controller: _peer,
+            autofocus: true,
+            autocorrect: false,
+            textInputAction: TextInputAction.search,
+            onChanged: _changed,
+            onSubmitted: (value) {
+              if (value.contains(':') || parseBurrowLinkText(value) != null) _open();
+            },
+            decoration: const InputDecoration(
+              hintText: 'Люди, группы и каналы',
+              border: InputBorder.none,
+              filled: false,
+            ),
+          ),
+          actions: [
+            if (_peer.text.isNotEmpty)
+              IconButton(
+                tooltip: 'Очистить',
+                icon: const Icon(Icons.close_rounded),
+                onPressed: () {
+                  _peer.clear();
+                  _changed('');
+                },
+              ),
+          ],
+        ),
+        body: ListView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
+          children: [
+            if (_busy) const LinearProgressIndicator(),
+            if (_error != null) Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            results,
+          ],
+        ),
+      );
+    }
     return Scaffold(
       appBar: AppBar(title: const Text('Новый чат')),
       body: ListView(
@@ -185,10 +192,10 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
                   onSubmitted: (_) => _open(),
                   onChanged: _changed,
                   decoration: InputDecoration(
-                    labelText: 'Кому',
+                    labelText: 'Поиск или адрес',
                     hintText: '@alice, @bob:other.host или ссылка',
                     prefixIcon: const Icon(Icons.alternate_email_rounded),
-                    helperText: 'Без домена — пользователь сервера $domain',
+                    helperText: 'Люди, группы и каналы на $domain',
                     errorText: _error,
                   ),
                 ),
@@ -197,20 +204,7 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
               ],
             ),
           ),
-          if (_found.isNotEmpty || (_searching && _foundFor.isEmpty)) ...[
-            const SectionLabel('Публичные группы и каналы'),
-            Panel(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: _found.isEmpty
-                  ? const Padding(
-                      padding: EdgeInsets.all(16),
-                      child: Center(child: SizedBox.square(dimension: 24, child: CircularProgressIndicator())),
-                    )
-                  : Column(
-                      children: [for (final c in _found) _FoundTile(c: c, onTap: () => _openFound(c))],
-                    ),
-            ),
-          ],
+          results,
           const SizedBox(height: 12),
           Panel(
             padding: const EdgeInsets.symmetric(vertical: 6),
@@ -241,43 +235,6 @@ class _NewChatScreenState extends ConsumerState<NewChatScreen> {
           ),
         ],
       ),
-    );
-  }
-}
-
-/// Строка выдачи: аватарка, название, @имя и сколько участников.
-class _FoundTile extends StatelessWidget {
-  const _FoundTile({required this.c, required this.onTap});
-
-  final LinkChatPreview c;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context);
-    final channel = c.type == 'channel';
-    return ListTile(
-      onTap: onTap,
-      leading: Avatar(title: c.title, seed: c.id, mediaId: c.avatarMedia, size: 40),
-      title: Row(
-        children: [
-          Icon(
-            channel ? Icons.campaign_outlined : Icons.group_outlined,
-            size: 16,
-            color: t.colorScheme.onSurfaceVariant,
-          ),
-          const SizedBox(width: 6),
-          Flexible(
-            child: Text(c.title.isEmpty ? 'Без названия' : c.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-          ),
-        ],
-      ),
-      subtitle: Text(
-        [if (c.publicName != null) '@${c.publicName}', membersLabel(c.membersCount, channel: channel)].join(' · '),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
-      trailing: c.isMember ? Text('вы здесь', style: TextStyle(color: t.colorScheme.primary, fontSize: 12)) : null,
     );
   }
 }

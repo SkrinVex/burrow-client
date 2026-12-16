@@ -59,6 +59,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/',
         builder: (_, _) => const ChatsScreen(),
         routes: [
+          GoRoute(path: 'search', builder: (_, _) => const NewChatScreen(searchOnly: true)),
           GoRoute(path: 'new', builder: (_, _) => const NewChatScreen()),
           GoRoute(path: 'new/group', builder: (_, _) => const NewGroupScreen()),
           GoRoute(path: 'new/channel', builder: (_, _) => const NewGroupScreen(channel: true)),

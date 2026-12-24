@@ -11,6 +11,7 @@ import io.flutter.plugin.common.MethodChannel
 // AudioServiceActivity — та же FlutterActivity, но с общим движком для фонового
 // воспроизведения голосовых (уведомление с паузой работает и при свёрнутом приложении).
 class MainActivity : AudioServiceActivity() {
+    private var shareChannel: MethodChannel? = null
     private var launchChat: Map<String, String>? = null
     private var updateChannel: MethodChannel? = null
     private var cameraRecorder: VideoNoteRecorder? = null
@@ -26,7 +27,7 @@ class MainActivity : AudioServiceActivity() {
         } else {
             launchChat = target
         }
-        ShareBridge.handleIntent(applicationContext, intent, deliverNow = false)
+        if (savedInstanceState == null) ShareBridge.handleIntent(applicationContext, intent)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -34,7 +35,7 @@ class MainActivity : AudioServiceActivity() {
         updateChannel = UpdateFileProvider.bind(this, flutterEngine.dartExecutor.binaryMessenger)
         VoiceAudioPlayer.attach(applicationContext, flutterEngine)
         ClipboardBridge.attach(applicationContext, flutterEngine)
-        ShareBridge.attach(applicationContext, flutterEngine)
+        shareChannel = ShareBridge.attach(flutterEngine)
         MediaMetaBridge.attach(applicationContext, flutterEngine)
         MediaStoreBridge.attach(applicationContext, flutterEngine)
         cameraRecorder = VideoNoteRecorder(applicationContext, flutterEngine).apply {
@@ -110,7 +111,8 @@ class MainActivity : AudioServiceActivity() {
             readyMessenger = null
         }
         PushBridge.channel = null
-        ShareBridge.detach()
+        ShareBridge.detach(shareChannel)
+        shareChannel = null
         MediaMetaBridge.detach()
         MediaStoreBridge.detach()
         cameraRecorder?.detach()
@@ -140,7 +142,7 @@ class MainActivity : AudioServiceActivity() {
                 launchChat = target
             }
         }
-        ShareBridge.handleIntent(applicationContext, intent, deliverNow = true)
+        ShareBridge.handleIntent(applicationContext, intent)
     }
 
     companion object {

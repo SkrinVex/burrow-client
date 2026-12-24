@@ -84,6 +84,13 @@ void main() {
 
     final a = ApiClient(apiBase: info.api, token: aliceAcc.token);
     final b = ApiClient(apiBase: info.api, token: bobAcc.token);
+    if (await b.supports('message_search')) {
+      final page = await b.searchMessages(chat.id, 'ПРИВЕТ');
+      expect(page.hits.single.id, row.single.id);
+      expect(page.hits.single.text, 'привет, @${bobAcc.username}!');
+      final context = await b.historyAround(chat.id, page.hits.single.id);
+      expect(context.single.id, row.single.id);
+    }
     if (await a.supports('qr_login')) {
       final next = ApiClient(apiBase: info.api);
       final challenge = await next.startQR('linux');

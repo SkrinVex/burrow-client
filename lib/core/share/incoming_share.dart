@@ -66,24 +66,43 @@ class IncomingShareService {
     if (!_listening) {
       _listening = true;
       _ch.setMethodCallHandler((call) async {
-        if (call.method == 'onShare') {
+        if (call.method == 'shareAvailable') {
+          unawaited(checkPending());
+        } else if (call.method == 'onShare') {
           final p = IncomingSharePayload.fromArgs(call.arguments);
           if (!p.isEmpty) _handler?.call(p);
         }
       });
     }
-    unawaited(_checkInitial());
+    unawaited(checkPending());
   }
 
-  static Future<void> _checkInitial() async {
+  static bool _checking = false;
+  static bool _again = false;
+
+  static Future<void> checkPending() async {
+    if (_handler == null) return;
+    if (_checking) {
+      _again = true;
+      return;
+    }
+    _checking = true;
     try {
-      final raw = await _ch.invokeMethod<Object?>('takeInitial');
-      final p = IncomingSharePayload.fromArgs(raw);
-      if (!p.isEmpty) _handler?.call(p);
+      do {
+        _again = false;
+        final raw = await _ch.invokeMethod<Object?>('takeInitial');
+        final p = IncomingSharePayload.fromArgs(raw);
+        if (!p.isEmpty) {
+          _handler?.call(p);
+          _again = Platform.isAndroid || _again;
+        }
+      } while (_again && _handler != null);
     } on MissingPluginException {
-      // На тестах или неподдерживаемой платформе канала нет.
+      // При пересоздании Activity канал ещё может быть отключён.
     } catch (e) {
       debugPrint('incoming share: $e');
+    } finally {
+      _checking = false;
     }
   }
 

@@ -274,6 +274,46 @@ bool ReadBitmapFallback(flutter::EncodableValue* out) {
   return true;
 }
 
+bool WriteImage(HWND hwnd, const flutter::EncodableValue* args) {
+  if (!args) return false;
+  const auto* values = std::get_if<flutter::EncodableList>(args);
+  if (!values || values->size() != 3) return false;
+  const auto* w = std::get_if<int32_t>(&(*values)[0]);
+  const auto* h = std::get_if<int32_t>(&(*values)[1]);
+  const auto* rgba = std::get_if<std::vector<uint8_t>>(&(*values)[2]);
+  if (!w || !h || !rgba || *w <= 0 || *h <= 0 ||
+      *w > kMaxClipboardImageSide || *h > kMaxClipboardImageSide ||
+      rgba->size() > kMaxClipboardImageBytes ||
+      rgba->size() != static_cast<size_t>(*w) * *h * 4) return false;
+
+  // Top-down DIB. Windows synthesizes CF_BITMAP for applications that need it.
+  HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(BITMAPINFOHEADER) + rgba->size());
+  if (!memory) return false;
+  auto* header = static_cast<BITMAPINFOHEADER*>(GlobalLock(memory));
+  if (!header) {
+    GlobalFree(memory);
+    return false;
+  }
+  header->biSize = sizeof(BITMAPINFOHEADER);
+  header->biWidth = *w;
+  header->biHeight = -*h;
+  header->biPlanes = 1;
+  header->biBitCount = 32;
+  header->biCompression = BI_RGB;
+  auto* bgra = reinterpret_cast<uint8_t*>(header + 1);
+  for (size_t i = 0; i < rgba->size(); i += 4) {
+    bgra[i] = (*rgba)[i + 2];
+    bgra[i + 1] = (*rgba)[i + 1];
+    bgra[i + 2] = (*rgba)[i];
+    bgra[i + 3] = (*rgba)[i + 3];
+  }
+  GlobalUnlock(memory);
+  ClipboardGuard guard(hwnd);
+  if (guard.opened() && EmptyClipboard() && SetClipboardData(CF_DIB, memory)) return true;
+  GlobalFree(memory);
+  return false;
+}
+
 flutter::EncodableValue ReadClipboard(HWND hwnd) {
   if (!HasMedia()) return flutter::EncodableValue();
 
@@ -297,7 +337,9 @@ RegisterClipboardChannel(flutter::BinaryMessenger* messenger, HWND hwnd) {
   channel->SetMethodCallHandler(
       [hwnd](const flutter::MethodCall<flutter::EncodableValue>& call,
              std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
-        if (call.method_name() == "hasMedia") {
+        if (call.method_name() == "writeImage") {
+          result->Success(flutter::EncodableValue(WriteImage(hwnd, call.arguments())));
+        } else if (call.method_name() == "hasMedia") {
           result->Success(flutter::EncodableValue(HasMedia()));
         } else if (call.method_name() == "read") {
           result->Success(ReadClipboard(hwnd));

@@ -179,6 +179,29 @@ FlValue* read_clipboard_image(GtkClipboard* cb) {
   return result;
 }
 
+bool write_image(GtkClipboard* cb, FlValue* args) {
+  if (!args || fl_value_get_type(args) != FL_VALUE_TYPE_LIST ||
+      fl_value_get_length(args) != 3) return false;
+  FlValue* w = fl_value_get_list_value(args, 0);
+  FlValue* h = fl_value_get_list_value(args, 1);
+  FlValue* pixels = fl_value_get_list_value(args, 2);
+  if (fl_value_get_type(w) != FL_VALUE_TYPE_INT ||
+      fl_value_get_type(h) != FL_VALUE_TYPE_INT ||
+      fl_value_get_type(pixels) != FL_VALUE_TYPE_UINT8_LIST) return false;
+  const auto width = fl_value_get_int(w);
+  const auto height = fl_value_get_int(h);
+  const size_t size = fl_value_get_length(pixels);
+  if (width <= 0 || height <= 0 || width > 16384 || height > 16384 ||
+      size > kMaxClipboardImageBytes || size != static_cast<size_t>(width * height * 4)) return false;
+  g_autoptr(GBytes) data = g_bytes_new(fl_value_get_uint8_list(pixels), size);
+  g_autoptr(GdkPixbuf) image = gdk_pixbuf_new_from_bytes(
+      data, GDK_COLORSPACE_RGB, TRUE, 8, width, height, width * 4);
+  if (!image) return false;
+  gtk_clipboard_set_image(cb, image);
+  gtk_clipboard_set_can_store(cb, nullptr, 0);
+  return true;
+}
+
 void method_call_cb(FlMethodChannel* channel, FlMethodCall* method_call, gpointer user_data) {
   (void)channel;
   (void)user_data;
@@ -187,6 +210,12 @@ void method_call_cb(FlMethodChannel* channel, FlMethodCall* method_call, gpointe
   GtkClipboard* cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
   if (cb == nullptr) {
     g_autoptr(FlValue) res = std::strcmp(method, "hasMedia") == 0 ? fl_value_new_bool(FALSE) : fl_value_new_null();
+    fl_method_call_respond_success(method_call, res, nullptr);
+    return;
+  }
+
+  if (std::strcmp(method, "writeImage") == 0) {
+    g_autoptr(FlValue) res = fl_value_new_bool(write_image(cb, fl_method_call_get_args(method_call)));
     fl_method_call_respond_success(method_call, res, nullptr);
     return;
   }

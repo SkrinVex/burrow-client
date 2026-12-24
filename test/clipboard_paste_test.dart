@@ -91,6 +91,27 @@ void main() {
     if (await tmp.exists()) await tmp.delete(recursive: true);
   });
 
+  testWidgets('Копирование отдаёт системе пиксели фотографии без пути и подписи', (t) async {
+    const channel = MethodChannel('burrow/clipboard');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    MethodCall? write;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      write = call;
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final copied = await t.runAsync(() async {
+      final file = await File('${tmp.path}/original').writeAsBytes(pngBytes);
+      return ClipboardFiles.writeImage(file, 'image/png');
+    });
+    expect(copied, isTrue);
+    expect(write?.method, 'writeImage');
+    final args = write!.arguments as List;
+    expect(args.take(2), [4, 4]);
+    expect((args[2] as Uint8List).take(4), [240, 130, 50, 255]);
+    expect(plainClipboard, isNull);
+  });
+
   Widget host({
     List<(List<Attachment>, String)>? sentMedia,
     List<String>? sentText,

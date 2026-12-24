@@ -695,6 +695,24 @@ class Attachment {
   ];
 }
 
+class MessageSearchHit {
+  const MessageSearchHit({required this.id, required this.text, required this.sender, required this.createdAt});
+
+  factory MessageSearchHit.fromJson(Map<String, dynamic> json) => MessageSearchHit(
+    id: json['id'] as String,
+    text: json['text'] as String,
+    sender: json['sender'] as String,
+    createdAt: json['created_at'] as int,
+  );
+
+  final String id;
+  final String text;
+  final String sender;
+  final int createdAt;
+}
+
+typedef MessageSearchPage = ({List<MessageSearchHit> hits, int? nextBefore});
+
 class Message {
   Message({
     required this.id,

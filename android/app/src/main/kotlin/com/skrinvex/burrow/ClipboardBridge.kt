@@ -12,6 +12,9 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.util.concurrent.Executors
+import androidx.core.content.FileProvider
+
+class ClipboardFileProvider : FileProvider()
 
 /**
  * Чтение изображений и файлов из системного буфера обмена и URI клавиатуры (IME).
@@ -31,6 +34,7 @@ object ClipboardBridge {
         val app = context.applicationContext
         MethodChannel(engine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
+                "writeImage" -> writeImage(app, call.argument<String>("path"), call.argument<String>("mime"), result)
                 "hasMedia" -> result.success(hasMedia(app))
                 "read" -> read(app, result)
                 "readUri" -> {
@@ -39,6 +43,41 @@ object ClipboardBridge {
                     readUri(app, uri, mime, result)
                 }
                 else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun writeImage(ctx: Context, path: String?, mime: String?, result: MethodChannel.Result) {
+        val ext = when (mime?.lowercase()) {
+            "image/jpeg" -> "jpg"
+            "image/png" -> "png"
+            "image/gif" -> "gif"
+            "image/webp" -> "webp"
+            "image/bmp", "image/x-ms-bmp" -> "bmp"
+            "image/x-icon", "image/vnd.microsoft.icon" -> "ico"
+            else -> null
+        }
+        if (path == null || ext == null) {
+            result.success(false)
+            return
+        }
+        executor.execute {
+            val uri = runCatching {
+                val source = File(path).canonicalFile
+                require(source.isFile && source.length() in 1L..MAX_COPY_BYTES)
+                val dir = File(ctx.cacheDir, "clipboard-images").apply { mkdirs() }
+                val cutoff = System.currentTimeMillis() - STALE_AGE_MS
+                dir.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.delete() }
+                val copy = File.createTempFile("photo-", ".$ext", dir)
+                source.copyTo(copy, overwrite = true)
+                FileProvider.getUriForFile(ctx, "${ctx.packageName}.clipboard", copy)
+            }.getOrNull()
+            mainHandler.post {
+                val copied = uri != null && runCatching {
+                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newUri(ctx.contentResolver, "Фото", uri))
+                }.isSuccess
+                result.success(copied)
             }
         }
     }

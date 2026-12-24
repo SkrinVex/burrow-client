@@ -84,13 +84,24 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
       });
     }
     _wireLinks();
-    IncomingShareService.listen(_handleIncomingShare);
+    IncomingShareService.listen((payload) {
+      _shares.add(payload);
+      _scheduleShare();
+    });
     // Android: в фоне дольше 30 секунд — закрываем сокет, дальше работают пуши.
     _lifecycle = AppLifecycleListener(
+      onResume: () {
+        if (Platform.isAndroid) {
+          _resumeConnections();
+          unawaited(IncomingShareService.checkPending());
+        }
+        _scheduleShare();
+      },
       onInactive: _clearActiveChats,
       onHide: () {
         _clearActiveChats();
         if (!Platform.isAndroid) return;
+        _background?.cancel();
         _background = Timer(const Duration(seconds: 30), () {
           for (final e in allEngines) {
             e.stop();
@@ -98,14 +109,18 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
         });
       },
       onShow: () {
-        _background?.cancel();
-        for (final e in allEngines) {
-          e
-            ..start()
-            ..reconnectNow();
-        }
+        if (!Platform.isAndroid) _resumeConnections();
       },
     );
+  }
+
+  void _resumeConnections() {
+    _background?.cancel();
+    for (final e in allEngines) {
+      e
+        ..start()
+        ..reconnectNow();
+    }
   }
 
   void _onTrayHidden(bool hidden) {
@@ -276,22 +291,43 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
     router.go(c.requests ? '/chat/${c.chatId}/info/requests' : '/chat/${c.chatId}');
   }
 
-  Future<void> _handleIncomingShare(IncomingSharePayload payload) async {
-    if (!mounted || payload.isEmpty) return;
-    AccountInfo? acc;
-    BuildContext? ctx;
-    for (var i = 0; i < 30; i++) {
-      if (!mounted) return;
-      acc = ref.read(sessionProvider).value;
-      ctx = ref.read(routerProvider).routerDelegate.navigatorKey.currentState?.overlay?.context;
-      if (acc != null && ctx != null && ctx.mounted) break;
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    }
-    if (!mounted || acc == null || ctx == null || !ctx.mounted) return;
-    final api = ref.read(apiForProvider(acc.id));
-    final engine = engineById(acc.id);
-    if (api == null || engine == null) return;
+  final _shares = <IncomingSharePayload>[];
+  bool _pickingShare = false;
 
+  // Ждём готовности навигатора и активного аккаунта, не привязываясь
+  // к скорости подключения. Несколько запросов открываем по очереди.
+  void _scheduleShare() {
+    if (!mounted || _shares.isEmpty || _pickingShare) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted || _shares.isEmpty || _pickingShare) return;
+      if (Platform.isAndroid && WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+      final acc = ref.read(sessionProvider).value;
+      if (acc == null) return;
+      final ctx = ref.read(routerProvider).routerDelegate.navigatorKey.currentState?.overlay?.context;
+      if (ctx == null || !ctx.mounted) {
+        _scheduleShare();
+        return;
+      }
+      _pickingShare = true;
+      try {
+        await _handleIncomingShare(_shares.removeAt(0), acc, ctx);
+      } catch (e) {
+        debugPrint('incoming share failed: ${e.runtimeType}');
+        if (ctx.mounted) {
+          ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(const SnackBar(content: Text('Не удалось открыть отправку')));
+        }
+      } finally {
+        _pickingShare = false;
+        _scheduleShare();
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  Future<void> _handleIncomingShare(IncomingSharePayload payload, AccountInfo acc, BuildContext ctx) async {
+    final api = ref.read(apiForProvider(acc.id));
+    final engine = ref.read(engineForProvider(acc.id));
+    if (api == null || engine == null) return;
     final resolved = await payload.resolve();
     if (resolved.files.isEmpty && resolved.text.isEmpty) {
       await _cleanupAndroidSharedCache(resolved.files);
@@ -301,11 +337,11 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
     final temps = <File>[];
     String? firstTargetId;
     try {
-      if (!mounted || !ctx.mounted) return;
+      if (!mounted || !ctx.mounted || ref.read(sessionProvider).value?.id != acc.id) return;
       final db = ref.read(databaseProvider);
       final summary = describeIncomingShare(files: resolved.files, text: resolved.text);
       final choice = await showShareTargetPickerSheet(ctx, accountId: acc.id, db: db, summary: summary);
-      if (choice == null || choice.targets.isEmpty || !mounted) return;
+      if (choice == null || choice.targets.isEmpty || !mounted || ref.read(sessionProvider).value?.id != acc.id) return;
 
       final bodyParts = <String>[
         if (payload.subject.isNotEmpty) payload.subject,
@@ -394,6 +430,7 @@ class _BurrowAppState extends ConsumerState<BurrowApp> {
 
   @override
   Widget build(BuildContext context) {
+    _scheduleShare();
     // Движки всех аккаунтов живут, пока аккаунты есть.
     for (final a in ref.watch(sessionsProvider).value?.all ?? const <AccountInfo>[]) {
       ref.watch(engineForProvider(a.id));

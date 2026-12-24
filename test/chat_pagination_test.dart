@@ -10,6 +10,7 @@ import 'package:burrow/core/db/shared_media.dart';
 import 'package:burrow/core/sync/sync_engine.dart';
 import 'package:burrow/features/chat/attachments.dart';
 import 'package:burrow/features/chat/chat_screen.dart';
+import 'package:burrow/features/chat/message_bubble.dart';
 import 'package:burrow/widgets/skeleton.dart';
 import 'package:drift/drift.dart' show BooleanExpressionOperators, InsertMode, Value, driftRuntimeOptions;
 import 'package:drift/native.dart';
@@ -29,7 +30,22 @@ const _acc = AccountInfo(
 );
 
 class _StubPaginationApi extends ApiClient {
-  _StubPaginationApi({this.onHistory}) : super(apiBase: 'http://localhost/api/v1');
+  _StubPaginationApi({this.onHistory, this.searchEnabled = false}) : super(apiBase: 'http://localhost/api/v1');
+
+  final bool searchEnabled;
+  final aroundCalls = <String>[];
+
+  @override
+  Future<List<Message>> historyAround(String chatId, String id) async {
+    aroundCalls.add(id);
+    return [for (var i = 1; i <= 35; i++) _serverMsg(chatId, i, text: i == 10 ? 'Далёкий список' : 'Пункт $i')];
+  }
+
+  @override
+  Future<MessageSearchPage> searchMessages(String chatId, String query, {int? before}) async => (
+    hits: const [MessageSearchHit(id: 'srv-c1-10', text: 'Далёкий список', sender: 'bob', createdAt: 1)],
+    nextBefore: null,
+  );
 
   final Future<List<Message>> Function(String chatId, int? before, int limit)? onHistory;
   final historyCalls = <({String chatId, int? before, int limit})>[];
@@ -158,7 +174,7 @@ void main() {
             mediaCacheProvider.overrideWithValue(null),
             connStateProvider.overrideWithValue(const AsyncValue.data(ConnState.live)),
             meProvider.overrideWithValue(const AsyncValue.data(null)),
-            activeSupportsProvider.overrideWith((ref, _) => false),
+            activeSupportsProvider.overrideWith((ref, feature) => api.searchEnabled && feature == 'message_search'),
           ],
           child: MaterialApp(
             theme: burrowDarkTheme,
@@ -325,6 +341,66 @@ void main() {
         pos.jumpTo(pos.maxScrollExtent - 50);
         await settle(t);
         expect(api.historyCalls.where((c) => c.before == 21).length, 1);
+      } finally {
+        await disposeFixture(t);
+      }
+    });
+
+    testWidgets('Ответ в группе на длинный список при разной высоте 500 сообщений', (t) async {
+      await t.runAsync(() async {
+        await initFixture(_StubPaginationApi());
+        await db
+            .into(db.chats)
+            .insert(ChatsCompanion.insert(accountId: _acc.id, id: 'c1', type: 'group', lastChatSeq: const Value(500)));
+        await _seedMessages(
+          db,
+          'c1',
+          1,
+          500,
+          textFor: (seq) => seq == 51
+              ? 'Мой список\n${'Пункт\n' * 38}'
+              : seq > 125 && seq < 400
+              ? 'Большое сообщение\n' * 8
+              : 'Строка $seq',
+          replyFor: (seq) => seq == 500 ? 'srv-c1-51' : null,
+        );
+      });
+      try {
+        await pumpChat(t);
+        final last = t
+            .widgetList<MessageBubble>(find.byType(MessageBubble))
+            .firstWhere((m) => m.message.chatSeq == 500);
+        last.onReplyTap!();
+        await settle(t, rounds: 18);
+        final target = find.byWidgetPredicate((w) => w is MessageBubble && w.message.chatSeq == 51);
+        expect(target, findsOneWidget);
+        final top = t.getTopLeft(target).dy;
+        final viewport = t.getRect(find.byType(ListView).first);
+        expect(top, inInclusiveRange(viewport.top - 3, viewport.bottom - 24));
+      } finally {
+        await disposeFixture(t);
+      }
+    });
+
+    testWidgets('Поиск открывает старый результат за пределами кеша одним запросом', (t) async {
+      await t.runAsync(() async {
+        await initFixture(_StubPaginationApi(searchEnabled: true));
+        await db
+            .into(db.chats)
+            .insert(
+              ChatsCompanion.insert(accountId: _acc.id, id: 'c1', type: 'channel', lastChatSeq: const Value(5000)),
+            );
+        await _seedMessages(db, 'c1', 4951, 5000);
+      });
+      try {
+        await pumpChat(t);
+        await t.tap(find.byTooltip('Поиск по сообщениям'));
+        await t.pump();
+        await t.enterText(find.byType(TextField).first, 'список');
+        await settle(t, rounds: 18);
+        expect(api.aroundCalls, ['srv-c1-10']);
+        expect(find.text('1 из 1'), findsOneWidget);
+        expect(find.text('Далёкий список'), findsOneWidget);
       } finally {
         await disposeFixture(t);
       }

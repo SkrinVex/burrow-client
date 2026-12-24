@@ -74,6 +74,8 @@ class ServerFeatures {
   /// Поиск публичных групп и каналов: `GET /public/chats?q=`.
   static const chatSearch = 'chat_search';
 
+  static const messageSearch = 'message_search';
+
   /// Подсказки людей и обзор публичных каналов без запроса.
   static const personalPrivacy = 'personal_privacy';
   static const publicSearch = 'public_search';

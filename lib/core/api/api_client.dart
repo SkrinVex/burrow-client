@@ -16,6 +16,7 @@ abstract interface class BurrowApi {
   Future<SyncPage> sync(int since);
   Future<List<Chat>> chats();
   Future<List<Message>> history(String chatId, {int? before, int limit});
+  Future<List<Message>> historyAround(String chatId, String id);
   Future<Message> send(
     String chatId,
     String clientMsgId,
@@ -540,6 +541,23 @@ class ApiClient implements BurrowApi {
       queryParameters: {'limit': limit, 'before': ?before},
     );
     return [for (final m in r.data!['messages'] as List) Message.fromJson(m as Map<String, dynamic>)];
+  });
+
+  @override
+  Future<List<Message>> historyAround(String chatId, String id) => _call(() async {
+    final r = await _dio.get<Map<String, dynamic>>('/chats/${_seg(chatId)}/messages', queryParameters: {'around': id});
+    return [for (final m in r.data!['messages'] as List) Message.fromJson(m as Map<String, dynamic>)];
+  });
+
+  Future<MessageSearchPage> searchMessages(String chatId, String query, {int? before}) => _call(() async {
+    final r = await _dio.post<Map<String, dynamic>>(
+      '/chats/${_seg(chatId)}/messages/search',
+      data: {'query': query, 'before': ?before},
+    );
+    return (
+      hits: [for (final m in r.data!['hits'] as List) MessageSearchHit.fromJson(m as Map<String, dynamic>)],
+      nextBefore: r.data!['next_before'] as int?,
+    );
   });
 
   @override

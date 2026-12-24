@@ -289,11 +289,11 @@ class SyncEngine {
 
   Future<void> stop() async {
     _running = false;
-    _gen++;
+    final stopping = ++_gen;
     _outboxTimer?.cancel();
     if (_wakeUp != null && !_wakeUp!.isCompleted) _wakeUp!.complete();
     await _ws?.sink.close();
-    _setState(ConnState.disconnected);
+    if (_gen == stopping) _setState(ConnState.disconnected);
   }
 
   /// Сеть вернулась или приложение открыли — подключаемся сразу, без паузы.
@@ -356,6 +356,7 @@ class SyncEngine {
         unawaited(pumpOutbox());
         unawaited(_flushReads());
         final since = await _lastSeq();
+        if (gen != _gen) return;
         final uri = Uri.parse(account.apiBase.replaceFirst(RegExp('^http'), 'ws')).replace(
           path: '${Uri.parse(account.apiBase).path}/ws',
           queryParameters: {'since': '$since', if (_away) 'away': '1'},
@@ -1724,17 +1725,21 @@ class SyncEngine {
     );
   }
 
-  /// Догрузить историю чата (вверх по ленте).
-  Future<int> loadHistory(String chatId, {int? before, int limit = 50}) async {
+  /// Догрузить историю чата. При переходе по цитате запрашиваем сразу
+  /// окружение оригинала, сохраняя те же проверки версии истории и правок.
+  Future<int> loadHistory(String chatId, {int? before, int limit = 50, String? around}) async {
     final version = _historyVersion[chatId];
-    final list = await api.history(chatId, before: before, limit: limit);
+    final list = around == null
+        ? await api.history(chatId, before: before, limit: limit)
+        : await api.historyAround(chatId, around);
+    if (list.any((m) => m.chatId != chatId)) throw const FormatException('Ошибка истории чата');
     await _lock.synchronized(
       () => db.transaction(() async {
         if (version != _historyVersion[chatId]) return;
         for (final m in list) {
           await _upsertMessage(m);
         }
-        if (before == null) await _refreshPreview(chatId);
+        if (before == null && around == null) await _refreshPreview(chatId);
       }),
     );
     return list.length;

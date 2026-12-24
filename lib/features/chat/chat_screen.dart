@@ -33,7 +33,7 @@ import '../../widgets/panel.dart';
 import '../../widgets/skeleton.dart';
 import '../chats/chats_screen.dart';
 import '../forward/chat_picker_sheet.dart';
-import '../media/media_gallery.dart' show openGallery;
+import '../media/media_gallery.dart' show copyPhoto, openGallery;
 import '../reports/report_sheet.dart';
 import '../voice_room/room_sheet.dart';
 import '../voice_room/group_activity.dart';
@@ -42,6 +42,7 @@ import 'chat_menu.dart';
 import 'composer.dart';
 import 'message_info_sheet.dart';
 import 'message_bubble.dart';
+import 'message_search.dart';
 import 'middle_scroll.dart';
 import 'reactions.dart';
 
@@ -88,6 +89,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   String? _editText; // текст правки, которая не ушла (нет сети) — чтобы не пропал
   final Set<String> _selected = <String>{}; // clientMsgId выбранных сообщений
   bool get _selecting => _selected.isNotEmpty;
+  bool _searching = false;
+  int _navigation = 0;
+  bool _locating = false;
+  final _checkedGaps = <int>{};
   String? _highlight; // clientMsgId оригинала, к которому перешли по цитате
   Timer? _highlightTimer;
   final _scroll = ScrollController();
@@ -225,6 +230,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       _markedUpTo = 0;
       _farFromBottom = false;
       _focus = null;
+      _navigation++;
+      _locating = false;
+      _searching = false;
+      _checkedGaps.clear();
       _highlight = null;
       _highlightTimer?.cancel();
       _cachedMsgs = const [];
@@ -245,20 +254,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   void _focusOn(String? key) {
     final acc = _account ?? ref.read(sessionProvider).value;
     if (key == null || acc == null) return;
+    final navigation = ++_navigation;
+    _locating = false;
     _focus = key;
     _jumpedToUnread = true; // к непрочитанным в этот раз не прыгаем
     final chatId = widget.chatId;
     unawaited(() async {
       final db = ref.read(databaseProvider);
       final m = await db.messageByKey(acc.id, key);
-      if (!mounted || widget.chatId != chatId || _focus != key) return;
+      if (!mounted || navigation != _navigation || _focus != key) return;
       if (m == null || m.chatId != chatId) {
         _focus = null;
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Сообщение не найдено')));
         return;
       }
       final need = await db.newerCount(m) + _pageStep ~/ 2 + 5;
-      if (mounted && widget.chatId == chatId) {
+      if (mounted && navigation == _navigation) {
         setState(() {
           if (need > _limit) _limit = need;
         });
@@ -289,7 +300,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   }
 
   void _maybeLoadOlder({bool requireNearTop = true}) {
-    if (_loadingOlder || !_scroll.hasClients) return;
+    if (_loadingOlder || _locating || _focus != null || !_scroll.hasClients) return;
     if (!requireNearTop && _olderFailed) return;
     final p = _scroll.position;
     if (requireNearTop && p.pixels < p.maxScrollExtent - 600) return;
@@ -364,7 +375,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
           }
         });
       } finally {
-        if (widget.chatId == chatId) _fetchingReplies.removeAll(missing);
+        if (mounted && widget.chatId == chatId) _fetchingReplies.removeAll(missing);
       }
     }());
   }
@@ -426,103 +437,153 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         (chat?.type == 'direct' && chat?.peerName != null ? chat!.peerName! : displayAddress(m.sender, domain));
   }
 
-  /// Перейти к оригиналу по цитате. Если пузырь далеко и ещё не построен,
-  /// сначала прокручиваем примерно к нему, потом точно.
+  /// Ответы и поиск используют один путь. На старых серверах читаем
+  /// историю до совпадения или конца, пока курсор действительно движется.
   Future<void> _jumpTo(List<MessageRow> msgs, String messageId) async {
+    final navigation = ++_navigation;
+    _focus = null;
+    _jumpedToUnread = true;
+    _locating = false;
     final idx = msgs.indexWhere((m) => m.id == messageId);
     if (idx >= 0) {
-      await _revealAndHighlight(msgs, idx);
+      await _revealAndHighlight(msgs, idx, navigation);
       return;
     }
-    final acc = _account ?? ref.read(sessionProvider).value;
+    final acc = _account;
     if (acc == null) return;
     final db = ref.read(databaseProvider);
+    final engine = ref.read(engineProvider);
+    final direct = ref.read(activeSupportsProvider(ServerFeatures.messageSearch));
     final chatId = widget.chatId;
-    var found = await db.messageById(acc.id, messageId);
-    if (!mounted || widget.chatId != chatId) return;
-    if (found == null && !_noOlder) {
-      final engine = ref.read(engineProvider);
-      if (engine != null) {
-        try {
+    bool current() => mounted && navigation == _navigation && _account?.id == acc.id;
+    try {
+      var found = await db.messageById(acc.id, messageId);
+      if (!current()) return;
+      if (found == null && engine != null) {
+        if (direct) {
+          await engine.loadHistory(chatId, around: messageId);
+          if (!current()) return;
+          found = await db.messageById(acc.id, messageId);
+        } else {
           var before = await db.oldestChatSeq(acc.id, chatId);
-          for (var page = 0; page < 6 && found == null && before != null && before > 1; page++) {
-            final n = await engine.loadHistory(chatId, before: before, limit: _pageStep);
-            if (!mounted || widget.chatId != chatId) return;
-            if (n == 0) {
-              _noOlder = true;
-              break;
-            }
-            _extraReplies.removeWhere((_, row) => row == null);
+          while (current() && found == null && before != null && before > 1) {
+            if (await engine.loadHistory(chatId, before: before, limit: 200) == 0 || !current()) break;
             found = await db.messageById(acc.id, messageId);
-            if (!mounted || widget.chatId != chatId) return;
-            final nextOldest = await db.oldestChatSeq(acc.id, chatId);
-            if (nextOldest == null || nextOldest >= before) break;
-            before = nextOldest;
+            final oldest = await db.oldestChatSeq(acc.id, chatId);
+            if (oldest == null || oldest >= before) break;
+            before = oldest;
           }
-        } catch (_) {
-          if (mounted && widget.chatId == chatId) {
-            ScaffoldMessenger.of(context)
-                .showSnackBar(const SnackBar(content: Text('Не удалось загрузить исходное сообщение')));
-          }
-          return;
         }
       }
+      if (!current()) return;
+      if (found != null && found.chatId == chatId) {
+        _extraReplies[messageId] = found;
+        _focusOn(found.clientMsgId);
+        return;
+      }
+    } catch (e) {
+      if (!current()) return;
+      if (e is! ApiException || e.status != 404) {
+        _jumpError('Не удалось загрузить сообщение');
+        return;
+      }
     }
-    if (!mounted || widget.chatId != chatId) return;
-    if (found == null || found.chatId != chatId) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Исходное сообщение не найдено')));
-      return;
-    }
-    _focusOn(found.clientMsgId);
+    if (current()) _jumpError('Сообщение не найдено');
   }
 
-  /// Прокрутить к сообщению msgs[idx] и коротко подсветить его.
-  /// far — сообщение может быть очень далеко (переход из медиа чата).
-  Future<void> _revealAndHighlight(List<MessageRow> msgs, int idx, {bool far = false}) async {
-    final target = msgs[idx];
-    await _reveal(
-      () => _keys[target.clientMsgId],
-      msgs.length - 1 - idx,
-      alignment: 0.5,
-      total: far ? msgs.length : null,
-    );
-    if (!mounted) return;
-    setState(() => _highlight = target.clientMsgId);
+  void _jumpError(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+
+  Future<void> _revealAndHighlight(List<MessageRow> msgs, int idx, int navigation) async {
+    if (!mounted || navigation != _navigation) return;
+    final target = msgs[idx].clientMsgId;
+    _locating = true;
+    final visible = await _reveal(msgs, idx, navigation);
+    if (!mounted || navigation != _navigation) return;
+    _locating = false;
+    if (!visible) {
+      _jumpError('Не удалось перейти к сообщению');
+      return;
+    }
+    setState(() => _highlight = target);
     _highlightTimer?.cancel();
     _highlightTimer = Timer(const Duration(milliseconds: 1200), () {
       if (mounted) setState(() => _highlight = null);
     });
   }
 
-  /// Прокрутить ленту так, чтобы виджет с ключом key() был виден. Лента ленивая:
-  /// если он ещё не построен, прыгаем примерно к нему (fromBottom сообщений
-  /// от низа) и пробуем снова. alignment 1 — у верхнего края (лента перевёрнута).
-  Future<void> _reveal(
-    GlobalKey? Function() key,
-    int fromBottom, {
-    required double alignment,
-    bool animate = true,
-    int? total,
-  }) async {
-    // total — сколько всего сообщений в ленте: тогда высота сообщения берётся не 64 px,
-    // а средняя по оценке самой ленты, и далёкие сообщения находятся за несколько прыжков.
-    for (var attempt = 0; attempt < (total == null ? 4 : 10); attempt++) {
-      if (!mounted) return;
-      final ctx = key()?.currentContext;
+  /// В перевёрнутом списке расстояние от низа растёт с индексом.
+  /// После каждого кадра сверяемся с индексами реально построенных пузырей.
+  /// При перелёте сужаем интервал пополам, вместо повторения той же оценки.
+  Future<bool> _reveal(List<MessageRow> msgs, int idx, int navigation, {bool unread = false}) async {
+    final target = msgs[idx].clientMsgId;
+    final fromBottom = msgs.length - 1 - idx;
+    final indices = {for (var i = 0; i < msgs.length; i++) msgs[i].clientMsgId: msgs.length - 1 - i};
+    double? below;
+    double? above;
+    var stalled = 0;
+    var moved = false;
+    while (mounted && navigation == _navigation && _scroll.hasClients) {
+      final p = _scroll.position;
+      final ctx = (unread ? _unreadKey : _keys[target])?.currentContext;
       if (ctx != null && ctx.mounted) {
+        final tall = (ctx.size?.height ?? 0) > p.viewportDimension;
+        final alignment = unread || tall ? 1.0 : 0.5;
         await Scrollable.ensureVisible(
           ctx,
           alignment: alignment,
-          duration: animate ? const Duration(milliseconds: 300) : Duration.zero,
+          duration: moved || unread ? Duration.zero : const Duration(milliseconds: 240),
           curve: Curves.easeOutCubic,
         );
-        return;
+        if (!mounted || navigation != _navigation || !ctx.mounted || !_scroll.hasClients) return false;
+        // Уточняем после анимации и пересчёта высот медиа.
+        await Scrollable.ensureVisible(ctx, alignment: alignment);
+        return ctx.mounted;
       }
-      if (!_scroll.hasClients) return;
-      final p = _scroll.position;
-      final perMessage = total == null || total == 0 ? 64.0 : (p.maxScrollExtent + p.viewportDimension) / total;
-      _scroll.jumpTo((fromBottom * perMessage).clamp(0.0, p.maxScrollExtent));
+      var first = msgs.length;
+      var last = -1;
+      for (final entry in _keys.entries) {
+        final index = indices[entry.key];
+        if (index == null || entry.value.currentContext == null) continue;
+        first = math.min(first, index);
+        last = math.max(last, index);
+      }
+      if (last < 0 || (first <= fromBottom && fromBottom <= last)) return false;
+      final older = fromBottom > last;
+      if (older) {
+        below = p.pixels;
+      } else {
+        above = p.pixels;
+      }
+      final average = (p.maxScrollExtent + p.viewportDimension) / msgs.length;
+      final distance = (fromBottom - (first + last) / 2) * average;
+      final estimate = below != null && above != null ? (below + above) / 2 : p.pixels + distance;
+      final next = estimate.clamp(0.0, p.maxScrollExtent);
+      stalled = (next - p.pixels).abs() < 0.5 ? stalled + 1 : 0;
+      if (stalled > 2) return false;
+      moved = true;
+      _scroll.jumpTo(next);
       await WidgetsBinding.instance.endOfFrame;
+    }
+    return false;
+  }
+
+  /// Переход в старую историю может оставить разрыв между двумя страницами
+  /// кеша. Загружаем его от более нового края, не скрывая пропуск.
+  Future<void> _fillGap(int before) async {
+    final chatId = widget.chatId;
+    final engine = ref.read(engineProvider);
+    if (engine == null || !_checkedGaps.add(before)) return;
+    try {
+      final n = await engine.loadHistory(chatId, before: before, limit: _pageStep);
+      if (!mounted || chatId != widget.chatId) return;
+      setState(() {
+        _limit += n;
+        _extraReplies.removeWhere((_, row) => row == null);
+      });
+    } catch (_) {
+      if (!mounted || chatId != widget.chatId) return;
+      setState(() => _checkedGaps.remove(before));
+      _jumpError('Не удалось загрузить историю');
     }
   }
 
@@ -550,8 +611,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     _jumpedToUnread = true;
     final i = _firstUnread(msgs, myId);
     if (i < 0) return;
+    final navigation = _navigation;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _reveal(() => _unreadKey, msgs.length - 1 - i, alignment: 0.95, animate: false);
+      unawaited(_reveal(msgs, i, navigation, unread: true));
     });
   }
 
@@ -572,7 +634,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   KeyEventResult _onKey(FocusNode _, KeyEvent e) {
     if (e is! KeyDownEvent || e.logicalKey != LogicalKeyboardKey.escape) return KeyEventResult.ignored;
     if (!(ModalRoute.of(context)?.isCurrent ?? false)) return KeyEventResult.ignored;
-    if (_selecting) {
+    if (_searching) {
+      _closeSearch();
+    } else if (_selecting) {
       setState(() => _selected.clear());
     } else if (_replyTo != null || _editing != null) {
       setState(() {
@@ -646,6 +710,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final sent = m.id != null;
     final content = Content.fromJson(jsonDecode(m.content) as Map<String, dynamic>);
     final atts = Attachment.listFromJson(jsonDecode(m.attachments));
+    final photos = atts.where((a) => a.isImage).toList();
     // Править можно текст и подпись к фото/файлу.
     final editable = content.type == 'text' || content.type == 'media';
     final unsent = m.status != MsgStatus.sent;
@@ -745,6 +810,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                       onSaveOne: (i) => Navigator.pop(context, 'save:$i'),
                       onSaveAll: () => Navigator.pop(context, 'save:all'),
                     ),
+                  for (var i = 0; i < photos.length; i++)
+                    ListTile(
+                      leading: const Icon(Icons.copy_rounded),
+                      title: Text(photos.length == 1 ? 'Копировать фото' : 'Копировать фото ${i + 1}'),
+                      onTap: () => Navigator.pop(context, 'photo:$i'),
+                    ),
                   if (content.text.isNotEmpty)
                     ListTile(
                       leading: const Icon(Icons.copy_rounded),
@@ -781,6 +852,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     if (action.startsWith('react:')) {
       final e = action.substring(6);
       _react(m, e, !mineReactions.contains(e));
+      return;
+    }
+    if (action.startsWith('photo:')) {
+      await copyPhoto(context, photos[int.parse(action.substring(6))], ref.read(mediaCacheProvider));
       return;
     }
     if (action == 'save:all') {
@@ -1034,7 +1109,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   );
 
   /// Отправил — лента едет вниз, даже если листал историю.
+  void _closeSearch() {
+    _navigation++;
+    _focus = null;
+    _locating = false;
+    setState(() => _searching = false);
+  }
+
   void _toBottom() {
+    _navigation++;
+    _focus = null;
+    _locating = false;
     if (_scroll.hasClients && _scroll.offset > 0) {
       final chatId = widget.chatId;
       unawaited(
@@ -1210,7 +1295,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       final idx = msgs.indexWhere((m) => m.clientMsgId == _focus);
       if (idx >= 0) {
         _focus = null;
-        WidgetsBinding.instance.addPostFrameCallback((_) => _revealAndHighlight(msgs, idx, far: true));
+        final navigation = _navigation;
+        WidgetsBinding.instance.addPostFrameCallback((_) => _revealAndHighlight(msgs, idx, navigation));
       }
     }
 
@@ -1262,6 +1348,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         };
     final me = ref.watch(meProvider).value;
     final mediaCache = ref.watch(mediaCacheProvider);
+    final searchApi = ref.watch(activeSupportsProvider(ServerFeatures.messageSearch)) ? ref.watch(apiProvider) : null;
     final supportsVoiceListened = ref.watch(activeSupportsProvider(ServerFeatures.voiceListened));
     final supportsVideoNotes = ref.watch(activeSupportsProvider(ServerFeatures.videoNotes));
     final peerOnline = conn == null && (peerLive?.online ?? false);
@@ -1325,9 +1412,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
 
     // Системная «назад» на телефоне сначала снимает выделение или отменяет ответ/правку.
     return PopScope(
-      canPop: !_selecting && _replyTo == null && _editing == null,
+      canPop: !_searching && !_selecting && _replyTo == null && _editing == null,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) {
+          if (_searching) {
+            _closeSearch();
+            return;
+          }
           setState(() {
             if (_selecting) {
               _selected.clear();
@@ -1343,7 +1434,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         autofocus: true,
         onKeyEvent: _onKey,
         child: Scaffold(
-          appBar: _selecting
+          appBar: _searching && searchApi != null
+              ? PreferredSize(
+                  preferredSize: const Size.fromHeight(108),
+                  child: MessageSearch(
+                    key: ValueKey(widget.chatId),
+                    search: (query, before) => searchApi.searchMessages(widget.chatId, query, before: before),
+                    onSelect: (id) => _jumpTo(msgs, id),
+                    onClose: _closeSearch,
+                  ),
+                )
+              : _selecting
               ? AppBar(
                   leading: IconButton(
                     tooltip: 'Отменить выбор',
@@ -1430,6 +1531,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                     ),
                   ),
                   actions: [
+                    if (searchApi != null && chat != null)
+                      IconButton(
+                        tooltip: 'Поиск по сообщениям',
+                        icon: const Icon(Icons.search_rounded),
+                        onPressed: () => setState(() => _searching = true),
+                      ),
                     if (chat?.type == 'group' &&
                         session != null &&
                         ref.watch(activeSupportsProvider(ServerFeatures.voiceRooms)))
@@ -1684,10 +1791,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                             );
                             final before = events[msgs.length - 1 - i];
                             final after = i == 0 ? events[msgs.length] : null;
-                            final itemWidget = !newDay && !unreadHere && before == null && after == null
+                            final seq = m.chatSeq;
+                            final gap =
+                                seq != null &&
+                                older?.chatSeq != null &&
+                                seq - older!.chatSeq! > 1 &&
+                                !_checkedGaps.contains(seq);
+                            final itemWidget = !gap && !newDay && !unreadHere && before == null && after == null
                                 ? bubble
                                 : Column(
                                     children: [
+                                      if (gap)
+                                        TextButton(
+                                          onPressed: () => _fillGap(seq),
+                                          child: const Text('Загрузить пропущенные сообщения'),
+                                        ),
                                       if (before != null)
                                         for (final e in before) EventPill(e),
                                       if (newDay) _DayPill(m.createdAt),

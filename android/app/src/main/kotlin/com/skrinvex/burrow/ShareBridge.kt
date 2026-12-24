@@ -12,6 +12,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileOutputStream
+import java.util.ArrayDeque
 import java.util.UUID
 import java.util.concurrent.Executors
 
@@ -26,38 +27,35 @@ object ShareBridge {
     private val executor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var channel: MethodChannel? = null
-    private var pending: Map<String, Any>? = null
-    private var initialTaken = false
+    // All queue access is on the main thread. The Dart isolate can outlive
+    // an Activity, so notifications are hints and only takeInitial consumes.
+    private val pending = ArrayDeque<Map<String, Any>>()
 
-    fun attach(context: Context, engine: FlutterEngine) {
+    fun attach(engine: FlutterEngine): MethodChannel {
         val ch = MethodChannel(engine.dartExecutor.binaryMessenger, CHANNEL)
         channel = ch
-        initialTaken = false
         ch.setMethodCallHandler { call, result ->
             when (call.method) {
-                "takeInitial" -> {
-                    initialTaken = true
-                    val out = pending
-                    pending = null
-                    result.success(out)
-                }
+                "takeInitial" -> result.success(pending.pollFirst())
                 else -> result.notImplemented()
             }
         }
+        if (pending.isNotEmpty()) ch.invokeMethod("shareAvailable", null)
+        return ch
     }
 
-    fun detach() {
+    fun detach(binding: MethodChannel?) {
+        if (binding !== channel) return
         channel?.setMethodCallHandler(null)
         channel = null
-        initialTaken = false
     }
 
-    fun handleIntent(context: Context, intent: Intent?, deliverNow: Boolean) {
+    fun handleIntent(context: Context, intent: Intent?) {
         if (intent == null) return
         val action = intent.action ?: return
         if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return
 
-        val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+        val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim().orEmpty()
         val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty()
         val uris = mutableListOf<Uri>()
 
@@ -68,8 +66,15 @@ object ShareBridge {
         }
 
         if (uris.isEmpty()) {
+            intent.clipData?.let { clip ->
+                for (i in 0 until minOf(clip.itemCount, MAX_FILES)) {
+                    clip.getItemAt(i).uri?.let { uris.add(it) }
+                }
+            }
+        }
+        if (uris.isEmpty()) {
             if (text.isEmpty()) return
-            deliverPayload(mapOf("paths" to emptyList<String>(), "text" to text, "subject" to subject), deliverNow)
+            deliverPayload(mapOf("paths" to emptyList<String>(), "text" to text, "subject" to subject))
             return
         }
 
@@ -87,16 +92,13 @@ object ShareBridge {
                 "text" to text,
                 "subject" to subject,
             )
-            mainHandler.post { deliverPayload(payload, deliverNow) }
+            mainHandler.post { deliverPayload(payload) }
         }
     }
 
-    private fun deliverPayload(payload: Map<String, Any>, deliverNow: Boolean) {
-        if ((deliverNow || initialTaken) && channel != null) {
-            channel?.invokeMethod("onShare", payload)
-        } else {
-            pending = payload
-        }
+    private fun deliverPayload(payload: Map<String, Any>) {
+        pending.addLast(payload)
+        channel?.invokeMethod("shareAvailable", null)
     }
 
     @Suppress("DEPRECATION")

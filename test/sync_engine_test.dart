@@ -100,6 +100,9 @@ class FakeApi implements BurrowApi {
   List<Message> serverHistory = [];
   @override
   Future<List<Message>> history(String chatId, {int? before, int limit = 50}) async => serverHistory;
+
+  @override
+  Future<List<Message>> historyAround(String chatId, String id) async => serverHistory;
   @override
   Future<void> markRead(String chatId, int upTo) async {}
 

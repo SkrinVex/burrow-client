@@ -13,8 +13,25 @@ import '../../core/api/models.dart';
 import '../../core/db/database.dart';
 import '../../core/db/shared_media.dart';
 import '../../core/media/media_cache.dart';
+import '../../core/media/clipboard_files.dart';
 import '../chat/attachments.dart'
     show formatSize, iconFor, maxInlineSvgBytes, openExternally, saveAllAttachments, saveAttachment;
+
+Future<void> copyPhoto(BuildContext context, Attachment photo, MediaCache? cache) async {
+  var copied = false;
+  try {
+    if (cache != null && photo.isImage) {
+      final file = await cache.get(photo.id);
+      if (!context.mounted) return;
+      copied = await ClipboardFiles.writeImage(file, photo.mime);
+    }
+  } catch (_) {
+    // Ошибка загрузки, декодирования или доступа к буферу.
+  }
+  if (!context.mounted) return;
+  ScaffoldMessenger.maybeOf(context)
+      ?.showSnackBar(SnackBar(content: Text(copied ? 'Фото скопировано' : 'Не удалось скопировать фото')));
+}
 
 /// Минимальный и максимальный масштаб просмотра изображений в галерее.
 const double galleryMinScale = 1.0;
@@ -784,6 +801,14 @@ class _GalleryViewState extends State<_GalleryView> with SingleTickerProviderSta
                                   style: compactStyle,
                                   onPressed: () => widget.onShowInChat!(item.message!),
                                   icon: const Icon(Icons.chat_outlined, color: Colors.white, size: 22),
+                                  constraints: compactBtn,
+                                ),
+                              if (a.isImage)
+                                IconButton(
+                                  tooltip: 'Копировать фото',
+                                  style: compactStyle,
+                                  onPressed: () => copyPhoto(context, a, widget.cache),
+                                  icon: const Icon(Icons.copy_rounded, color: Colors.white, size: 21),
                                   constraints: compactBtn,
                                 ),
                               IconButton(

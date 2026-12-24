@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -83,6 +84,42 @@ String _baseName(String path) {
 /// Чтение изображений и файлов из системного буфера обмена (Linux, Windows, Android).
 abstract final class ClipboardFiles {
   static const _ch = MethodChannel('burrow/clipboard');
+
+  /// На Android отдаём оригинал через content URI. На ПК передаём пиксели
+  /// для вставки в редакторы и другие приложения без доступа к файлу.
+  static Future<bool> writeImage(File file, String mime) async {
+    if (Platform.isAndroid) {
+      return await _ch.invokeMethod<bool>('writeImage', {'path': file.path, 'mime': mime}) ?? false;
+    }
+    if (await file.length() > 100 * 1024 * 1024) return false;
+    final buffer = await ui.ImmutableBuffer.fromFilePath(file.path);
+    ui.ImageDescriptor? descriptor;
+    ui.Codec? codec;
+    ui.Image? image;
+    try {
+      descriptor = await ui.ImageDescriptor.encoded(buffer);
+      if (descriptor.width * descriptor.height > 25 * 1024 * 1024 ||
+          descriptor.width > 16384 ||
+          descriptor.height > 16384) {
+        return false;
+      }
+      codec = await descriptor.instantiateCodec();
+      image = (await codec.getNextFrame()).image;
+      final data = await image.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
+      if (data == null) return false;
+      return await _ch.invokeMethod<bool>('writeImage', [
+            image.width,
+            image.height,
+            data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+          ]) ??
+          false;
+    } finally {
+      image?.dispose();
+      codec?.dispose();
+      descriptor?.dispose();
+      buffer.dispose();
+    }
+  }
 
   @visibleForTesting
   static Future<bool> Function()? testHasMedia;
